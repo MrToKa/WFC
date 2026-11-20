@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { PATHFINDER_CALCULATION_AUTHORITY_MS } from './pathfinderCalculationAuthority.js';
 import { locationImpactCalculationSchema, locationImpactItemSchema, locationImpactPageQuerySchema, locationImpactRecordSchema, locationImpactSummarySchema } from './pathfinderLocationImpacts.js';
 const id = (n: number) => `f3000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const current = { modelVersionId: id(2), selectionRevision: '1', contentFingerprint: 'a'.repeat(64), aggregateId: id(3), artifactId: id(4), captureFrameId: id(5), projectionSha256: 'b'.repeat(64), geometryRevision: '2', traceId: id(6) };
@@ -56,9 +57,17 @@ describe('scoped impact contracts', () => {
   it('requires explicit finite preferences and timeout, never supplies defaults', () => { expect(locationImpactCalculationSchema.safeParse({}).success).toBe(false); expect(locationImpactCalculationSchema.safeParse(record().calculation).success).toBe(true); });
   it.each([{ preferences: { secondaryDistanceMeters: NaN, preferVerticalApproach: true }, timeoutMilliseconds: 60000 }, { preferences: { secondaryDistanceMeters: 2, preferVerticalApproach: true }, timeoutMilliseconds: 0 }])('refuses invalid config %j', value => expect(locationImpactCalculationSchema.safeParse(value).success).toBe(false));
   it('retains disjoint eligible/MV/unknown groups and missing configuration as explicit null', () => { expect(locationImpactRecordSchema.safeParse(record()).success).toBe(true); expect(locationImpactRecordSchema.safeParse({ ...record(), calculation: null }).success).toBe(true); });
-  it.each(['duplicate', 'order', 'expiry', 'duration'] as const)('refuses inconsistent scope %s', kind => {
+  it.each(['duplicate', 'order', 'expiry'] as const)('refuses inconsistent scope %s', kind => {
     const r = record(); if (kind === 'duplicate') r.excludedMvCableIds = [id(20)]; if (kind === 'order') r.eligibleCableIds.reverse();
-    if (kind === 'expiry') r.authorityExpiresAt = '2026-10-21T00:00:00.000Z'; if (kind === 'duration') r.authorityExpiresAt = '2026-10-20T22:30:00.001Z'; expect(locationImpactRecordSchema.safeParse(r).success).toBe(false);
+    if (kind === 'expiry') r.authorityExpiresAt = '2026-10-21T00:00:00.000Z';
+    expect(locationImpactRecordSchema.safeParse(r).success).toBe(false);
+  });
+  it('accepts an assignment for 48 hours and rejects one millisecond more even under a longer login', () => {
+    const r = record(), at = (delta: number) => new Date(Date.parse(r.createdAt) + delta).toISOString();
+    r.loginExpiresAt = at(PATHFINDER_CALCULATION_AUTHORITY_MS + 1000);
+    r.authorityExpiresAt = at(PATHFINDER_CALCULATION_AUTHORITY_MS);
+    expect(locationImpactRecordSchema.parse(r).authorityExpiresAt).toBe(r.authorityExpiresAt);
+    expect(locationImpactRecordSchema.safeParse({ ...r, authorityExpiresAt: at(PATHFINDER_CALCULATION_AUTHORITY_MS + 1) }).success).toBe(false);
   });
   it('does not re-NFC normalize already produced uppercase Greek keys', () => {
     const fromLogicalKey = 'ΐ'.normalize('NFC').trim().toUpperCase(); expect(fromLogicalKey.normalize('NFC')).not.toBe(fromLogicalKey);

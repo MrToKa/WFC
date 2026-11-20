@@ -10,6 +10,7 @@ const enable = { schemaVersion: 'wfc.pf.recalculation-command.v2' as const, acti
   preferences: { secondaryDistanceMeters: 2, preferVerticalApproach: true }, timeoutMilliseconds: 60000, automaticPairPolicy: AUTOMATIC_PAIR_POLICY };
 async function fixture(enabled = true) {
   const x = recalculationFixture(), repo = createRecalculationRepository(x.pool, x.adapter);
+  x.who.loginExpiresAt = Date.now() + 72 * 60 * 60_000;
   const original = x.query.getMockImplementation()!;
   x.query.mockImplementation(async (raw, args = []) => {
     const sql = typeof raw === 'string' ? raw : raw.text;

@@ -1,5 +1,6 @@
 import { excelImportErrorToast, excelImportSuccessToast } from '@/utils/excelImportFeedback';
 import { describeRoutingImportConflict } from '../../../../shared/cableRoutingImport';
+import { PATHFINDER_CALCULATION_AUTHORITY_MS } from '../../../../shared/pathfinderCalculationAuthority';
 import type { CableImportDialogState } from '../CableImportDialog';
 import type { CableListColumnId } from '@/api/cableListPreferences';
 import { fetchRecalculationContext } from '@/api/pathfinderRecalculations';
@@ -728,12 +729,12 @@ export const useCableListSection = ({
   useEffect(() => {
     if (!active || !projectId || projectSnapshot?.id !== projectId || !readToken || pollBlocked || !visibleKey || !pollState.current.visibleClean.length) return;
     let closed = false, timer: ReturnType<typeof setTimeout> | undefined, operation: AbortController | undefined;
-    let attempts = 0, failures = 0, lastProgress = '', drains = 2, deadline = Date.now() + 1800000;
+    let failures = 0, lastProgress = '', drains = 2, deadline = Date.now() + PATHFINDER_CALCULATION_AUTHORITY_MS;
     const ticket = latestRequest.current, epoch = manualReadEpoch.current;
     const owner = () => !closed && pollState.current.active && pollState.current.projectId === projectId
       && pollState.current.readToken === readToken && latestRequest.current === ticket && manualReadEpoch.current === epoch && !pollState.current.pollBlocked;
     const poll = async () => {
-      if (!owner() || Date.now() >= deadline || attempts++ >= 900) return;
+      if (!owner() || Date.now() >= deadline) return;
       let delay = 2000, again = false;
       operation = new AbortController();
       const timeout = setTimeout(() => operation?.abort(), 10000);
@@ -777,7 +778,7 @@ export const useCableListSection = ({
           || (error as { code?: string })?.code === 'INVALID_RESPONSE') return;
         delay = Math.min(15000, 2000 * 2 ** Math.min(++failures, 3)); again = true;
       } finally { clearTimeout(timeout); }
-      if (again && owner() && attempts < 900) timer = setTimeout(() => void poll(), delay);
+      if (again && owner() && Date.now() < deadline) timer = setTimeout(() => void poll(), delay);
     };
     void poll();
     return () => { closed = true; operation?.abort(); if (timer) clearTimeout(timer); };

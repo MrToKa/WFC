@@ -2,6 +2,7 @@
 import type { Pool, PoolClient } from 'pg';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { locationImpactItemSchema, locationImpactRecordSchema } from '../../shared/pathfinderLocationImpacts.js';
+import { PATHFINDER_CALCULATION_AUTHORITY_MS } from '../../shared/pathfinderCalculationAuthority.js';
 import { endpointBindingHash as digest } from './endpointBindingRepository.js';
 import { PathFinderError } from './errors.js';
 import { cancelLocationImpactForJob, createLocationImpactRepository, readLocationImpactJobAuthority,
@@ -15,12 +16,12 @@ const sealed = <T extends { contentSha256: string }>(value: T): T => {
   const { contentSha256: _hash, ...body } = value;
   return { ...value, contentSha256: digest(body) };
 };
-function fixture(mto: string|null = 'LV') {
+function fixture(mto: string|null = 'LV', authorityDuration = 1800000, loginDuration = 3600000) {
   const current = { modelVersionId: id(10), selectionRevision: '3', contentFingerprint: 'a'.repeat(64), aggregateId: id(11),
     artifactId: id(12), projectionSha256: 'b'.repeat(64), captureFrameId: id(13), geometryRevision: '2', traceId: id(14) };
   const record = sealed(locationImpactRecordSchema.parse({ schemaVersion: 'wfc.pf.location-impact-record.v1', id: id(1), projectId: id(2),
-    actorId: id(3), actorAdminRevision: '8', loginId: id(4), loginExpiresAt: new Date(now + 3600000).toISOString(),
-    authorityExpiresAt: new Date(now + 1800000).toISOString(), installationEpoch: id(5), idempotencyKey: id(6),
+    actorId: id(3), actorAdminRevision: '8', loginId: id(4), loginExpiresAt: new Date(now + loginDuration).toISOString(),
+    authorityExpiresAt: new Date(now + authorityDuration).toISOString(), installationEpoch: id(5), idempotencyKey: id(6),
     commandSha256: 'c'.repeat(64), locationId: id(7), bindingId: id(8), bindingContentSha256: 'd'.repeat(64), observedRegistryRevision: '99',
     current, calculation: { preferences: { secondaryDistanceMeters: 2, preferVerticalApproach: true }, timeoutMilliseconds: 60000 },
     eligibleCableIds: [id(20), id(21)], excludedMvCableIds: [id(22)], blockedCategoryCableIds: [], createdAt: new Date(now).toISOString(), contentSha256: '0'.repeat(64) }));
@@ -165,16 +166,23 @@ describe('finite scoped location impact authority, synthetic SQL protocol only',
 
 describe('location impact claim, admission and bounded failure recovery with synthetic SQL', () => {
   it('passes v3 automatic pair policy with original Save expiry and never renews it during enrollment replay',async()=>{
-    const f=fixture(),policy={schemaVersion:'wfc.pf.automatic-pair-policy.v1' as const,mode:'when-both-empty-or-unchanged-automatic' as const};
+    const f=fixture('LV', PATHFINDER_CALCULATION_AUTHORITY_MS, 72 * 60 * 60_000);
+    const policy={schemaVersion:'wfc.pf.automatic-pair-policy.v1' as const,mode:'when-both-empty-or-unchanged-automatic' as const};
     f.state.record=sealed(locationImpactRecordSchema.parse({...f.record,schemaVersion:'wfc.pf.location-impact-record.v3',originCableId:id(21),automaticPairPolicy:policy}));
-    vi.setSystemTime(now+15000);
-    await f.repo.enrollClaim(f.claim);
+    vi.setSystemTime(now + 31 * 60_000);
+    const claim = await f.repo.claimNext();
+    expect(claim).not.toBeNull();
+    await f.repo.enrollClaim(claim!);
     expect(f.admit.mock.calls[0][1].automaticPair).toEqual({policy,createdAt:f.record.createdAt,authorityExpiresAt:f.record.authorityExpiresAt});
     expect(f.admit.mock.calls[0][1].cableIds).toEqual(f.record.eligibleCableIds);
     f.state.existingEnrollment=true;
-    expect(await f.repo.enrollClaim(f.claim)).toEqual({status:'duplicate',jobId:f.jobId});
+    expect(await f.repo.enrollClaim(claim!)).toEqual({status:'duplicate',jobId:f.jobId});
     expect(f.admit).toHaveBeenCalledOnce();expect(f.state.enrollmentWrites).toHaveLength(1);
     expect(f.state.record.authorityExpiresAt).toBe(f.record.authorityExpiresAt);
+    vi.setSystemTime(now + PATHFINDER_CALCULATION_AUTHORITY_MS - 1);
+    await expect(f.read(id(20))).resolves.toMatchObject({valid:true});
+    vi.setSystemTime(now + PATHFINDER_CALCULATION_AUTHORITY_MS);
+    await expect(f.read(id(20))).resolves.toMatchObject({valid:false,code:'LOCATION_IMPACT_AUTHORITY_EXPIRED'});
   });
   it('claims due work with SKIP LOCKED and a fresh exact60second owner lease', async () => {
     const f = fixture(); f.state.dispatch.status = 'pending'; f.state.dispatch.lease_until = null; f.state.dispatch.owner_token = null;

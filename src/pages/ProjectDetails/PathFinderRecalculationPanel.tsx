@@ -4,7 +4,7 @@ import { Button, Caption1, ProgressBar, Spinner } from '@fluentui/react-componen
 import { usePathfinderRecalculations, type RecalculationAccess } from './hooks/usePathfinderRecalculations';
 import type { RecalculationCommand } from '@/api/pathfinderRecalculations';
 import type { PathFinderPreferences } from '@/api/pathfinder';
-import { recalculationPreferencesSchema, recalculationTimeoutSchema } from '../../../shared/pathfinderRecalculation';
+import { RECALCULATION_LIMITS, recalculationPreferencesSchema, recalculationTimeoutSchema } from '../../../shared/pathfinderRecalculation';
 import { AUTOMATIC_PAIR_POLICY } from '../../../shared/pathfinderAutomaticPair';
 
 export type RecalculationPanelProps = RecalculationAccess & { preferences: PathFinderPreferences | null | undefined;
@@ -100,7 +100,7 @@ export function PathFinderRecalculationPanel(props: RecalculationPanelProps) {
   if (!state.enabled) return null;
   return <section aria-label="Automatic recalculation" style={{ display: 'grid', gap: 8, minWidth: 0, overflowWrap: 'anywhere' }}>
     <h4>Automatic recalculation</h4>
-    <Caption1>Automatic recalculation runs while the enabling administrator’s login is valid, including while this page is closed.</Caption1>
+    <Caption1>Automatic recalculation runs for up to {RECALCULATION_LIMITS.authorityMilliseconds / 3_600_000} hours while your administrator login is valid. You can close this page while it runs.</Caption1>
     <Caption1>Automatically saves Routing and Design length in Cable list for eligible cables with an empty or unchanged automatic route. Cables with manual or execution protection keep their current routes.</Caption1>
     <Caption1>The separate Background model recalculation setting calculates proposals only.</Caption1>
     <Caption1>Resume and Retry keep the original authorization end time.</Caption1>

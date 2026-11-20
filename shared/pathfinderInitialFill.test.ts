@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { PATHFINDER_CALCULATION_AUTHORITY_MS } from './pathfinderCalculationAuthority.js';
 import { INITIAL_FILL_ROUTING_WHITESPACE, initialFillApplyRequestSchema, initialFillMandateRecordSchema, initialFillPolicySchema,
   initialFillProvenanceSchema, initialFillProvenanceV1Schema, initialFillProvenanceV2Schema, initialFillRequestHashInput } from './pathfinderInitialFill.js';
 const id = (n: number) => `f4000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -28,7 +29,11 @@ describe('separate explicit initial-fill contracts', () => {
   it('mandate scope is sorted unique and cannot outlive original finite login authority', () => {
     expect(initialFillMandateRecordSchema.safeParse(mandate()).success).toBe(true);
     expect(initialFillMandateRecordSchema.safeParse({ ...mandate(), eligibleCableIds: [id(15), id(15)] }).success).toBe(false);
-    expect(initialFillMandateRecordSchema.safeParse({ ...mandate(), authorityExpiresAt: '2026-10-21T00:00:00.000Z' }).success).toBe(false);
+    const m = mandate(), at = (delta: number) => new Date(Date.parse(m.createdAt) + delta).toISOString();
+    expect(initialFillMandateRecordSchema.safeParse({ ...m, authorityExpiresAt: '2026-10-21T00:00:00.001Z' }).success).toBe(false);
+    const longLogin = { ...m, loginExpiresAt: at(PATHFINDER_CALCULATION_AUTHORITY_MS + 1000) };
+    expect(initialFillMandateRecordSchema.safeParse({ ...longLogin, authorityExpiresAt: at(PATHFINDER_CALCULATION_AUTHORITY_MS) }).success).toBe(true);
+    expect(initialFillMandateRecordSchema.safeParse({ ...longLogin, authorityExpiresAt: at(PATHFINDER_CALCULATION_AUTHORITY_MS + 1) }).success).toBe(false);
   });
   it('SQL whitespace constant exactly follows JavaScript trim including tabs/NBSP/BOM while keeping zero-width non-whitespace', () => {
     expect([...INITIAL_FILL_ROUTING_WHITESPACE].every(character => character.trim() === '')).toBe(true); expect(INITIAL_FILL_ROUTING_WHITESPACE.trim()).toBe('');

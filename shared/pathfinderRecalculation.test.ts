@@ -71,8 +71,8 @@ describe('R7 bounded current-login public contracts', () => {
     for (const barrierRouting of [null, { ...barrierIntent(), drillThroughWalls: undefined }, { ...barrierIntent(), unexpected: true }])
       expect(recalculationPreferencesSchema.safeParse({ ...preferences, barrierRouting }).success).toBe(false);
   });
-  it('distinguishes 30 minute authority from the 30 second coherent collection budget', () => {
-    expect(RECALCULATION_LIMITS.authorityMilliseconds).toBe(30 * 60_000);
+  it('distinguishes the 48-hour authority from the 30-second coherent collection budget', () => {
+    expect(RECALCULATION_LIMITS.authorityMilliseconds).toBe(48 * 60 * 60_000);
     expect(RECALCULATION_LIMITS.collectionMilliseconds).toBe(30_000);
     expect(RECALCULATION_LIMITS.cables).toBe(10_000);
     expect(RECALCULATION_LIMITS.neededLocations).toBe(20_000);

@@ -2,10 +2,11 @@ import { z } from 'zod';
 import { canonicalPurposeJson, policyRevisionSchema, policyUuidSchema } from './pathfinderPurposePolicy.js';
 import { supportedBarrierAdmissionIntentSchema as barrierAdmissionIntentSchema } from './pathfinderBarrierSupported.js';
 import { automaticGenerationAuthorizationSchema, automaticPairPolicySchema } from './pathfinderAutomaticPair.js';
+import { PATHFINDER_CALCULATION_AUTHORITY_MS } from './pathfinderCalculationAuthority.js';
 
 /** New refusal bounds, not a claim that full-scale runtime capacity is proven. */
 export const RECALCULATION_LIMITS = Object.freeze({
-  authorityMilliseconds: 1_800_000,
+  authorityMilliseconds: PATHFINDER_CALCULATION_AUTHORITY_MS,
   collectionMilliseconds: 30_000,
   dependencyBytes: 32 * 1024 ** 2,
   neededLocationBytes: 32 * 1024 ** 2,

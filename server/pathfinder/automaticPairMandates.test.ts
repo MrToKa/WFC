@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { PoolClient } from 'pg';
 import { AUTOMATIC_PAIR_POLICY } from '../../shared/pathfinderAutomaticPair.js';
+import { PATHFINDER_CALCULATION_AUTHORITY_MS } from '../../shared/pathfinderCalculationAuthority.js';
 import { appendAutomaticPairMandatesInTransaction, requireCurrentAutomaticPairMandate, type AppendAutomaticPairMandatesInput } from './automaticPairMandates.js';
 import { automaticPairHash } from './automaticPairReceiptProof.js';
 import { automaticPairBaselineSnapshot } from './automaticPairSnapshot.js';
@@ -43,8 +44,8 @@ function fixture(loginDuration = 3600000) {
   });
   const ownership = vi.fn(async () => ({ kind: 'empty' as const }));
   const run = () => appendAutomaticPairMandatesInTransaction({ query } as unknown as PoolClient, input, undefined, { ownership });
-  const impact = () => {
-    const createdAt = new Date(Date.now() - 1700000).toISOString(), authorityExpiresAt = new Date(Date.now() + 10000).toISOString();
+  const impact = (created = Date.now() - 1700000, expiry = Date.now() + 10000) => {
+    const createdAt = new Date(created).toISOString(), authorityExpiresAt = new Date(expiry).toISOString();
     input.source = { kind: 'location-impact', impactId: id(7), createdAt, authorityExpiresAt };
     const current = { modelVersionId: id(10), selectionRevision: '1', contentFingerprint: 'b'.repeat(64), aggregateId: id(11), artifactId: id(12),
       projectionSha256: 'c'.repeat(64), captureFrameId: id(13), geometryRevision: '1', traceId: null };
@@ -75,14 +76,17 @@ describe('fresh exact automatic pair mandate admission', () => {
     expect(m.baselinePolicy).toEqual({ schemaVersion: 'wfc.pf.automatic-pair-engineering-snapshot.v1',
       materials: { initialized: false, customized: false, updatedAt: f.before.updated_at } });
     expect(m.dependencyHash).toBe(automaticPairHash(f.dependencies));
-    expect(Date.parse(m.authorityExpiresAt) - Date.parse(m.createdAt)).toBe(1800000); expect(m.ownership).toEqual({ kind: 'empty' });
+    expect(Date.parse(m.authorityExpiresAt)).toBe(f.input.principal.loginExpiresAt); expect(m.ownership).toEqual({ kind: 'empty' });
     expect(f.state.decisions).toHaveLength(0);
   });
-  it.each([['48-hour window', 72, 48], ['earlier login expiry', 12, 12]] as const)(
-    'bounds bulk automatic saves by the %s', async (_case, loginHours, expectedHours) => {
+  it.each([
+    ['bulk', true, 72, 48], ['single', false, 72, 48],
+    ['bulk with shorter login', true, 12, 12], ['single with shorter login', false, 12, 12],
+  ] as const)(
+    'bounds %s automatic saves to the authorized window', async (_case, bulk, loginHours, expectedHours) => {
       const hour = 60 * 60 * 1000;
       const f = fixture(loginHours * hour);
-      f.input.source = { kind: 'explicit-job', bulkSubmission: true };
+      f.input.source = bulk ? { kind: 'explicit-job', bulkSubmission: true } : { kind: 'explicit-job' };
       expect(await f.run()).toBe(1);
       const mandate = f.state.inserted[0];
       expect(mandate.authorityExpiresAt).toBe(new Date(
@@ -100,8 +104,14 @@ describe('fresh exact automatic pair mandate admission', () => {
   );
   it('does not authorize a calculation-grant job', async () => { const f = fixture(); f.state.authorityKind = 'calculation-grant';
     await expect(f.run()).rejects.toMatchObject({ code: 'AUTOMATIC_PAIR_JOB_AUTHORITY_REQUIRED' }); expect(f.state.inserted).toHaveLength(0); });
-  it('retains the original Save deadline instead of starting another thirty minutes', async () => { const f = fixture(); const { record } = f.impact();
+  it('keeps an earlier historical Save deadline when issuing the writer mandate', async () => { const f = fixture(); const { record } = f.impact();
     expect(await f.run()).toBe(1); expect(f.state.inserted[0].authorityExpiresAt).toBe(record.authorityExpiresAt); });
+  it('admits an automatic write twelve hours after the Save, with only the original remaining time', async () => {
+    const hour = 60 * 60 * 1000, savedAt = Date.now() - 12 * hour, f = fixture(72 * hour);
+    const { record } = f.impact(savedAt, savedAt + PATHFINDER_CALCULATION_AUTHORITY_MS);
+    expect(await f.run()).toBe(1);
+    expect(f.state.inserted[0].authorityExpiresAt).toBe(record.authorityExpiresAt);
+  });
   it('rejects caller-supplied impact authority mismatching stored bytes', async () => { const f = fixture(); f.impact();
     if (f.input.source.kind === 'location-impact') f.input.source.authorityExpiresAt = new Date(Date.now() + 600000).toISOString();
     await expect(f.run()).rejects.toMatchObject({ code: 'AUTOMATIC_PAIR_ORIGINAL_IMPACT_REQUIRED' }); });

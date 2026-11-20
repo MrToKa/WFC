@@ -24,7 +24,19 @@ describe('durable recalculation command and generation repository (synthetic SQL
   });
   it('same key different payload refuses before a new mutation',async()=>{const x=recalculationFixture(),r=createRecalculationRepository(x.pool,x.adapter);await r.command(f.projectId,x.who,enable);await expect(r.command(f.projectId,x.who,{...enable,reason:'changed'})).rejects.toMatchObject({code:'RECALCULATION_IDEMPOTENCY_CONFLICT'});expect(x.db.state.control_revision).toBe('1');});
   it('new command CAS conflict refuses rather than arming the latest state',async()=>{const x=recalculationFixture();x.db.state.control_revision='2';await expect(createRecalculationRepository(x.pool,x.adapter).command(f.projectId,x.who,enable)).rejects.toMatchObject({code:'RECALCULATION_CONTROL_CONFLICT'});expect(x.db.commands.size).toBe(0);});
-  it('enable from disabled has a fresh epoch, event and finite signed-login-bounded expiry',async()=>{const x=recalculationFixture();x.db.state.enabled=false;const receipt=await createRecalculationRepository(x.pool,x.adapter).command(f.projectId,x.who,enable);expect(receipt.context.enabled).toBe(true);expect(receipt.context.controlRevision).toBe('2');expect(x.db.state.authority_epoch).toBe('2');expect(new Date(x.db.state.authority_expires_at).getTime()).toBeLessThanOrEqual(Math.min(x.who.loginExpiresAt,Date.now()+1800000));expect(x.db.events).toEqual(['AUTOMATIC_ENABLED']);});
+  it.each([1, 72])('bounds a newly enabled finite calculation under a %i-hour login', async loginHours => {
+    vi.useFakeTimers();
+    try {
+      const now=Date.now(), hour=60 * 60_000, x=recalculationFixture();
+      x.who.loginExpiresAt = now + loginHours * hour;
+      x.db.state.enabled=false;
+      const receipt=await createRecalculationRepository(x.pool,x.adapter).command(f.projectId,x.who,enable);
+      expect(receipt.context).toMatchObject({enabled:true, controlRevision:'2'});
+      expect(x.db.state.authority_epoch).toBe('2');
+      expect(new Date(x.db.state.authority_expires_at).getTime()).toBe(now + Math.min(loginHours,48) * hour);
+      expect(x.db.events).toEqual(['AUTOMATIC_ENABLED']);
+    } finally { vi.useRealTimers(); }
+  });
   it('retry is explicit and does not reuse the current generation',async()=>{const x=recalculationFixture();await createRecalculationRepository(x.pool,x.adapter).command(f.projectId,x.who,{schemaVersion:enable.schemaVersion,action:'retry',expectedControlRevision:'1',idempotencyKey:f.key,reason:'Explicit retry'});expect(x.db.state.desired_generation).toBe('3');expect(x.db.state.authority_epoch).toBe('2');});
   it('disable clears durable pause and invalidates the old epoch without changing engineering generation',async()=>{const x=recalculationFixture();x.db.state.paused=true;const value=await createRecalculationRepository(x.pool,x.adapter).command(f.projectId,x.who,{schemaVersion:enable.schemaVersion,action:'disable',expectedControlRevision:'1',idempotencyKey:f.key,reason:'Explicit disable'});expect(value.context).toMatchObject({enabled:false,paused:false,status:'disabled',desiredGeneration:'2'});expect(x.db.state.authority_epoch).toBe('2');});
   it('duplicate still checks current role before revealing a stored receipt',async()=>{const x=recalculationFixture(),r=createRecalculationRepository(x.pool,x.adapter);await r.command(f.projectId,x.who,enable);x.db.authority=false;await expect(r.command(f.projectId,x.who,enable)).rejects.toMatchObject({code:'ADMIN_REQUIRED'});});

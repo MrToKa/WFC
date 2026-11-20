@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AUTOMATIC_PAIR_POLICY, automaticPairPolicySchema, automaticPairMandateSchema } from './pathfinderAutomaticPair.js';
+import { PATHFINDER_CALCULATION_AUTHORITY_MS } from './pathfinderCalculationAuthority.js';
 
 const id = (n: number) => `ba000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const now = Date.UTC(2026, 9, 23), iso = (n: number) => new Date(now + n).toISOString();
@@ -14,18 +15,16 @@ describe('explicit versioned automatic pair policy', () => {
       expect(automaticPairPolicySchema.safeParse(value).success).toBe(false);
   });
   it('accepts bounded explicit authority', () => expect(automaticPairMandateSchema.parse(mandate()).ownership.kind).toBe('empty'));
-  it.each(['expired', 'over login', 'over bound'] as const)('refuses %s authority', kind => {
-    const m = mandate(); m.authorityExpiresAt = iso(kind === 'expired' ? 0 : kind === 'over login' ? 3600001 : 1800001);
+  it.each(['expired', 'over login'] as const)('refuses %s authority', kind => {
+    const m = mandate(); m.authorityExpiresAt = iso(kind === 'expired' ? 0 : 3600001);
     expect(automaticPairMandateSchema.safeParse(m).success).toBe(false);
   });
-  it('accepts 48 hours only for bulk submissions within the current login', () => {
-    const hours = 60 * 60 * 1000;
-    const m = { ...mandate(), source: { kind: 'explicit-job', bulkSubmission: true },
-      loginExpiresAt: iso(72 * hours), authorityExpiresAt: iso(48 * hours) };
+  it.each([{ kind: 'explicit-job' }, { kind: 'explicit-job', bulkSubmission: true }])('accepts the same 48-hour window for %j', source => {
+    const m = { ...mandate(), source, loginExpiresAt: iso(PATHFINDER_CALCULATION_AUTHORITY_MS + 1000),
+      authorityExpiresAt: iso(PATHFINDER_CALCULATION_AUTHORITY_MS) };
     expect(automaticPairMandateSchema.safeParse(m).success).toBe(true);
-    expect(automaticPairMandateSchema.safeParse({ ...m, authorityExpiresAt: iso(48 * hours + 1) }).success).toBe(false);
-    expect(automaticPairMandateSchema.safeParse({ ...m, loginExpiresAt: iso(47 * hours) }).success).toBe(false);
-    expect(automaticPairMandateSchema.safeParse({ ...m, source: { kind: 'explicit-job' } }).success).toBe(false);
+    expect(automaticPairMandateSchema.safeParse({ ...m, authorityExpiresAt: iso(PATHFINDER_CALCULATION_AUTHORITY_MS + 1) }).success).toBe(false);
+    expect(automaticPairMandateSchema.safeParse({ ...m, loginExpiresAt: iso(PATHFINDER_CALCULATION_AUTHORITY_MS - 1) }).success).toBe(false);
   });
   it('never extends an earlier Save deadline', () => {
     const m = { ...mandate(), source: { kind: 'location-impact', impactId: id(8), createdAt: iso(-60000), authorityExpiresAt: iso(30000) } };

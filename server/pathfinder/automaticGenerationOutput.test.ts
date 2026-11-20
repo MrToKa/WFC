@@ -1,7 +1,9 @@
 import { describe, it, expect, vi } from 'vitest';
 import { createRecalculationRepository } from './recalculationRepository.js';
 import { recalculationFixture, RECALCULATION_FIXTURE as f } from './recalculationFixtures.js';
-import { AUTOMATIC_PAIR_POLICY, type AutomaticPairMandate, type AutomaticPairSource } from '../../shared/pathfinderAutomaticPair.js';
+import { AUTOMATIC_PAIR_POLICY, automaticGenerationAuthorizationSchema, automaticPairMandateSchema,
+  type AutomaticPairMandate, type AutomaticPairSource } from '../../shared/pathfinderAutomaticPair.js';
+import { PATHFINDER_CALCULATION_AUTHORITY_MS } from '../../shared/pathfinderCalculationAuthority.js';
 import { activeAutomaticGenerationAuthorization, requireAutomaticGenerationOutput } from './automaticGenerationOutput.js';
 import { appendAutomaticPairMandatesInTransaction, requireCurrentAutomaticPairMandate } from './automaticPairMandates.js';
 import { hash } from './dependencies.js';
@@ -10,8 +12,9 @@ const enable = { schemaVersion: 'wfc.pf.recalculation-command.v2' as const, acti
   idempotencyKey: f.key, reason: 'Automatically save empty and unchanged Path Finder values', preferences: { secondaryDistanceMeters: 2, preferVerticalApproach: true },
   timeoutMilliseconds: 60000, automaticPairPolicy: AUTOMATIC_PAIR_POLICY };
 const other = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
-async function fixture(command: typeof enable & { runUntil?: 'login-expiry' } = enable) {
+async function fixture(command: typeof enable & { runUntil?: 'login-expiry' } = enable, loginHours = 1) {
   const x = recalculationFixture(), repo = createRecalculationRepository(x.pool, x.adapter);
+  x.who.loginExpiresAt = Date.now() + loginHours * 60 * 60_000;
   const receipt = await repo.command(f.projectId, x.who, command), authorization = receipt.automaticPairAuthorization!;
   const source: Extract<AutomaticPairSource, { kind: 'automatic-generation' }> = { kind: 'automatic-generation', generation: x.db.state.desired_generation,
     controlRevision: x.db.state.control_revision, authorityEpoch: x.db.state.authority_epoch, authorization };
@@ -63,6 +66,39 @@ async function fixture(command: typeof enable & { runUntil?: 'login-expiry' } = 
   return { ...x, repo, receipt, source, authorization, mandates, enrollment, cables, admission, proof };
 }
 describe('explicit current-login automatic project output authority', () => {
+  it('caps a long-login enable and subsequent retry at the original 48-hour deadline', async () => {
+    vi.useFakeTimers();
+    try {
+      const now = Date.now(), hour = 60 * 60_000, deadline = now + PATHFINDER_CALCULATION_AUTHORITY_MS;
+      const x = await fixture({ ...enable, runUntil: 'login-expiry' }, 72);
+      const expiry = new Date(deadline).toISOString();
+      expect(x.authorization.authorityExpiresAt).toBe(expiry);
+      expect(x.receipt.context.authority?.expiresAt).toBe(expiry);
+      vi.setSystemTime(now + hour);
+      expect(await x.admission()).toBe(1);
+      expect(x.mandates[0].authorityExpiresAt).toBe(expiry);
+      await expect(requireCurrentAutomaticPairMandate(x.client, x.mandates[0])).resolves.toEqual(x.mandates[0]);
+      const retry = await x.repo.command(f.projectId, x.who, { schemaVersion:'wfc.pf.recalculation-command.v2',
+        action:'retry', expectedControlRevision:x.source.controlRevision, idempotencyKey:other,
+        reason:'Retry the current calculation', automaticPairPolicy:AUTOMATIC_PAIR_POLICY });
+      expect(retry.automaticPairAuthorization).toEqual(x.authorization);
+      expect(retry.context.authority?.expiresAt).toBe(expiry);
+      vi.setSystemTime(deadline);
+      expect(activeAutomaticGenerationAuthorization(x.db.state)).toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+  it('keeps historical longer session-bound grants and their recorded writer mandates readable', async () => {
+    const x = await fixture({ ...enable, runUntil: 'login-expiry' }, 72);
+    expect(await x.admission()).toBe(1);
+    const original = { ...x.authorization, authorityExpiresAt:x.authorization.loginExpiresAt };
+    expect(automaticGenerationAuthorizationSchema.parse(original)).toEqual(original);
+    const { contentSha256: _hash, ...rest } = x.mandates[0];
+    const body = { ...rest, source:{ ...x.source, authorization:original }, authorityExpiresAt:original.authorityExpiresAt };
+    const historical = { ...body, contentSha256:hash(body) };
+    expect(automaticPairMandateSchema.parse(historical)).toEqual(historical);
+    expect(automaticGenerationAuthorizationSchema.safeParse({ ...original,
+      authorityExpiresAt:new Date(Date.parse(original.loginExpiresAt) - 1).toISOString() }).success).toBe(false);
+  });
   it('keeps an admitted automatic save usable past 30 minutes until the original login expires', async () => {
     const x = await fixture({ ...enable, runUntil: 'login-expiry' });
     const expiry = new Date(x.who.loginExpiresAt).toISOString();
@@ -138,7 +174,7 @@ describe('explicit current-login automatic project output authority', () => {
     await expect(x.proof()).rejects.toMatchObject({ code: 'AUTOMATIC_OUTPUT_GENERATION_CHANGED' });
   });
   it('expired output permission is omitted rather than renewed by retry', async () => {
-    const x = await fixture(); vi.useFakeTimers();
+    const x = await fixture(enable, 72); vi.useFakeTimers();
     try {
       vi.setSystemTime(Date.parse(x.authorization.authorityExpiresAt) + 1);
       expect(activeAutomaticGenerationAuthorization(x.db.state)).toBeNull();

@@ -232,6 +232,17 @@ describe('live automatic business-row refresh', () => {
     expect(api.fetchCableRows.mock.calls.every(call => JSON.stringify(call) === JSON.stringify(['project', ['cable']]))).toBe(true);
     expect(api.updateCable).not.toHaveBeenCalled(); expect(api.importCables).not.toHaveBeenCalled();
   });
+  it('still displays a completed route when a live job has waited more than 30 minutes', async () => {
+    const expiresAt = new Date(Date.now() + 48 * 60 * 60_000).toISOString();
+    api.fetchRecalculationContext.mockResolvedValue({ ...context(), authority: { expiresAt } });
+    const { result } = mount(true); await flush();
+    await tick(31 * 60_000);
+    api.fetchRecalculationContext.mockResolvedValue({ ...context('complete', 1), authority: { expiresAt } });
+    api.fetchCableRows.mockResolvedValue({ cables: [saved] });
+    await tick();
+    expect(result.current.cables[0]).toMatchObject({ routing: saved.routing, designLength: saved.designLength });
+    expect(api.fetchCables).toHaveBeenCalledTimes(1);
+  });
   it('backs off a row GET503, retains old values, and retries the same visible read', async () => {
     api.fetchCableRows.mockRejectedValueOnce(Object.assign(new Error('Busy'), { status: 503 })).mockResolvedValue({ cables: [saved] });
     const { result } = mount(true); await flush(); expect(result.current.cables[0].routing).toBeNull();

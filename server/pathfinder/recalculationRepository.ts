@@ -233,16 +233,17 @@ export function createRecalculationRepository(pool:Pool,adapter:RecalculationJob
         const runUntil=command.action==='enable'&&command.schemaVersion==='wfc.pf.recalculation-command.v2'?command.runUntil:undefined;
         const existingOutput=activeAutomaticGenerationAuthorization(s);
         const continuationPolicy=command.schemaVersion==='wfc.pf.recalculation-command.v2'&&command.action!=='enable'?command.automaticPairPolicy:null;
-        if(continuationPolicy)await requireContinuationOutput(c,s,who,continuationPolicy,outputPrincipal);
+        const continuedOutput = continuationPolicy
+          ? await requireContinuationOutput(c,s,who,continuationPolicy,outputPrincipal) : null;
         const sameEnable=command.action==='enable'&&command.schemaVersion==='wfc.pf.recalculation-command.v1'&&s.enabled&&!s.paused&&live&&hash(s.preferences)===hash(command.preferences)&&s.timeout_ms===command.timeoutMilliseconds
           &&hash(requestedPolicy)===hash(existingOutput?.policy??null);
         if(!sameEnable){
           if(command.action==='resume'||command.action==='retry'){if(!s.enabled||!s.preferences||!s.timeout_ms)return fail('RECALCULATION_ENABLE_REQUIRED');}
           const renew=['enable','resume','retry'].includes(command.action),enabled=command.action==='disable'?false:command.action==='enable'?true:s.enabled,paused=command.action==='disable'?false:command.action==='pause'?true:renew?false:s.paused;
           if(command.action==='pause'&&!s.enabled)return fail('RECALCULATION_ENABLE_REQUIRED');
-          const sessionBound=runUntil==='login-expiry'||(command.action==='resume'||command.action==='retry')
-            && existingOutput?.runUntil==='login-expiry'&&existingOutput.actorId===who.userId&&existingOutput.loginId===who.loginId;
-          const expiry=new Date(sessionBound?who.loginExpiresAt:Math.min(who.loginExpiresAt,Date.now()+RECALCULATION_LIMITS.authorityMilliseconds));
+          const issuedAt = new Date(Date.now());
+          const expiry = new Date(Math.min(who.loginExpiresAt, issuedAt.getTime() + RECALCULATION_LIMITS.authorityMilliseconds,
+            continuedOutput ? Date.parse(continuedOutput.authorityExpiresAt) : Infinity));
           let output:AutomaticGenerationAuthorization|null=null;
           if(requestedPolicy){
             const principal=outputPrincipal;
@@ -250,7 +251,7 @@ export function createRecalculationRepository(pool:Pool,adapter:RecalculationJob
             output=automaticGenerationAuthorizationSchema.parse({schemaVersion:'wfc.pf.automatic-generation-output-authority.v1',projectId,actorId:who.userId,
               actorAdminRevision:principal.admin_revision,loginId:who.loginId,loginExpiresAt:new Date(who.loginExpiresAt).toISOString(),installationEpoch:principal.installation_epoch,
               commandKey:command.idempotencyKey,commandSha256:requestSha256,controlRevision:(BigInt(s.control_revision)+1n).toString(),authorityEpoch:(BigInt(s.authority_epoch)+1n).toString(),
-              createdAt:new Date().toISOString(),authorityExpiresAt:expiry.toISOString(),policy:requestedPolicy,
+              createdAt:issuedAt.toISOString(),authorityExpiresAt:expiry.toISOString(),policy:requestedPolicy,
               ...(runUntil?{runUntil}:{})});
           }else if(command.action!=='enable'&&command.action!=='disable'&&existingOutput&&existingOutput.actorId===who.userId&&existingOutput.loginId===who.loginId)output=existingOutput;
           await c.query(`UPDATE pf_recalculation_state SET control_revision=control_revision+1,authority_epoch=authority_epoch+1,enabled=$2,paused=$3,

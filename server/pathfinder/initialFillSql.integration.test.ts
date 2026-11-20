@@ -20,6 +20,7 @@ import { syntheticInitialFillBarrierInputs } from './initialFillBarrierFixtures.
 import { defaultOptions, type EngineResponse, type ScopedDependencySnapshot } from './jobContracts.js';
 import { hash } from './dependencies.js';
 import { INITIAL_FILL_ROUTING_WHITESPACE, initialFillProvenanceSchema } from '../../shared/pathfinderInitialFill.js';
+import { PATHFINDER_CALCULATION_AUTHORITY_MS } from '../../shared/pathfinderCalculationAuthority.js';
 import { CABLE_ENDPOINT_SELECTION_INDEX_SQL } from './cableEndpointSelectionSchema.js';
 import { geometryTraceFixture } from './geometryTraceFixtures.js';
 import { buildGeometryTrace } from './geometryTraceBuilder.js';
@@ -222,7 +223,9 @@ describe.runIf(Boolean(fixturePath))('PF-U4 owned actual command/mandate/initial
     expect(await commands.save(sample.aggregate.projectId, who, cableIds[0], 'from', command)).toEqual({ ...receipt, duplicate: true }); expect((await counts()).mandates).toBe(1);
     const retained = (await pool.query('SELECT record FROM pf_initial_fill_mandates')).rows[0].record;
     expect(retained).toMatchObject({ actorId: who.userId, loginId: who.loginId, eligibleCableIds: cableIds.filter((_, at) => at !== 3) });
-    expect(Date.parse(retained.authorityExpiresAt)).toBeLessThanOrEqual(Date.parse(retained.createdAt) + 1800000);
+    const impact = (await pool.query('SELECT record FROM pf_location_impacts WHERE id=$1', [retained.impactId])).rows[0].record;
+    expect(Date.parse(impact.authorityExpiresAt)).toBe(Date.parse(impact.createdAt) + PATHFINDER_CALCULATION_AUTHORITY_MS);
+    expect(retained.authorityExpiresAt).toBe(impact.authorityExpiresAt);
   });
   it('legacy v1, calculation-only v2 and explicit v3 null policy never acquire an initial-fill mandate', async () => {
     for (const version of ['v1', 'v2', 'v3'] as const) { const command = await commandFor(version, null), receipt = await commands.save(sample.aggregate.projectId, who, cableIds[0], 'from', command); expect(receipt.initialFillMandate).toBeUndefined(); }
@@ -252,6 +255,17 @@ describe.runIf(Boolean(fixturePath))('PF-U4 owned actual command/mandate/initial
   });
   it('actual SQL trim accepts the complete JS whitespace set with NULL design', async () => {
     await pool.query('UPDATE cables SET routing=$1 WHERE id=$2', [INITIAL_FILL_ROUTING_WHITESPACE, cableIds[0]]); const f = await writable(); expect((await f.run()).status).toBe('written'); expect((await cable()).routing).toBe('/B001');
+  });
+  it('writes the route and design length after a saved location has waited twelve hours', async () => {
+    const f = await writable();
+    vi.useFakeTimers({ toFake:['Date'] });
+    try {
+      vi.setSystemTime(Date.parse(f.mandate.createdAt) + 12 * 60 * 60_000);
+      expect((await f.run()).status).toBe('written');
+      const stored = await cable();
+      expect(stored.routing).toBe('/B001');
+      expect(Number(stored.design_length)).toBeGreaterThan(0);
+    } finally { vi.useRealTimers(); }
   });
   it('zero design, existing route and partial pairs remain unchanged with review-required outcomes', async () => {
     for (const pair of [{ routing: null, length: '0' }, { routing: '/MANUAL', length: null }, { routing: '/MANUAL', length: '21' }]) {

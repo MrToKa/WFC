@@ -4,9 +4,10 @@ import { policyHashSchema as hash, policyRevisionSchema as revision, policyUuidS
 import { endpointCurrentScopeSchema } from './pathfinderEndpointBindings.js';
 import { recalculationPreferencesSchema, recalculationReasonSchema, recalculationTimeoutSchema } from './pathfinderRecalculation.js';
 import { automaticPairPolicySchema } from './pathfinderAutomaticPair.js';
+import { PATHFINDER_CALCULATION_AUTHORITY_MS } from './pathfinderCalculationAuthority.js';
 
 export const LOCATION_IMPACT_LIMITS = Object.freeze({ cables: 10000, chunk: 250, recordBytes: 1024 * 1024, itemBytes: 32768,
-  collectionBytes: 32 * 1024 * 1024, history: 10000, pageSize: 100, attempts: 3, authorityMilliseconds: 1800000, leaseMilliseconds: 60000 });
+  collectionBytes: 32 * 1024 * 1024, history: 10000, pageSize: 100, attempts: 3, authorityMilliseconds: PATHFINDER_CALCULATION_AUTHORITY_MS, leaseMilliseconds: 60000 });
 const timestamp = z.string().datetime().refine(value => value.endsWith('Z'));
 const count = z.number().int().min(0).max(LOCATION_IMPACT_LIMITS.cables);
 const ids = z.array(uuid).max(LOCATION_IMPACT_LIMITS.cables).refine(values => values.every((value, at) => at === 0 || values[at - 1] < value));

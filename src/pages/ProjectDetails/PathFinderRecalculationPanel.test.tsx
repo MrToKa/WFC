@@ -41,11 +41,11 @@ describe('narrow automatic recalculation panel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Configure automatic calculation' })); expect(configure).toHaveBeenCalledOnce();
     expect(screen.getByRole('button', { name: 'Enable automatic recalculation' })).toBeDisabled(); expect(state.command).not.toHaveBeenCalled();
   });
-  it('requires explicit enablement until login expiry with current preferences and never submits on mount', () => {
+  it('shows the 48-hour window and requires explicit enablement with current preferences', () => {
     const state = setup(); render(<PathFinderRecalculationPanel {...props} />); expect(state.command).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Enable automatic recalculation' }));
     expect(state.command).toHaveBeenCalledWith(expect.objectContaining({ schemaVersion: 'wfc.pf.recalculation-command.v2', action: 'enable', expectedControlRevision: '4', preferences: props.preferences, timeoutMilliseconds: 60000, idempotencyKey: expect.any(String), automaticPairPolicy: AUTOMATIC_PAIR_POLICY, runUntil: 'login-expiry' }));
-    expect(screen.getByText(/enabling administrator’s login is valid/)).toBeVisible();
+    expect(screen.getByText(/up to 48 hours while your administrator login is valid/)).toBeVisible();
     expect(screen.getByText(/Cables with manual or execution protection keep their current routes/)).toBeVisible();
     expect(screen.getByRole('spinbutton', { name: 'Calculation timeout per cable (ms)' })).toBeVisible();
     expect(screen.getByText(/separate Background model recalculation setting calculates proposals only/)).toBeVisible();
