@@ -153,6 +153,29 @@ describe('capacity-aware native search',()=>{
     expect(engine.mock.calls[2][0].excludedRouteCodes).toEqual(['/FEEDER-EAST', '/THIRD', '/TURN_EAST']);
     expect(result.response.route?.routeCodes).toEqual(west);
   });
+  it('keeps a required endpoint route when another panel feeder fits better', async () => {
+    const placement = corridorCapacity({ '/FEEDER-EAST': 95, '/5LD04': 20 });
+    placement.bundleRoute = { kind: 'required', routeCodes: east };
+    const engine = vi.fn().mockResolvedValueOnce(corridorRoute(east)).mockResolvedValueOnce(corridorRoute(west));
+    const result = await run({ request: { ...request, preferredBundleRouteCodes: east }, context: placement, execute: engine });
+    expect(result.response.route?.routeCodes).toEqual(east);
+    expect(engine).toHaveBeenCalledTimes(1);
+  });
+  it('records the entire ordered bundle route and restores it for native replay',async()=>{
+    const required={...context(),bundleRoute:{kind:'required' as const,routeCodes:['/A']}};
+    const r=await run({request:{...request,preferredBundleRouteCodes:['/A']},context:required});
+    const query=r.response.trayCapacity!.query!;
+    expect(query.bundlePolicy).toBe('same-endpoint-pair-v1');
+    expect(withNativeRoutingQuery(request,query).preferredBundleRouteCodes).toEqual(['/A']);
+  });
+  it('refuses a partial match, a mandatory capacity violation and a failed common route without clearing the current routing',async()=>{
+    const required={...context(),bundleRoute:{kind:'required' as const,routeCodes:['/B','/A']}};
+    for(const response of [route('/A'),noPath]){
+      await expect(run({context:required,execute:vi.fn(async()=>response)})).rejects.toMatchObject({code:'BUNDLE_ROUTE_REVIEW_REQUIRED'});
+    }
+    await expect(run({context:{...context(c=>c),bundleRoute:{kind:'required',routeCodes:['/A']}}}))
+      .rejects.toMatchObject({code:'BUNDLE_ROUTE_REVIEW_REQUIRED'});
+  });
   it('retains independent cable Purpose permissions through capacity query restoration and retries',async()=>{
     const scoped={...request,allowedPurposeRouteCodes:['/A','/B']};
     expect(withNativeRoutingQuery(scoped,{timeoutMilliseconds:30000,excludedRouteCodes:['/A'],routeCostMultipliers:[]})

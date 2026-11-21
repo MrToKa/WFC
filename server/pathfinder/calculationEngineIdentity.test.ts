@@ -61,7 +61,8 @@ describe('separate v8 barrier calculation implementation identity',()=>{
     for(const name of ['./sameEndpointCalculationReuse.js','./verifiedSameEndpointReuse.js','./runtime.js','./automaticPairWriter.js','./manualRoutingContracts.js','./manualRoutingWorker.js','./manualRoutingSchema.js','./preparationEngineLane.js'])expect(closure.map(file=>file.name)).toContain(name);
     expect(closure).toHaveLength(calculationProjectionFiles().length+25);
     expect(closure.map(file=>file.name)).toContain('./manualRoutingDesignWriter.js');
-    expect(calculationProjectionFiles()).toHaveLength(36);
+    expect(calculationProjectionFiles()).toHaveLength(39);
+    expect(closure.map(file => file.name)).toEqual(expect.arrayContaining(['./cableRouteBundles.js', './bundleRoutingPolicy.js', './capacityRoutingExecution.js']));
     expect(calculationProjectionFiles().map(file => file.name)).toContain('./ownedPreparationSnapshot.js');
   });
   it.each(['PathFinder.Barriers.dll','PathFinder.BarrierVerifier.dll'])('invalidates exact identity when %s bytes change',async name=>{

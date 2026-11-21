@@ -54,6 +54,8 @@ function capacityNativeBody(value: unknown, dependencies: BarrierDependencySnaps
   if (balance && !capacity.query) return null;
   if (capacity.query && (hash(capacity.query) !== hash({ timeoutMilliseconds: request.timeoutMilliseconds,
     excludedRouteCodes: codes, routeCostMultipliers: weights,
+    ...(capacity.query.bundlePolicy ? {bundlePolicy:capacity.query.bundlePolicy}:{}),
+    ...(Object.hasOwn(request,'preferredBundleRouteCodes') ? {preferredBundleRouteCodes:request.preferredBundleRouteCodes}:{}),
     ...(hasParallelOccupancy ? {parallelPowerTrayOccupancies:request.parallelPowerTrayOccupancies} : {}) }) || !validCodes(capacity.query.excludedRouteCodes))) return null;
   const unknown = capacity.unavailableRouteCodes.length > 0 || capacity.policyIssue !== undefined;
   if (capacity.outcome !== (unknown ? 'unavailable' : !restricted ? 'balanced' : codes.length ? 'rerouted' : 'fits')) return null;
@@ -142,6 +144,7 @@ export function createVerifiedSameEndpointReuse(configuration: Configuration) {
       const targetRequest = !request && observedScope ? { ...reconstructed,
         ...(Object.hasOwn(entry.request, 'excludedRouteCodes') ? { excludedRouteCodes: structuredClone(entry.request.excludedRouteCodes) } : {}),
         ...(Object.hasOwn(entry.request, 'routeCostMultipliers') ? { routeCostMultipliers: structuredClone(entry.request.routeCostMultipliers) } : {}),
+        ...(Object.hasOwn(entry.request, 'preferredBundleRouteCodes') ? {preferredBundleRouteCodes:structuredClone(entry.request.preferredBundleRouteCodes)} : {}),
         ...(Object.hasOwn(entry.request, 'parallelPowerTrayOccupancies') ? { parallelPowerTrayOccupancies: structuredClone(entry.request.parallelPowerTrayOccupancies) } : {}) } : reconstructed;
       if (sameEndpointComputationKey(dependencies, targetRequest) !== key) continue;
       const response = cache.get(dependencies, targetRequest); if (!response) { entries.delete(key); continue; }

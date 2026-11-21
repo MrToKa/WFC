@@ -20,6 +20,7 @@ import { SECONDARY_ROUTE_CODE } from '../../shared/pathfinderDirectSecondary.js'
 import { isNativeRouteCode, MAX_NATIVE_ROUTE_CODE_LENGTH } from './jobContracts.js';
 import { countSourceLocations, fitsSourceCorridor, leadsFromTo, sourceRoutePrefix, SOURCE_CORRIDOR_LIMITS,
   type SourceCorridorPlan, type SourcePath } from './sourceCorridors.js';
+import { bundleCodes, readBundlePairs, readBundleRoute, type BundleRoute } from './cableRouteBundles.js';
 
 const LIMIT = 100000;
 const ASSESSMENT_CODES = 128;
@@ -54,6 +55,7 @@ const unionRouting = (current: string | null, proposed: string | null): string |
 type PolicyIssue = TrayCapacityDiagnostics['policyIssue'];
 export type TrayCapacityRoutingContext = {
   sequentialRebalance?: boolean;
+  bundleRoute?: BundleRoute;
   policy: { enabled: boolean; minimumFreeSpacePercent: number | null; effectiveMinimumFreeSpacePercent: number | null;
     tolerancePercentagePoints: 3; policyIssue?: PolicyIssue };
   minimumFreeSpacePercent: number | null; effectiveMinimumFreeSpacePercent: number | null;
@@ -71,7 +73,7 @@ export type TrayCapacityRoutingContext = {
 /** Builds the effective placement for this job without changing the Cable List.
  * Explicit bulk runs release eligible old placements and reserve a common route for each compatible group. */
 export async function readTrayCapacityRouting(client: PoolClient, input: {
-  projectId: string; jobId: string; cableId: string;
+  projectId: string; jobId: string; cableId: string; bundleRouting?: boolean;
 }): Promise<TrayCapacityRoutingContext | null> {
   const { projectId, jobId, cableId } = input;
   const row = (await client.query<ProjectRow>('/* tray-capacity:project */ SELECT p.* FROM projects p WHERE p.id=$1', [projectId])).rows[0];
@@ -90,12 +92,20 @@ export async function readTrayCapacityRouting(client: PoolClient, input: {
     LEFT JOIN pf_cable_routing_controls k ON k.project_id=c.project_id AND k.cable_id=c.id
     WHERE c.project_id=$1 ORDER BY c.cable_id,c.id LIMIT 100001`, [projectId])).rows;
   const trays = trayRows.slice(0, LIMIT).map(mapTrayRow), cables = cableRows.slice(0, LIMIT).map(mapCableRow);
-  const source = cables.find(value => value.id === cableId), sourceKey = source ? groupKey(source) : null;
+  const pairs = input.bundleRouting ? await readBundlePairs(client, projectId, cables) : null;
+  const routeGroup = (cable: PublicCable) => pairs?.get(cable.id)?.key ?? groupKey(cable);
+  const bulkRouteGroup = (cable: PublicCable) => pairs?.get(cable.id)?.key ?? bulkGroupKey(cable);
+  const routingForPeer = (routing: string | null, donorId: string, peerId: string) => {
+    const donor = pairs?.get(donorId), peer = pairs?.get(peerId);
+    if (!routing || !donor || !peer || donor.key !== peer.key || donor.reverse === peer.reverse) return routing;
+    return bundleCodes(routing)?.reverse().join('') ?? routing;
+  };
+  const source = cables.find(value => value.id === cableId), sourceKey = source ? routeGroup(source) : null;
   const toKey = source ? destinationKey(source) : null;
   const toGroup = toKey ? cables.filter(value => destinationKey(value) === toKey) : [];
   const groups = new Map<string, PublicCable[]>();
   for (const cable of cables) {
-    const key = groupKey(cable); if (!key) continue;
+    const key = routeGroup(cable); if (!key) continue;
     const previous = groups.get(key); if (previous) previous.push(cable); else groups.set(key, [cable]);
   }
   const completed = (await client.query<{ cable_id: string; status: string; route_codes: unknown; route_text: string | null;
@@ -155,10 +165,10 @@ export async function readTrayCapacityRouting(client: PoolClient, input: {
     if (mandateRow.item_state === 'waiting' || mandateRow.item_state === 'running') pendingPlacements.add(mandate.cableId);
     if (mandateRow.item_state === 'complete' && mandateRow.item_status === 'calculated') proposedPlacements.add(mandate.cableId);
   }
-  const bulkKey = source && bulkCandidates.has(cableId) ? bulkGroupKey(source) : null;
+  const bulkKey = source && bulkCandidates.has(cableId) ? bulkRouteGroup(source) : null;
   const bulkGroups = new Map<string, PublicCable[]>();
   for (const cable of cables) {
-    const key = bulkCandidates.has(cable.id) ? bulkGroupKey(cable) : null;
+    const key = bulkCandidates.has(cable.id) ? bulkRouteGroup(cable) : null;
     if (key) {
       const members = bulkGroups.get(key) ?? [];
       members.push(cable);
@@ -166,16 +176,16 @@ export async function readTrayCapacityRouting(client: PoolClient, input: {
     }
   }
   const group = !source ? [] : sequentialRebalance ? (bulkKey && bulkGroups.get(bulkKey)) || [source]
-    : cables.filter(value => value.id === cableId || (sourceKey !== null && groupKey(value) === sourceKey));
+    : cables.filter(value => value.id === cableId || (sourceKey !== null && routeGroup(value) === sourceKey));
   const groupIds = new Set(group.map(value => value.id));
   const fallbackGroupIds = group.length ? group.map(value => value.id) : [cableId];
   const occupancy = new Map(cables.map(value => [value.id, { ...value,
     routing: pendingPlacements.has(value.id) ? null : sequentialRebalance ? currentRows.get(value.id)!.effective_routing : value.routing }]));
   const originalRouting = new Map(cables.map(value => [value.id, value.routing]));
   const observedPaths = new Map<string, string[]>();
-  const plannedGroupRoutes = new Map<string, string>();
+  const plannedGroupRoutes = new Map<string, { cableId: string; routing: string }>();
   for (const member of sequentialRebalance ? [] : toGroup) {
-    const key = groupKey(member), codes = orderedCodes(member.routing);
+    const key = routeGroup(member), codes = orderedCodes(member.routing);
     if (key && !observedPaths.has(key) && codes.length && codes.length <= ASSESSMENT_CODES && codes.every(code => code.length <= MAX_NATIVE_ROUTE_CODE_LENGTH)) observedPaths.set(key, codes);
   }
   for (const proposal of completed.slice(0, LIMIT)) {
@@ -192,12 +202,12 @@ export async function readTrayCapacityRouting(client: PoolClient, input: {
       if (routing !== null && proposal.sealed && bulkCandidates.has(donor.id)
         && (proposedPlacements.has(donor.id) || donor.routing === proposal.route_text)) {
         if (proposedPlacements.has(donor.id)) donor.routing = routing;
-        const key = bulkGroupKey(donor);
-        if (key) plannedGroupRoutes.set(key, routing);
+        const key = bulkRouteGroup(donor);
+        if (key) plannedGroupRoutes.set(key, { cableId: donor.id, routing });
       }
       continue;
     }
-    const key = groupKey(donor), recipients = key ? groups.get(key) ?? [donor] : [donor];
+    const key = routeGroup(donor), recipients = key ? groups.get(key) ?? [donor] : [donor];
     if (key && destinationKey(donor) === toKey) {
       const codes = proposal.status === 'calculated' ? orderedCodes(rawCodes as string[]) : [];
       if (codes.length && codes.length <= ASSESSMENT_CODES && codes.every(code => code.length <= MAX_NATIVE_ROUTE_CODE_LENGTH)) observedPaths.set(key, codes);
@@ -207,21 +217,25 @@ export async function readTrayCapacityRouting(client: PoolClient, input: {
       // A mandate permits planning replacement of the active group, but is not
       // evidence that another group's writer committed. Retain its stored route
       // as well as its proposal, deduplicated per cable and tray.
-      occupancy.get(recipient.id)!.routing = unionRouting(originalRouting.get(recipient.id) ?? null, routing);
+      occupancy.get(recipient.id)!.routing = unionRouting(originalRouting.get(recipient.id) ?? null, routingForPeer(routing, donor.id, recipient.id));
     }
   }
   if (sequentialRebalance) {
-    for (const [key, routing] of plannedGroupRoutes) {
+    for (const [key, { cableId: donorId, routing }] of plannedGroupRoutes) {
       for (const recipient of bulkGroups.get(key) ?? []) {
-        if (pendingPlacements.has(recipient.id)) occupancy.get(recipient.id)!.routing = routing;
+        if (pendingPlacements.has(recipient.id)) occupancy.get(recipient.id)!.routing = routingForPeer(routing, donorId, recipient.id);
       }
     }
     for (const member of toGroup) {
-      const key = groupKey(member), codes = orderedCodes(occupancy.get(member.id)?.routing ?? null);
+      const key = routeGroup(member), codes = orderedCodes(occupancy.get(member.id)?.routing ?? null);
       if (key && !observedPaths.has(key) && codes.length && codes.length <= ASSESSMENT_CODES
         && codes.every(code => code.length <= MAX_NATIVE_ROUTE_CODE_LENGTH)) observedPaths.set(key, codes);
     }
   }
+  const bundleKey = source ? pairs?.get(source.id)?.key : undefined;
+  const bundleGroup = bundleKey ? cables.filter(cable => pairs?.get(cable.id)?.key === bundleKey) : [];
+  const bundleRoute = !pairs ? undefined : cableRows.length > LIMIT ? { kind: 'conflict' as const }
+    : await readBundleRoute(client, projectId, jobId, cableId, bundleGroup, pairs);
   // Only observed paths with different From legs can establish a shared To corridor.
   // A same-destination member never inherits another member's unverified From prefix.
   const observations = [...observedPaths.entries()].slice(-64), suffixes = new Map<string, string[]>();
@@ -345,10 +359,10 @@ export async function readTrayCapacityRouting(client: PoolClient, input: {
         if (codes.length && fixed.size < SOURCE_CORRIDOR_LIMITS.pathsPerKind) fixed.set(codes.join(''), { codes, kind: 'fixed' });
         continue;
       }
-      const key = bulkGroupKey(member);
+      const key = bulkRouteGroup(member);
       const planned = key ? plannedGroupRoutes.get(key) : undefined;
       if (key && planned) {
-        const codes = directedCodes(planned);
+        const codes = directedCodes(routingForPeer(planned.routing, planned.cableId, member.id));
         if (codes.length && !adopted.has(key) && adopted.size < SOURCE_CORRIDOR_LIMITS.pathsPerKind) adopted.set(key, { codes, kind: 'adopted' });
         continue;
       }
@@ -398,7 +412,7 @@ export async function readTrayCapacityRouting(client: PoolClient, input: {
       tolerancePercentagePoints: TRAY_CAPACITY_TOLERANCE_PERCENTAGE_POINTS, ...(policyIssue ? { policyIssue } : {}) },
     minimumFreeSpacePercent: minimum, effectiveMinimumFreeSpacePercent: effectiveMinimum,
     tolerancePercentagePoints: TRAY_CAPACITY_TOLERANCE_PERCENTAGE_POINTS, occupancySha256,
-    sequentialRebalance, groupKey: sequentialRebalance ? bulkKey ?? cableId : sourceKey ?? cableId,
+    sequentialRebalance, ...(bundleRoute ? { bundleRoute } : {}), groupKey: sequentialRebalance ? bulkKey ?? cableId : sourceKey ?? cableId,
     groupCableCount: fallbackGroupIds.length, groupCableIds: fallbackGroupIds,
     restrictionEnabled, routeCostMultipliers, parallelPowerTrayOccupancies, sameToGroupKey: toKey ?? cableId,
     sameToGroupCableIds: toGroup.map(value => value.id), preferredCorridors, sourceCorridorPlan, settledSource, evaluate,

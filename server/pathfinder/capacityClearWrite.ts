@@ -56,7 +56,7 @@ export async function readCurrentCapacityClearEvidence(client: PoolClient, input
   const { dependencies, result: raw, jobId } = input;
   signal?.throwIfAborted(); if (!isCapacityNoPathResult(dependencies, raw)) return null;
   const result = raw as Row;
-  const context = await readTrayCapacityRouting(client, { projectId: dependencies.projectId, jobId, cableId: dependencies.cableId });
+  const context = await readTrayCapacityRouting(client, { projectId: dependencies.projectId, jobId, cableId: dependencies.cableId, bundleRouting:Boolean(dependencies.settings.endpointBundling) });
   signal?.throwIfAborted(); if (!context) return null;
   const evidence = { schemaVersion: 'wfc.pf.capacity-clear-evidence.v1' as const, projectId: dependencies.projectId, cableId: dependencies.cableId,
     dependencySha256: digest(dependencies), engineResultSha256: digest(raw), verifiedExclusions: context.evaluate(result.trayCapacity.excludedRouteCodes) };
@@ -78,7 +78,7 @@ export async function readCurrentPositiveCapacity(client: PoolClient, input: { d
     if (calculationMode !== 'calculate' || dependencies.schemaVersion !== 'pathfinder.dependencies.v8'
       || result.status !== 'calculated' || result.route?.success !== true) return false;
   } catch { return false; }
-  const context = await readTrayCapacityRouting(client, { projectId: dependencies.projectId, jobId, cableId: dependencies.cableId });
+  const context = await readTrayCapacityRouting(client, { projectId: dependencies.projectId, jobId, cableId: dependencies.cableId, bundleRouting:Boolean(dependencies.settings.endpointBundling) });
   signal?.throwIfAborted();
   if (!context || context.policy.enabled !== true || context.minimumFreeSpacePercent !== policy.minimumFreeSpacePercent
     || context.effectiveMinimumFreeSpacePercent !== effectiveTrayCapacityMinimum(policy.minimumFreeSpacePercent)

@@ -37,6 +37,8 @@ export const trayCapacityResultSchema=trayCapacityDiagnosticsSchema.extend({
     excludedRouteCodes:z.array(nativeRouteCodeSchema).max(4096),
     routeCostMultipliers:z.array(z.object({routeCode:nativeRouteCodeSchema,
       multiplier:z.number().finite().min(1).max(1000)}).strict()).max(4096),
+    bundlePolicy:z.literal('same-endpoint-pair-v1').optional(),
+    preferredBundleRouteCodes:z.array(z.string().regex(/^\/[A-Z0-9][A-Z0-9_.-]*$/).max(256)).min(1).max(102).optional(),
     parallelPowerTrayOccupancies:parallelPowerTrayOccupanciesSchema.optional()}).strict().optional(),
 }).strict();
 
@@ -66,6 +68,7 @@ export const createJobSchema = z.object({cableIds:z.array(uuid).min(1).max(10_00
     {path:['cableIds'],message:'The selected cable IDs must be unique.'});
 export type EngineOptions = z.infer<typeof optionsSchema>;
 export type ProjectSettings = {revision:string;connectionGap:string;secondaryTrayLength:string|null;endConnectionLength:string;additionalBendingPercent:string;
+  endpointBundling?:'same-endpoint-pair-v1';
   routingBalance?:{mode:'destination-groups-v1';layoutSha256:string};
   trayCapacity?:{enabled:true;minimumFreeSpacePercent:number|null;tolerancePercentagePoints:3;layoutSha256:string}};
 export type HistoricalDependencySnapshot = {

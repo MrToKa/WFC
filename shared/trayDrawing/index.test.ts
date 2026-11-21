@@ -25,6 +25,32 @@ function dividers(result: ReturnType<typeof computeTrayDrawing>) {
 }
 
 describe('shared pure tray placement', () => {
+  it('packs an exact endpoint pair together in existing equal-diameter slots, including reversed routes', () => {
+    const items = ['/R/S/', '/R/T/', '/S/R/', '/R/S/', '/R/S/'].map((routing, i) => ({
+      ...cable(i + 1, 'Control'), routing, cableTypeId: i === 3 ? 'other' : 'type',
+      fromLocation: i === 2 ? 'B' : i === 4 ? null : 'A', toLocation: i === 2 ? 'A' : 'B',
+    }));
+    const result = computeTrayDrawing(input(items));
+    const baseline = computeTrayDrawing(input(items.map(item => ({ ...item, routing: null }))));
+    expect(result.placements.map(p => p.displayNumber)).toEqual([1, 3, 2, 4, 5]);
+    expect(result.placements.map(p => [p.xPx, p.yPx])).toEqual(baseline.placements.map(p => [p.xPx, p.yPx]));
+    expect(result.summary!.occupiedWidthWithoutBundleSpacingMm).toBe(baseline.summary!.occupiedWidthWithoutBundleSpacingMm);
+  });
+  it('keeps interleaved phase triplets on distinct routes in separate clamps', () => {
+    const layoutConfig = defaultCategoryLayoutConfig(1);
+    layoutConfig.power.trefoil = true;
+    layoutConfig.power.applyPhaseRotation = true;
+    const cables = Array.from({ length: 6 }, (_, i) => ({
+      ...cable(i + 1, 'Power'), cableTypeId: 'type', routing: i % 2 ? '/R/T/' : '/R/S/',
+    }));
+    const result = computeTrayDrawing(input(cables, modes(), { layoutConfig }));
+    expect(result.summary!.trefoilClamps?.map(group => group.cables.map(c => c.cableId))).toEqual([[1, 3, 5], [2, 4, 6]]);
+  });
+  it.each(['wfc-tray-placement-v2', 'wfc-tray-placement-v3'])('can replay saved layouts produced by %s', version => {
+    const layout = computeTrayDrawing(input([cable(1, 'Control')]));
+    expect(layout.algorithmVersion).toBe('wfc-tray-placement-v4');
+    expect(parseTrayDrawingLayout({ ...layout, algorithmVersion: version }).algorithmVersion).toBe(version);
+  });
   it('places every arbitrary purpose using its real diameter without electrical packing or metadata changes', () => {
     const cables = [cable(1, 'Power', 20), cable(2, 'Control', 12), cable(3, 'Plastic tubing', 6), cable(4, 'Instrumentation', 10)];
     const request = input(cables);

@@ -28,6 +28,7 @@ export function sameEndpointComputationKey(dependencies: DependencySnapshot, req
     const { requestId: _correlation, ...nativeInput } = request;
     return digest({ schemaVersion: 'wfc.pf.same-endpoint-computation.v1', engineIdentity: dependencies.engineIdentity,
       ...(dependencies.settings.trayCapacity?{trayCapacity:dependencies.settings.trayCapacity}:{}),
+      ...(dependencies.settings.endpointBundling?{endpointBundling:dependencies.settings.endpointBundling}:{}),
       ...(dependencies.settings.routingBalance?{routingBalance:dependencies.settings.routingBalance}:{}),
       endpointResolution: dependencies.endpointResolution, from: dependencies.from, to: dependencies.to,
       ...(Object.hasOwn(dependencies, 'barrierQualification') ? { barrierQualification: dependencies.barrierQualification } : {}), nativeInput });

@@ -50,6 +50,21 @@ internal static partial class Program
         }
         else local = CapacityRouting.CalculateWithLocalApproaches(purposeTrays, request.ExcludedRouteCodes, Point(request.From), Point(request.To), category,
             oracle, options, limits: limits, drillThroughWalls: bypass, cancellationToken: token, routeCostMultipliers: request.RouteCostMultipliers);
+        if (request.PreferredBundleRouteCodes is not null && !BundleRoute.MatchesComputed(request, local.RouteEvaluation.Route))
+        {
+            bool directSelected = secondary?.DistanceQualified == true && secondary.DirectDisposition is "clear" or "bypassed";
+            bool distanceAssessed = request.DirectSecondaryPolicy is null || secondary?.DistanceDecision is not null;
+            if (!directSelected && distanceAssessed && BundleRoute.OrderedText(request) is { } ordered)
+            {
+                // Recompute the full approach and all barrier checks on the requested sequence.
+                // The original direct-SECONDARY assessment still binds the automatic calculation.
+                local = new RouteCalculator().CalculateManualOrdered(CapacityRouting.Filter(purposeTrays, request.ExcludedRouteCodes, token),
+                    ordered, Point(request.From), Point(request.To), category, oracle, options, limits: limits,
+                    drillThroughWalls: bypass, cancellationToken: token);
+            }
+            if (local.RouteEvaluation.Route.Success && !BundleRoute.MatchesComputed(request, local.RouteEvaluation.Route))
+                return BarrierFailure(request, context, "model_needs_review", "SHARED_ROUTE_SEQUENCE_MISMATCH", BundleRoute.Mismatch);
+        }
         token.ThrowIfCancellationRequested(); var evaluated = local.RouteEvaluation;
         var route = evaluated.Route;
         var distance = secondary?.DistanceDecision is { } raw ? DirectSecondaryDecision.Capture(raw) : null;

@@ -1,3 +1,5 @@
+export const TRAY_DRAWING_ALGORITHM = 'wfc-tray-placement-v4' as const;
+export const TRAY_DRAWING_ALGORITHMS = ['wfc-tray-placement-v2', 'wfc-tray-placement-v3', TRAY_DRAWING_ALGORITHM] as const;
 /** Structural, serializable drawing inputs. This package never imports browser application modules. */
 export type DrawingCable = {
   id: string;
@@ -6,6 +8,9 @@ export type DrawingCable = {
   purpose?: string | null;
   fromLocation?: string | null;
   toLocation?: string | null;
+  routing?: string | null;
+  mto?: string | null;
+  cableTypeId?: string | null;
 };
 export type DrawingTray = { id?: string; name: string; widthMm?: number | null; heightMm?: number | null; useTrefoilClamps?: boolean };
 export type CategoryKey = 'mv' | 'power' | 'vfd' | 'control';

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PoolClient } from 'pg';
 import { createHash } from 'node:crypto';
 import { readTrayCapacityRouting } from './trayCapacityRouting.js';
+import { readEndpointBundlePlan } from './cableRouteBundles.js';
 import { readDrawingPolicy } from './drawingPolicy.js';
 import { DEFAULT_DRAWING_MODES } from '../../shared/pathfinderDrawingPolicy.js';
 import { AUTOMATIC_PAIR_POLICY, automaticPairMandateHashInput, automaticPairMandateSchema } from '../../shared/pathfinderAutomaticPair.js';
@@ -57,6 +58,9 @@ function fixture() {
   const mandates = cables.map(value => mandate(value.id));
   const overrides: Array<{ tray_id: string; revision: string; value: unknown }> = [];
   const materials: Array<{ id: string; tray_type: string; rung_height_mm: string | null }> = [];
+  const bundleEndpoints:Array<{normalized_alias:string;location_id:string;object_key:string|null}>=[];
+  const bundleStates=new Map<string,{automatic_from_job?:boolean;execution_locked?:boolean;manual_protected?:boolean;
+    execution_routing?:string;manual_routing?:string;automatic_routing?:string;job_routing?:string}>();
   const calls: string[] = [];
   const query = vi.fn(async (sql: string) => {
     calls.push(sql);
@@ -64,6 +68,9 @@ function fixture() {
     if (sql.includes('tray-capacity:trays')) return { rows: trays };
     if (sql.includes('tray-capacity:cables')) return { rows: cables.map(cable => ({ ...cable,
       effective_routing: cable.execution_locked ? cable.execution_routing : cable.manual_protected ? cable.manual_routing : cable.routing })) };
+    if (sql.includes('endpoint-bundle:cables')) return { rows: cables };
+    if (sql.includes('endpoint-bundle:endpoints')) return {rows:bundleEndpoints};
+    if (sql.includes('endpoint-bundle:routes')) return {rows:cables.map(cable=>({cable_id:cable.id,...bundleStates.get(cable.id)}))};
     if (sql.includes('tray-capacity:completed')) return { rows: proposals.map(value => {
       const result = value.result as { status: string; route?: { routeCodes: string[] } };
       return { cable_id: value.cable_id, status: result.status, route_codes: result.route?.routeCodes ?? null,
@@ -78,7 +85,8 @@ function fixture() {
   });
   const client = { query } as unknown as PoolClient;
   const read = (selected = cableId) => readTrayCapacityRouting(client, { projectId, jobId, cableId: selected });
-  return { project, trays, cables, proposals, settledSources, mandates, overrides, materials, calls, read };
+  const bundle=(selected=cableId)=>readEndpointBundlePlan(client,{projectId,jobId,cableId:selected});
+  return { project, trays, cables, proposals, settledSources, mandates, overrides, materials, calls, read,bundle,bundleStates,bundleEndpoints,client };
 }
 beforeEach(() => {
   vi.mocked(readDrawingPolicy).mockResolvedValue({ schemaVersion: 'pathfinder.drawing-purpose-policy.v1', projectId,
@@ -190,6 +198,55 @@ describe('transaction-local tray capacity inputs', () => {
       expect(current[1]).toEqual(original[1]);
     });
 
+  it('pins the whole route across jobs for a reversed physical pair with different logical tags',async()=>{
+    const f=fixture(),[first,peer,other]=f.cables;
+    for(const cable of f.cables){cable.mto='LV';cable.type_purpose='Power';}
+    first.from_location='RIO1';first.to_location='MOTOR-A';first.routing=null;
+    peer.from_location='PTC-A';peer.to_location='MCC1';peer.routing='/SECONDARY/B002/LINK/B002/END';
+    other.from_location='MOTOR-B';other.to_location='MCC1';
+    for(const [i,[name,object]] of [['RIO1','CAB'],['MCC1','CAB'],['MOTOR-A','PUMP'],['PTC-A','PUMP'],['MOTOR-B','OTHER']].entries()){
+      f.bundleEndpoints.push({normalized_alias:name,location_id:id(50+i),object_key:object});
+    }
+    const plan=await f.bundle(),expected=['/END','/B002','/LINK','/B002','/SECONDARY'];
+    expect(plan).toEqual({groupCableIds:[first.id,peer.id],bundleRoute:{kind:'required',routeCodes:expected}});
+    const capacity=await readTrayCapacityRouting(f.client,{projectId,jobId,cableId:first.id,bundleRouting:true});
+    expect(capacity?.groupCableIds).toEqual(plan.groupCableIds);expect(capacity?.bundleRoute).toEqual(plan.bundleRoute);
+    expect((await f.bundle(other.id)).bundleRoute).toEqual({kind:'free'});
+    peer.type_purpose='Control';expect((await f.bundle()).groupCableIds).toEqual([first.id]);
+  });
+  it('honors fixed and current-job sibling decisions, ignores self and reports conflicting peers',async()=>{
+    const f=fixture(),[first,second,third]=f.cables;
+    third.from_location=second.from_location;third.to_location=second.to_location;
+    for(const cable of f.cables) cable.routing=null;
+    f.bundleStates.set(first.id,{automatic_from_job:true,automatic_routing:'/SELF',job_routing:'/SELF'});
+    expect((await f.bundle()).bundleRoute).toEqual({kind:'free'});
+    f.bundleStates.set(second.id,{automatic_from_job:true,job_routing:'/ENTRY/B002/EXIT'});
+    expect((await f.bundle()).bundleRoute).toEqual({kind:'required',routeCodes:['/ENTRY','/B002','/EXIT']});
+    f.bundleStates.set(third.id,{execution_locked:true,execution_routing:'/ENTRY/B001/EXIT'});
+    expect((await f.bundle()).bundleRoute.kind).toBe('conflict');
+    f.bundleStates.set(third.id,{manual_protected:true,manual_routing:'/ENTRY/B002/EXIT'});
+    expect((await f.bundle()).bundleRoute.kind).toBe('required');
+    f.bundleStates.set(second.id,{automatic_routing:'/ENTRY/B001/EXIT'});
+    expect((await f.bundle()).bundleRoute.kind).toBe('conflict');
+  });
+  it('anchors a coherent established route in a full batch and refuses an existing two-member split in both directions',async()=>{
+    const f=fixture(),[first,second]=f.cables;
+    first.routing='/A/B002/END';second.routing='/A/B002/END';
+    expect((await f.bundle(first.id)).bundleRoute).toEqual({kind:'required',routeCodes:['/A','/B002','/END']});
+    second.routing='/A/B001/END';
+    for(const cable of [first,second]) expect((await f.bundle(cable.id)).bundleRoute.kind).toBe('conflict');
+    second.routing=null;
+    expect((await f.bundle(first.id)).bundleRoute).toEqual({kind:'required',routeCodes:['/A','/B002','/END']});
+  });
+  it('uses registry identity for aliases without model objects and never merges different fixed-world locations by coordinates',async()=>{
+    const f=fixture(),[first,second,third]=f.cables;
+    first.from_location='CAB-A';second.from_location='CAB-ALIAS';third.from_location='CAB-OTHER';
+    for(const cable of f.cables)cable.to_location='MOTOR';
+    f.bundleEndpoints.push({normalized_alias:'CAB-A',location_id:id(61),object_key:null},
+      {normalized_alias:'CAB-ALIAS',location_id:id(61),object_key:null},{normalized_alias:'CAB-OTHER',location_id:id(62),object_key:null});
+    expect((await f.bundle()).groupCableIds).toEqual([first.id,second.id]);
+    second.type_purpose='Power';expect((await f.bundle()).groupCableIds).toEqual([first.id]);
+  });
   it('still balances occupied routes when the minimum restriction checkbox is disabled', async () => {
     const f = fixture(); f.project.cable_layout_settings.autoRerouteForFreeSpace = false;
     const context = (await f.read())!;
