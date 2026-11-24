@@ -41,7 +41,8 @@ function fixture(options: { count?: number; engineFailure?: boolean; unknownComm
   purposeRoute?:'allowed'|'forbidden'|'text-mismatch';
   mutateTarget?: (dependencies: BarrierDependencySnapshot) => void; revokeTarget?: boolean; cancelSource?: boolean;capacity?:boolean;capacityNoAlternative?:boolean;
   balance?:boolean;sequentialRebalance?:boolean;settledSource?:boolean;clearReuseAtSlice?:number[];interleaveGroup?:boolean;capacityNoAlternativeGroup?:boolean;finalCapacityChange?:'hash'|'free';
-  invalidDonor?:'hash'|'wrong-pair'|'wrong-seal-job'|'wrong-seal-cable' } = {}) {
+  invalidDonor?:'hash'|'wrong-pair'|'wrong-seal-job'|'wrong-seal-cable';
+  previousProposal?: 'verified' | 'stale' | 'unsealed' } = {}) {
   const f = syntheticBarrierWriteInputs(), { calculationMode: _mode, ...rawOutput } = f.result;
   if(options.purposeRoute)f.dependencies.cablePurposeRouting={purpose:'Power',allowedRouteCodes:[options.purposeRoute==='forbidden'?'/VFD':'/A']};
   if(options.purposeRoute)rawOutput.route!.routeCodes=['/A'];
@@ -89,6 +90,12 @@ function fixture(options: { count?: number; engineFailure?: boolean; unknownComm
       evaluate,score:(codes:string[])=>({assessment:evaluate(codes),bottleneckOccupiedPercent:73,meanOccupiedPercent:73,knownTrayCount:codes.length,unknownTrayCount:0,sharedSuffixRouteCodes:[]})};
   });
   const proposals: Array<Row> = [], outputs: Array<Row> = [],autoLengths:Array<Row>=[], events: string[] = [], collections = new Map<string, number>();
+  const previous = options.previousProposal && {
+    id: f.id(750), cableId: items[0].cable_id, jobId: f.id(751), status: 'calculated',
+    dependencies: { ...structuredClone(items[0].dependencies),
+      cableWriteRevision: options.previousProposal === 'stale' ? '999' : items[0].dependencies.cableWriteRevision },
+    result: { ...structuredClone(rawOutput), calculationMode: 'calculate' }, proposal_hash: 'a'.repeat(64),
+  };
   let unknownSent = false, slices = 0;
   const query = vi.fn(async (raw: string, values: any[] = []) => {
     const sql = raw.replace(/\s+/g, ' ').trim();
@@ -109,6 +116,9 @@ function fixture(options: { count?: number; engineFailure?: boolean; unknownComm
     }
     if (sql.startsWith("UPDATE pf_job_items SET state='running'")) { items.find(item => item.cable_id === values[2])!.state = 'running'; return { rows: [] }; }
     if (sql.startsWith('SELECT result,dependencies,status FROM pf_proposals')) return { rows: [] };
+    if (sql.startsWith('SELECT id,dependencies,result,proposal_hash,status')) {
+      return { rows: previous && previous.cableId === values[1] ? [previous] : [] };
+    }
     if (sql.startsWith('INSERT INTO pf_proposals')) {
       const record = { id: values[0], projectId: values[1], jobId: values[2], cableId: values[3], status: values[4],
         dependencies: structuredClone(values[5]), result: structuredClone(values[8]), proposalHash: values[9] };
@@ -156,6 +166,11 @@ function fixture(options: { count?: number; engineFailure?: boolean; unknownComm
     baselineHash: hash({ cableId: input.cableId }), dependencyHash: hash(input.dependencies), engineResultSha256: hash(input.result),
     revisionResultSha256: hash({ proposalId: input.proposalId, cableId: input.cableId }) }));
   seams.verify.mockImplementation(async(_client:PoolClient,input:Row)=>{
+    if (previous && input.proposalId === previous.id) {
+      if (options.previousProposal === 'unsealed' || input.proposalHash !== previous.proposal_hash ||
+          hash(input.result) !== hash(previous.result) || hash(input.dependencies) !== hash(previous.dependencies)) return null;
+      return { cableId: previous.cableId };
+    }
     const donor=proposals.find(value=>value.id===input.proposalId);
     if(!donor||donor.proposalHash!==input.proposalHash||hash(donor.result)!==hash(input.result)||hash(donor.dependencies)!==hash(input.dependencies))return null;
     return {jobId:options.invalidDonor==='wrong-seal-job'?f.id(999):donor.jobId,
@@ -190,6 +205,16 @@ beforeEach(() => { vi.resetAllMocks(); seams.identity.mockResolvedValue(syntheti
 afterEach(async () => { for (const worker of active.splice(0)) await worker.stop().catch(() => undefined); });
 
 describe('exact same-endpoint computation reuse across actual one-item worker slices', () => {
+  it.each([['verified', 0], ['stale', 1], ['unsealed', 1]] as const)(
+    'uses native calculation as needed for a %s earlier bulk proposal', async (previousProposal, nativeCalls) => {
+      const f = fixture({ count: 1, bulk: true, previousProposal });
+      f.worker.start();
+      await vi.waitFor(() => expect(f.job.state, f.job.failure ?? undefined).toBe('complete'));
+      await f.worker.stop();
+      expect(f.proposals.map(proposal => proposal.status)).toEqual(['calculated']);
+      expect(f.engine.execute).toHaveBeenCalledTimes(nativeCalls);
+    });
+
   it('reuses the verified route for the whole bulk group before calculating another From/To pair', async () => {
     const f = fixture({ count: 3, bulk: true, capacity: true, sequentialRebalance: true, settledSource: true, interleaveGroup: true });
     f.worker.start();

@@ -337,6 +337,34 @@ async function executeJob(pool:Pool,job:Row,stopping:AbortSignal,ownedEngine:Eng
         }
         const hint=!capacity?.sequentialRebalance&&!settledRequest&&capacityKey?capacityExclusionHint(capacityKey):null;
         if(sharedRequest&&hint)sharedRequest={...sharedRequest,excludedRouteCodes:hint.codes,timeoutMilliseconds:hint.milliseconds};
+        if (sharedRequest && explicitBulkJob &&
+            !dependencies.settings.trayCapacity && !dependencies.settings.routingBalance && !reuse.find(dependencies, sharedRequest)) {
+          const request = sharedRequest;
+          const token = await authorized(async client => {
+            await fencedJob(client, job);
+            const previous = (await client.query<Row>(`SELECT id,dependencies,result,proposal_hash,status
+              FROM pf_proposals WHERE project_id=$1 AND cable_id=$2 ORDER BY created_at DESC,id DESC LIMIT 1`,
+            [job.project_id, item.cable_id])).rows[0];
+            if (previous?.status !== 'calculated' || hash(previous.dependencies) !== hash(dependencies) ||
+                previous.result?.calculationMode !== 'calculate') return null;
+            const {calculationMode: _mode, ...body} = previous.result;
+            const parsed = engineResponseSchema.safeParse(body);
+            if (!parsed.success || !parsed.data.route?.success || !parsed.data.design ||
+                !bundleRouteMatches(bundle, parsed.data.route.routeCodes)) return null;
+            const seal = await verifyRevisionResultForProposal(client, {projectId:job.project_id, proposalId:previous.id,
+              dependencies, result:previous.result, proposalHash:previous.proposal_hash});
+            if (seal?.cableId !== item.cable_id) return null;
+            try {
+              requireCableEngineStrategy(parsed.data, dependencies);
+              requireCalculationLengthLedger(parsed.data, dependencies.settings);
+            } catch (error) {
+              if (!(error instanceof PathFinderError)) throw error;
+              return null;
+            }
+            return reuse.prepareSource(client, dependencies, { ...request, requestId: parsed.data.requestId }, parsed.data, signal);
+          });
+          if (token) reuse.commitSource(token);
+        }
         sharedResponse=sharedRequest&&(!capacity?.sequentialRebalance||settledRequest)?reuse.find(dependencies,sharedRequest):null;
         if(!sharedResponse&&sharedRequest&&hint)sharedRequest=weightedRequest(buildCableEngineRequest(dependencies,requestId,job.timeout_ms));
         let identity=sharedResponse?undefined:dependencies.schemaVersion==='pathfinder.dependencies.v8'
