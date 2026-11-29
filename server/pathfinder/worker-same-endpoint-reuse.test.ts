@@ -63,6 +63,7 @@ function fixture(options: { count?: number; engineFailure?: boolean; unknownComm
     ===hash([right.endpointResolution.from.logicalKey,right.endpointResolution.to.logicalKey,right.cableInputs.mto]);
   const capacityObservations:Array<{cableId:string;weights:unknown;sourceId:string|null}>=[];
   const capacityReads=new Map<string,number>();
+  const assessedCables: string[] = [];
   seams.capacity.mockImplementation(async(_client:PoolClient,input:Row)=>{
     const selected=items.find(item=>item.cable_id===input.cableId)!,restricted=Boolean(options.capacity||options.capacityNoAlternative||options.capacityNoAlternativeGroup);
     const reads=(capacityReads.get(input.cableId)??0)+1;capacityReads.set(input.cableId,reads);
@@ -75,7 +76,7 @@ function fixture(options: { count?: number; engineFailure?: boolean; unknownComm
     const settled=donor?{id:donor.id,proposalHash:options.invalidDonor==='hash'?'0'.repeat(64):donor.proposalHash,
       cableId:donor.cableId,dependencies:structuredClone(donor.dependencies),result:structuredClone(donor.result)}:null;
     capacityObservations.push({cableId:input.cableId,weights:structuredClone(weights),sourceId:settled?.id??null});
-    const evaluate=(codes:string[])=>{const routeCodes=[...new Set(codes.map(value=>'/'+value.replace(/^\/+/,'')))];
+    const evaluate=(codes:string[])=>{assessedCables.push(input.cableId);const routeCodes=[...new Set(codes.map(value=>'/'+value.replace(/^\/+/,'')))];
       const blocked=finalChange&&options.finalCapacityChange==='free'?[]:(options.capacityNoAlternative&&input.cableId===items[0].cable_id
         ||options.capacityNoAlternativeGroup&&samePair(selected.dependencies,items[0].dependencies))?routeCodes:[];
       return {schemaVersion:'wfc.pf.tray-capacity-diagnostics.v1' as const,minimumFreeSpacePercent:30,effectiveMinimumFreeSpacePercent:27,tolerancePercentagePoints:3 as const,
@@ -178,7 +179,7 @@ function fixture(options: { count?: number; engineFailure?: boolean; unknownComm
   const replicaCollect=vi.fn(async(client:PoolClient,projectId:string,cableId:string)=>seams.collect(client,projectId,cableId));
   const reuse=createVerifiedSameEndpointReuse({request:buildCableEngineRequest,readMetadata:metadataRead,collect:replicaCollect});
   const worker = createPathFinderWorker(pool, {} as PathFinderJobs, () => engine, async () => f.dependencies.engineIdentity,reuse); active.push(worker);
-  return { worker, engine, job, items, proposals, outputs,autoLengths, collections, events,metadataRead,replicaCollect,reuse,capacityObservations, get slices() { return slices; } };
+  return { worker, engine, job, items, proposals, outputs,autoLengths, collections, events,metadataRead,replicaCollect,reuse,capacityObservations,assessedCables, get slices() { return slices; } };
 }
 beforeEach(() => { vi.resetAllMocks(); seams.identity.mockResolvedValue(syntheticBarrierEngineIdentity()); seams.blockedSides.mockReturnValue([]); });
 afterEach(async () => { for (const worker of active.splice(0)) await worker.stop().catch(() => undefined); });
@@ -193,6 +194,9 @@ describe('exact same-endpoint computation reuse across actual one-item worker sl
     expect(f.proposals.map(value => value.cableId)).toEqual([f.items[0].cable_id, f.items[2].cable_id, f.items[1].cable_id]);
     expect(f.proposals.map(value => value.result.trayCapacity.groupCableCount)).toEqual([2, 2, 1]);
     expect(f.proposals[0].result.requestId).toBe(f.proposals[1].result.requestId);
+    expect(f.assessedCables).toContain(f.items[0].cable_id);
+    expect(f.assessedCables).not.toContain(f.items[2].cable_id);
+    expect(f.autoLengths.map(value => value.cableId)).toEqual(f.proposals.map(value => value.cableId));
   });
 
   it('publishes a verified bulk centre trial against the saved centre and continues the job',async()=>{

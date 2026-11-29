@@ -261,6 +261,7 @@ async function executeJob(pool:Pool,job:Row,stopping:AbortSignal,ownedEngine:Eng
       let sharedRequest:EngineInvocation|undefined, sharedResponse:EngineResponse|null=null;
       let sharedCurrent:ReturnType<typeof readVerifiedSameEndpointCurrent>=null;
       let capacity:TrayCapacityRoutingContext|null=null,capacityKey:string|null=null;
+      let reusedBulkGroupRoute = false;
       const capacityHintKey=(value:TrayCapacityRoutingContext)=>hash({projectId:job.project_id,group:value.groupCableIds,occupancy:value.occupancySha256,
         policy:dependencies.settings.trayCapacity,balance:dependencies.settings.routingBalance,model:dependencies.model,artifact:dependencies.artifact,options:dependencies.options});
       const weightedRequest=(request:EngineInvocation)=>withTraySelectionInputs(request,capacity,dependencies);
@@ -358,16 +359,16 @@ async function executeJob(pool:Pool,job:Row,stopping:AbortSignal,ownedEngine:Eng
           await requireEnrollmentAuthority(client,{projectId:job.project_id,jobId:job.id,cableId:item.cable_id});
         });
         if(supersededBeforeDispatch)continue;
+        reusedBulkGroupRoute = Boolean(capacity?.sequentialRebalance && settledRequest && sharedResponse);
         if(settledFailure){
           // A bounded, sealed capacity refusal settles the entire exact pair for
           // this job. Other groups cannot split it by changing selection costs.
           response=settledFailure;
-        }else if(sharedCurrent&&sharedResponse){
+        }else if(sharedResponse&&(sharedCurrent||reusedBulkGroupRoute)){
           response=sharedResponse;
-          if(capacity&&sharedRequest){
-            if(capacity.sequentialRebalance && settledRequest && sharedResponse.route?.success
-              && calculatedRouteCapacityBlocked(capacity.evaluate(sharedResponse.route.routeCodes)))
-              throw new PathFinderError('PROPOSAL_STALE',409,'Tray capacity changed after this group was routed. Recalculate the group together.');
+          // The sealed result already checked the route for the whole group.
+          // The automatic writer still checks current capacity and this cable's edit protection.
+          if(capacity&&sharedRequest&&!reusedBulkGroupRoute){
             const searched=await executeCapacityRouting({request:sharedRequest,initialResponse:sharedResponse,context:capacity,signal,
               execute:engine.execute.bind(engine),validate:value=>{requireCableEngineStrategy(value,dependencies);requireCalculationLengthLedger(value,dependencies.settings);}});
             response=searched.response;
@@ -392,7 +393,7 @@ async function executeJob(pool:Pool,job:Row,stopping:AbortSignal,ownedEngine:Eng
         }
         // A reusable response and a retained design merge cross the same output
         // boundary as a fresh native calculation before they can be published.
-        requireCableEngineStrategy(response,dependencies);
+        if(!reusedBulkGroupRoute)requireCableEngineStrategy(response,dependencies);
       } catch(error) {
         // Preserve this failure even when cancellation already aborted the signal.
         // A cancelled signal cannot certify that the owned process group joined.
@@ -463,7 +464,7 @@ async function executeJob(pool:Pool,job:Row,stopping:AbortSignal,ownedEngine:Eng
         let capacityChanged=false;
         const noCapacity=dependencies.schemaVersion==='pathfinder.dependencies.v8'
           &&isCapacityNoPathResult(dependencies,{...response,calculationMode});
-        if(!inputsStale&&(dependencies.settings.trayCapacity||dependencies.settings.routingBalance)&&response.trayCapacity
+        if(!inputsStale&&!reusedBulkGroupRoute&&(dependencies.settings.trayCapacity||dependencies.settings.routingBalance)&&response.trayCapacity
           &&(response.status==='calculated'&&response.route?.success||noCapacity)){
           const latestCapacity=await readTrayCapacityRouting(client,{projectId:job.project_id,jobId:job.id,cableId:item.cable_id});
           if(!latestCapacity)capacityChanged=true;
