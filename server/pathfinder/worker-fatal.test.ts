@@ -30,6 +30,7 @@ const active:Array<ReturnType<typeof createPathFinderWorker>>=[];
 function fixture(options:{cancelled?:boolean;awaitAbort?:boolean;closeFails?:boolean;confirmedCancel?:boolean}={}){
   const failure=new PathFinderError('ENGINE_SESSION_REAP_FAILED',503,'Synthetic unconfirmed process-group join.');
   const dependencies={schemaVersion:'pathfinder.dependencies.v5',options:{},artifact:{id:id(4),sha256:'a'.repeat(64)},model:{id:id(5)},
+    routing:{catalogRevision:'1',routingContentSha256:'e'.repeat(64),routingPolicyRevision:'1',routingPolicySha256:'f'.repeat(64)},
     cableInputs:{mto:'Control'},from:{point:[0,0,0]},to:{point:[1,0,0]},settings:{}};
   const row={id:id(2),project_id:id(1),authority_kind:'current-login',grant_provenance:null,requested_by:id(6),login_id:id(7),login_expires_at:new Date(Date.now()+60000),
     owner_token:id(8),lease_until:new Date(Date.now()+30000),state:'running',kind:'calculate',cancel_requested:false,timeout_ms:10000};

@@ -19,7 +19,7 @@ describe('Project Details routing settings authority',()=>{
     const requested={...defaultOptions,connectionToleranceMeters:99},result=await projectRoutingSettings(database(row),'project',requested);
     expect(result.options.connectionToleranceMeters).toBe(1);expect(requested.connectionToleranceMeters).toBe(99);expect(result.options.sampleSpacingMeters).toBe(defaultOptions.sampleSpacingMeters);
     expect(result.settings).toEqual({revision:'7',connectionGap:'1',secondaryTrayLength:'5',endConnectionLength:'6',additionalBendingPercent:'10',
-      routingBalance:{mode:'destination-groups-v1',layoutSha256:expect.stringMatching(/^[a-f0-9]{64}$/)}});
+      endpointBundling:'same-endpoint-pair-v1',routingBalance:{mode:'destination-groups-v1',layoutSha256:expect.stringMatching(/^[a-f0-9]{64}$/)}});
     expect((await projectRoutingSettings(database({...row,connection_gap:'0.125'}),'project',requested)).options.connectionToleranceMeters).toBe(.125);
   });
   it.each([undefined,{...row,connection_gap:'NaN'},{...row,connection_gap:'0'},{...row,connection_gap:'101'}])('fails closed for missing or corrupted persisted gap',async value=>{

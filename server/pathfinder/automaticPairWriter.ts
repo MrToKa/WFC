@@ -1,4 +1,5 @@
 import { routeObstacleRemarks, clearRouteObstacleRemarks } from './obstacleRemarks.js';
+import { requireCurrentBundleRoute } from './bundleWriteFence.js';
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { AUTOMATIC_PAIR_LIMITS, automaticPairHistorySchema, automaticPairProvenanceSchema, automaticPairCapacityClearProvenanceSchema, automaticPairWriteRequestSchema,
@@ -145,6 +146,7 @@ export function createAutomaticPairWriter(pool: Pool, adapters: AutomaticPairWri
         return { status: 'review-required', receiptId: null, code: 'AUTOMATIC_PAIR_BASELINE_CHANGED' };
       const owned = await ownership(client, { projectId: m.projectId, cableId: m.cableId, currentSnapshot: before }, () => signal?.throwIfAborted());
       if (owned.kind === 'review-required' || !sameAutomaticPairValue(owned, m.ownership)) return { status: 'review-required', receiptId: null, code: 'AUTOMATIC_PAIR_OWNERSHIP_CHANGED' };
+      if(dependencies.settings.endpointBundling) await requireCurrentBundleRoute(client,m.projectId,m.jobId,m.cableId,result);
       if (capacityClear) {
         if (owned.kind !== 'automatic' && owned.kind !== 'policy') return { status: 'refused', receiptId: null, code: 'AUTOMATIC_PAIR_EMPTY_NO_PATH' };
         capacityEvidence = await currentCapacity();

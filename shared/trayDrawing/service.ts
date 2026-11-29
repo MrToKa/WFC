@@ -345,6 +345,44 @@ class TrayDrawingData {
 type PowerResult = { leftStartX: number; bottomStartY: number };
 type ControlResult = { rightStartX: number; bottomStartY: number };
 
+/** A reversed cable shares the same route only when its whole tray sequence reverses.
+ * Trefoil and phase rotation keep the original directional circuit identity. */
+function circuitKey(cable: Cable, ordinary: boolean): string | null {
+  let from = cable.fromLocation?.normalize('NFC').trim().toUpperCase();
+  let to = cable.toLocation?.normalize('NFC').trim().toUpperCase();
+  if (!from || !to) return null;
+  const path = cable.routing?.trim().replace(/^\/|\/$/g, '');
+  if (ordinary && (!path || !cable.diameterMm || !cable.cableTypeId)) return null;
+  const codes = path?.split('/').map(code => code.trim().toUpperCase()) ?? [];
+  if (codes.some(code => !code)) return null;
+  if (ordinary && from > to) {
+    [from, to] = [to, from];
+    codes.reverse();
+  }
+  return JSON.stringify([from, to, codes, drawingPurposeKey(cable.purpose), cable.mto ?? null, cable.cableTypeId ?? null]);
+}
+
+/** Only exchange equal-diameter ordinary slots. This preserves the positions, clearances
+ * and dimensions calculated by each packing family, including its row and side limits. */
+function groupOrdinaryCables(cables: Cable[]): Cable[] {
+  const result: Cable[] = [];
+  for (let start = 0; start < cables.length;) {
+    const diameter = getCableDiameter(cables[start]);
+    const bundles = new Map<string | Cable, Cable[]>();
+    let end = start;
+    while (end < cables.length && getCableDiameter(cables[end]) === diameter) {
+      const cable = cables[end++];
+      const key = circuitKey(cable, true) ?? cable;
+      const bundle = bundles.get(key);
+      if (bundle) bundle.push(cable);
+      else bundles.set(key, [cable]);
+    }
+    for (const bundle of bundles.values()) result.push(...bundle);
+    start = end;
+  }
+  return result;
+}
+
 class CableBundleDrawer {
   private splitTrefoilGroups(cables: Cable[], trefoilEnabled: boolean): TrefoilGroup[] {
     if (!trefoilEnabled || cables.length < 3) {
@@ -354,12 +392,8 @@ class CableBundleDrawer {
     const groupsByKey = new Map<string, number[]>();
 
     cables.forEach((cable, index) => {
-      const from = cable.fromLocation?.trim();
-      const to = cable.toLocation?.trim();
-      if (!from || !to) {
-        return;
-      }
-      const key = `${from}|${to}`;
+      const key = circuitKey(cable, false);
+      if (!key) return;
       if (!groupsByKey.has(key)) {
         groupsByKey.set(key, []);
       }
@@ -414,9 +448,9 @@ class CableBundleDrawer {
   }
 
   private canApplyPhaseRotationGroup(cables: Cable[], purpose: string): boolean {
-    if (purpose === TrayConstants.cablePurposes.mv) {
-      return cables.length > 0;
-    }
+    const key = cables.length ? circuitKey(cables[0], false) : null;
+    if (!key || !cables.every(cable => circuitKey(cable, false) === key)) return false;
+    if (purpose === TrayConstants.cablePurposes.mv) return true;
 
     if (
       purpose !== TrayConstants.cablePurposes.power &&
@@ -429,23 +463,7 @@ class CableBundleDrawer {
       return false;
     }
 
-    const normalizeLocation = (value?: string | null) => (value ? value.trim().toLowerCase() : '');
-
-    const [first] = cables;
-    const fromRaw = first.fromLocation?.trim() ?? '';
-    const toRaw = first.toLocation?.trim() ?? '';
-    if (!fromRaw || !toRaw) {
-      return false;
-    }
-
-    const from = normalizeLocation(fromRaw);
-    const to = normalizeLocation(toRaw);
-
-    return cables.every(
-      (candidate) =>
-        normalizeLocation(candidate.fromLocation) === from &&
-        normalizeLocation(candidate.toLocation) === to,
-    );
+    return true;
   }
 
   private updateSeparatorBounds(
@@ -964,7 +982,7 @@ class CableBundleDrawer {
         // Draw all normal cables together so columns stay full
         if (hasNormals) {
           bottomStartY = baseBottomY;
-          let remainingNormals = [...normalCableQueue];
+          let remainingNormals = groupOrdinaryCables(normalCableQueue);
 
           // Determine reference layout using the full normal set
           const referenceLayout = this.calculateRowsAndColumns(
@@ -1109,7 +1127,7 @@ class CableBundleDrawer {
 
       for (let subBundleIdx = 0; subBundleIdx < subBundles.length; subBundleIdx++) {
         const subBundle = subBundles[subBundleIdx];
-        let remainingCables = [...subBundle];
+        let remainingCables = groupOrdinaryCables(subBundle);
         const referenceLayout = this.calculateRowsAndColumns(
           data.usableTrayHeightMm,
           subBundle,
@@ -1360,7 +1378,7 @@ class CableBundleDrawer {
               rightStartX = this.drawStandardVfdCables(
                 ctx,
                 data,
-                group.cables,
+                groupOrdinaryCables(group.cables),
                 rightStartX,
                 bottomStartY,
                 spacingPx,
@@ -1880,7 +1898,7 @@ class CableBundleDrawer {
     }
 
     for (const group of groupedByDestination.values()) {
-      const sortedCables = [...group].sort((a, b) => getCableDiameter(b) - getCableDiameter(a));
+      const sortedCables = groupOrdinaryCables([...group].sort((a, b) => getCableDiameter(b) - getCableDiameter(a)));
       const rightStartBottom = bottomStartY;
       const rightStartTop =
         rightStartX - (getCableDiameter(sortedCables[0]) / 2 + 0.5) * data.canvasScale;

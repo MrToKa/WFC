@@ -71,6 +71,12 @@ export function normalizeSavedDisplayComparison(current: DependencySnapshot, fro
     const { routingBalance: _derived, ...rest } = current.settings;
     settings = priorBalance === undefined ? rest : { ...rest, routingBalance: frozen.settings.routingBalance };
   }
+  // An already-written route remains displayable after a planning policy upgrade.
+  // This projection is only used to display an existing verified reservation.
+  if (settings.endpointBundling === 'same-endpoint-pair-v1' && frozen.settings.endpointBundling === undefined) {
+    const {endpointBundling: _newPolicy, ...historicalSettings}=settings;
+    settings=historicalSettings;
+  }
   const digest = (text: string) => createHash('sha256').update(text).digest('hex');
   const valid = (identity: unknown) => verifyBarrierEngineIdentity(identity, digest) || verifyMixedBarrierEngineIdentity(identity, digest);
   const fresh = object(current.engineIdentity)!, prior = object(frozen.engineIdentity)!;

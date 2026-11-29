@@ -120,7 +120,7 @@ export function createCalculationEngineIdentityReader(config: IdentityReaderConf
 
 export function calculationProjectionFiles(): ProjectionFile[] {
   const extension = import.meta.url.endsWith('.ts') ? '.ts' : '.js';
-  const names = ['calculationEngineIdentity', 'dependencies', 'dependencyBatch', 'settings', 'jobContracts',
+  const names = ['calculationEngineIdentity', 'dependencies', 'dependencyBatch', 'cableRouteBundles', 'bundleRoutingPolicy', 'capacityRoutingExecution', 'settings', 'jobContracts',
     'endpointCalculationProvenance', 'comparisonCalculationProvenance', 'routingScope', 'worker', 'previews', 'engineSession', 'lengthLedger',
     'automaticEndpointCandidates', 'matching', 'policyJson', 'directSecondaryStrategy', 'contracts', 'preparationUnionTask', 'ownedPreparationSnapshot', 'purposePolicy', 'catalog'];
   return [

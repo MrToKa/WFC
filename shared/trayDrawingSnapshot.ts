@@ -1,3 +1,4 @@
+import { TRAY_DRAWING_ALGORITHMS } from './trayDrawing/types.js';
 import { z } from 'zod';
 import { policyUuidSchema as uuid, policyRevisionSchema as revision, policyHashSchema as hash, purposeKeySchema } from './pathfinderPurposePolicy.js';
 import { drawingCategoryModesSchema, drawingPurposeModesSchema } from './pathfinderDrawingPolicy.js';
@@ -22,7 +23,7 @@ export const trayDrawingDiagnosticSchema = z.object({ code: z.string().regex(/^[
 export const trayDrawingSnapshotSchema = z.object({
   schemaVersion: z.literal('pathfinder.tray-drawing-snapshot.v1'), projectId: uuid, projectTrayId: uuid, snapshotId: uuid,
   catalogRevision: revision, drawingPolicyRevision: revision, drawingInputRevision: revision,
-  layoutAlgorithmVersion: z.enum(['wfc-tray-placement-v2', 'wfc-tray-placement-v3']), contentSha256: hash, purposeKey: purposeKeySchema.nullable(),
+  layoutAlgorithmVersion: z.enum(TRAY_DRAWING_ALGORITHMS), contentSha256: hash, purposeKey: purposeKeySchema.nullable(),
   categoryModes: drawingCategoryModesSchema, purposeModes: drawingPurposeModesSchema.optional(), legacySidePolicyVersion: z.literal('wfc-tray-sides-v1'), settingsSha256: hash, inputSha256: hash,
   orderedCableIds: z.array(uuid).max(100000), state: z.enum(['ready', 'diagnostic', 'blocked']), diagnostics: z.array(trayDrawingDiagnosticSchema).max(1000),
 }).strict();
@@ -58,7 +59,7 @@ export const drawingExportReceiptSchema = z.object({ schemaVersion: z.literal('p
 export const projectDrawingMetricsSchema = z.object({
   project: drawingProjectSchema, trays: z.array(drawingTraySchema).max(2000), freeSpaceByTrayId: z.record(uuid, number.max(100).nullable()),
   provenance: z.array(z.object({ trayId: uuid, layoutSha256: hash, inputSha256: hash, state: z.enum(['ready', 'blocked']) }).strict()).max(2000),
-  revisions: z.object({ catalogRevision: revision, drawingPolicyRevision: revision, drawingInputRevision: revision }).strict(), layoutAlgorithmVersion: z.enum(['wfc-tray-placement-v2', 'wfc-tray-placement-v3']),
+  revisions: z.object({ catalogRevision: revision, drawingPolicyRevision: revision, drawingInputRevision: revision }).strict(), layoutAlgorithmVersion: z.enum(TRAY_DRAWING_ALGORITHMS),
 }).strict().superRefine((value, ctx) => {
   const ids = value.trays.map(v => v.id);
   if (new Set(ids).size !== ids.length || value.trays.some(t => t.projectId !== value.project.id) || JSON.stringify(Object.keys(value.freeSpaceByTrayId).sort()) !== JSON.stringify([...ids].sort()) || JSON.stringify(value.provenance.map(p => p.trayId).sort()) !== JSON.stringify([...ids].sort())) ctx.addIssue({ code: 'custom', message: 'Drawing metric scope is incomplete or inconsistent.' });

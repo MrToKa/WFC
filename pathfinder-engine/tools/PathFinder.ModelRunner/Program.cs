@@ -207,9 +207,17 @@ internal static partial class Program
             object RunProtected(Request query, CancellationToken queryToken) => UsesMixedBarrierRuntime(query)
                 ? ExecuteMixedBarrierRoute(query, root, model, prepared, summary, routeOptions, queryToken, session)
                 : ExecuteBarrierRoute(query, root, model, prepared, summary, routeOptions, queryToken, session);
-            return ParallelTrayRouting.Select(request, prepared.Segments, RunProtected,
-                response => response is Dictionary<string, object?> data && Equals(data["status"], "calculated")
-                    ? data["route"] as RouteResult : null, token, requestStart);
+            RouteResult? Accepted(object response) => response is Dictionary<string, object?> data && Equals(data["status"], "calculated")
+                ? data["route"] as RouteResult : null;
+            if (request.PreferredBundleRouteCodes is not { } preferred)
+                return ParallelTrayRouting.Select(request, prepared.Segments, RunProtected, Accepted, token, requestStart);
+            if (request.ParallelPowerTrayOccupancies is { Length: >= 2 })
+            {
+                var balanced = ParallelTrayRouting.Select(request with { PreferredBundleRouteCodes = null },
+                    prepared.Segments, RunProtected, Accepted, token, requestStart);
+                if (Accepted(balanced) is { } existing && existing.RouteCodes.SequenceEqual(preferred, StringComparer.Ordinal)) return balanced;
+            }
+            return RunProtected(request, token);
         }
         DirectSecondaryDecision? directSecondary = null;
         RouteResult routeResult;
@@ -217,9 +225,18 @@ internal static partial class Program
         RouteResult RunTrayNetwork(Request query, CancellationToken queryToken) => new RouteCalculator().CalculateLoadBalanced(
             CapacityRouting.Filter(purposeTrays, query.ExcludedRouteCodes, queryToken), Point(query.From), Point(query.To), category,
             query.RouteCostMultipliers, routeOptions, queryToken);
-        RouteResult SelectTrayNetwork() => ParallelTrayRouting.Select(request, prepared.Segments, RunTrayNetwork,
-            route => route.Success && (!(route.FromRequiresSecondary || route.ToRequiresSecondary) || settings?.SecondaryTrayLength is not null)
-                ? route : null, token, requestStart);
+        RouteResult SelectTrayNetwork()
+        {
+            if (request.PreferredBundleRouteCodes is null)
+                return ParallelTrayRouting.Select(request, prepared.Segments, RunTrayNetwork,
+                    route => route.Success && (!(route.FromRequiresSecondary || route.ToRequiresSecondary) || settings?.SecondaryTrayLength is not null)
+                        ? route : null, token, requestStart);
+            var ordinary = RunTrayNetwork(request, token);
+            if (BundleRoute.MatchesComputed(request, ordinary) || BundleRoute.OrderedText(request) is not { } ordered) return ordinary;
+            return new RouteCalculator().CalculateManualOrdered(CapacityRouting.Filter(purposeTrays, request.ExcludedRouteCodes, token),
+                ordered, Point(request.From), Point(request.To), category, null, routeOptions,
+                drillThroughWalls: true, cancellationToken: token).RouteEvaluation.Route;
+        }
         if (request.Operation == "calculate" && request.DirectSecondaryPolicy is not null)
         {
             var evaluated = DirectSecondaryRoute.Evaluate(purposeTrays, Point(request.From), Point(request.To), category, routeOptions, token);
@@ -237,6 +254,9 @@ internal static partial class Program
             // Recreate that point after reversing even when tiny deltas underflow.
             routeResult = directSecondary?.Mode == "direct-secondary" ? directSecondary.DirectRoute() : routeResult.Reverse();
         }
+        if (request.PreferredBundleRouteCodes is { } expected && routeResult.Success &&
+            !routeResult.RouteCodes.SequenceEqual(expected, StringComparer.Ordinal))
+            return Failure(request, "model_needs_review", BundleRoute.Mismatch);
         CableDesignLength? resultDesign = null;
         object? lengthLedger = null;
         var status = routeResult.Success ? "calculated" : IsCoreResourceLimit(routeResult.Message) ? "resource_limit" : "no_path";
@@ -368,6 +388,12 @@ internal static partial class Program
         {
             if (r.Operation != "calculate") throw new ArgumentException("Cable Purpose route permissions apply only to calculation.");
             PurposeRouting.Validate(r.AllowedPurposeRouteCodes);
+        }
+        if (r.PreferredBundleRouteCodes is { } bundle)
+        {
+            if (r.Operation != "calculate" || r.Route is not null || r.ManualRouteConstraint is not null)
+                throw new ArgumentException("A shared route requires an automatic network calculation.");
+            BundleRoute.Validate(bundle);
         }
         if (r.ParallelPowerTrayOccupancies is not null)
         {
@@ -563,6 +589,8 @@ internal sealed record Request
     public RouteCostMultiplier[]? RouteCostMultipliers { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ParallelTrayOccupancy[]? ParallelPowerTrayOccupancies { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string[]? PreferredBundleRouteCodes { get; init; }
     public RetainedRoute? Route { get; init; }
     public string? RouteText { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

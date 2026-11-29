@@ -4,7 +4,7 @@ import { canonicalPurposeJson, normalizeCatalogKey, policyUuidSchema } from '../
 import { DEFAULT_DRAWING_MODES } from '../../shared/pathfinderDrawingPolicy.js';
 import { drawingSettingsWriteSchema, drawingProjectSchema, trayDrawingDataSchema, trayDrawingOverrideSchema, trayDrawingResponseSchema, trayDrawingSnapshotSchema, drawingInputHashInput, drawingSettingsHashInput, drawingContentHashInput, type DrawingSettingsWrite, type TrayDrawingResponse, type TrayDrawingSnapshot } from '../../shared/trayDrawingSnapshot.js';
 import { drawingRoutingContainsTray, makeTrayDrawingInput, measureTrayDrawingFreeSpace, trayDrawingDiagnostics as drawingDiagnostics } from '../../shared/trayDrawingInputs.js';
-import { computeTrayDrawing } from '../../shared/trayDrawing/index.js';
+import { computeTrayDrawing, TRAY_DRAWING_ALGORITHM } from '../../shared/trayDrawing/index.js';
 import { ensureProjectExists } from '../services/projectService.js';
 import { mapProjectRow } from '../models/project.js';
 import { mapTrayRow, type TrayRow } from '../models/tray.js';
@@ -122,7 +122,7 @@ export async function readTrayDrawingSnapshot(c: PoolClient, projectId: string, 
   const inputSha256 = drawingDigest(drawingInputHashInput(validated, sourceSha256)), settingsSha256 = drawingDigest(drawingSettingsHashInput(settings, categoryModes, purposeModes));
   const partial = { schemaVersion: 'pathfinder.tray-drawing-snapshot.v1' as const, projectId, projectTrayId: trayId,
     catalogRevision: state.catalogRevision, drawingPolicyRevision: state.drawingPolicyRevision, drawingInputRevision: state.drawingInputRevision,
-    layoutAlgorithmVersion: 'wfc-tray-placement-v3' as const, purposeKey, categoryModes, ...(purposeModes === undefined ? {} : { purposeModes }), legacySidePolicyVersion: 'wfc-tray-sides-v1' as const, settingsSha256, inputSha256,
+    layoutAlgorithmVersion: TRAY_DRAWING_ALGORITHM, purposeKey, categoryModes, ...(purposeModes === undefined ? {} : { purposeModes }), legacySidePolicyVersion: 'wfc-tray-sides-v1' as const, settingsSha256, inputSha256,
     orderedCableIds: validated.trayCables.map(v => v.id), state: blocked ? 'blocked' as const : diagnostics.length ? 'diagnostic' as const : 'ready' as const, diagnostics };
   const contentSha256 = drawingDigest(drawingContentHashInput(partial, layout));
   const existing = (await c.query<{ id: string; payload: unknown; source_facts: unknown }>('SELECT id,payload,source_facts FROM pf_tray_drawing_snapshots WHERE project_id=$1 AND tray_id=$2 AND content_sha256=$3', [projectId, trayId, contentSha256])).rows[0];
@@ -199,5 +199,5 @@ export async function readProjectDrawingFreeSpace(c: PoolClient, projectId: stri
     provenance.push({ trayId: row.id, layoutSha256: drawingDigest(layout), inputSha256: drawingDigest(drawingInputHashInput(data, drawingDigest(captured.sources))), state: blocked ? 'blocked' : 'ready' });
   }
   if (!project) { const p = await ensureProjectExists(projectId, c); if (!p) return fail('PROJECT_NOT_FOUND', 404); project = drawingProjectSchema.parse(mapProjectRow(p)); }
-  return { project, trays, freeSpaceByTrayId, provenance, revisions: { catalogRevision: state.catalogRevision, drawingPolicyRevision: state.drawingPolicyRevision, drawingInputRevision: state.drawingInputRevision }, layoutAlgorithmVersion: 'wfc-tray-placement-v3' };
+  return { project, trays, freeSpaceByTrayId, provenance, revisions: { catalogRevision: state.catalogRevision, drawingPolicyRevision: state.drawingPolicyRevision, drawingInputRevision: state.drawingInputRevision }, layoutAlgorithmVersion: TRAY_DRAWING_ALGORITHM };
 }

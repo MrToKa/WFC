@@ -32,6 +32,8 @@ import { isExpectedBarrierCurrentnessError } from './barrierCurrentness.js';
 import { publishAutoLength } from './autoLengthStore.js';
 import { requireCurrentBarrierWriteScope } from './barrierWrites.js';
 import { createVerifiedSameEndpointReuse, readVerifiedSameEndpointCurrent, type VerifiedSameEndpointReuse } from './verifiedSameEndpointReuse.js';
+import { readEndpointBundlePlan, type BundleRoute } from './cableRouteBundles.js';
+import { withEndpointBundle, bundleRouteMatches, bundleReview } from './bundleRoutingPolicy.js';
 import { readTrayCapacityRouting, type TrayCapacityRoutingContext } from './trayCapacityRouting.js';
 import { executeCapacityRouting, capacityExclusionHint, rememberCapacityExclusions, withNativeRoutingQuery, withTraySelectionInputs, isParallelPowerCalculation } from './capacityRoutingExecution.js';
 import { sameEndpointComputationKey } from './sameEndpointCalculationReuse.js';
@@ -259,17 +261,21 @@ async function executeJob(pool:Pool,job:Row,stopping:AbortSignal,ownedEngine:Eng
       let sharedCurrent:ReturnType<typeof readVerifiedSameEndpointCurrent>=null;
       let capacity:TrayCapacityRoutingContext|null=null,capacityKey:string|null=null;
       const capacityHintKey=(value:TrayCapacityRoutingContext)=>hash({projectId:job.project_id,group:value.groupCableIds,occupancy:value.occupancySha256,
-        policy:dependencies.settings.trayCapacity,balance:dependencies.settings.routingBalance,model:dependencies.model,artifact:dependencies.artifact,options:dependencies.options});
-      const weightedRequest=(request:EngineInvocation)=>withTraySelectionInputs(request,capacity,dependencies);
+        policy:dependencies.settings.trayCapacity,balance:dependencies.settings.routingBalance,bundle:value.bundleRoute??null,model:dependencies.model,artifact:dependencies.artifact,options:dependencies.options});
+      let bundle:BundleRoute|undefined;
+      const weightedRequest=(request:EngineInvocation)=>withTraySelectionInputs(withEndpointBundle(request,bundle),capacity,dependencies);
       try {
         requireVersionedCalculationScope(dependencies);
         if(dependencies.settings.trayCapacity||dependencies.settings.routingBalance){
-          capacity=await authorized(async client=>{await fencedJob(client,job);return readTrayCapacityRouting(client,{projectId:job.project_id,jobId:job.id,cableId:item.cable_id});});
-          if(capacity)capacityKey=capacityHintKey(capacity);
+          capacity=await authorized(async client=>{await fencedJob(client,job);return readTrayCapacityRouting(client,{projectId:job.project_id,jobId:job.id,cableId:item.cable_id,bundleRouting:Boolean(dependencies.settings.endpointBundling)});});
+          if(capacity){capacityKey=capacityHintKey(capacity);bundle=capacity.bundleRoute;}
+        }
+        if(dependencies.settings.endpointBundling && !bundle){
+          bundle=await authorized(async client=>{await fencedJob(client,job);return (await readEndpointBundlePlan(client,{projectId:job.project_id,jobId:job.id,cableId:item.cable_id})).bundleRoute;});
         }
         sharedRequest=dependencies.schemaVersion==='pathfinder.dependencies.v8'?weightedRequest(buildCableEngineRequest(dependencies,requestId,job.timeout_ms)):undefined;
         let settledRequest=false,settledFailure:EngineResponse|undefined;
-        if(capacity?.settledSource&&sharedRequest){
+        if(capacity?.settledSource&&sharedRequest&&(!capacity.bundleRoute||capacity.bundleRoute.kind==='free')){
           const settled=capacity.settledSource,sourceDependencies=settled.dependencies as DependencySnapshot;
           const {calculationMode,...rawSource}=settled.result as Record<string,unknown>;
           const parsedSource=engineResponseSchema.safeParse(rawSource);
@@ -280,7 +286,7 @@ async function executeJob(pool:Pool,job:Row,stopping:AbortSignal,ownedEngine:Eng
               requireVersionedCalculationScope(sourceDependencies);
               const sourceRequest=withNativeRoutingQuery(buildCableEngineRequest(sourceDependencies,parsedSource.data.requestId,query.timeoutMilliseconds),query);
               const key=sameEndpointComputationKey(dependencies,targetRequest);
-              if(key&&key===sameEndpointComputationKey(sourceDependencies,sourceRequest)
+              if(!query.preferredBundleRouteCodes && key&&key===sameEndpointComputationKey(sourceDependencies,sourceRequest)
                 && isParallelPowerCalculation(targetRequest,dependencies)===isParallelPowerCalculation(sourceRequest,sourceDependencies)
                 && (!query.parallelPowerTrayOccupancies || isParallelPowerCalculation(targetRequest,dependencies))){
                 const noCapacity=sourceDependencies.schemaVersion==='pathfinder.dependencies.v8'
@@ -351,7 +357,7 @@ async function executeJob(pool:Pool,job:Row,stopping:AbortSignal,ownedEngine:Eng
         }
         else{
           await snapshot(dependencies.artifact.id,dependencies.artifact.sha256);
-          retainedResult = dependencies.settings.trayCapacity||dependencies.settings.routingBalance?undefined:await readRetainedDesignGeometry(pool,job.project_id,item.cable_id,dependencies);
+          retainedResult = dependencies.settings.endpointBundling||dependencies.settings.trayCapacity||dependencies.settings.routingBalance?undefined:await readRetainedDesignGeometry(pool,job.project_id,item.cable_id,dependencies);
           retained = retainedResult?.route;
           calculationMode = retained ? 'design' : 'calculate';
           const request=settledRequest&&sharedRequest?{...sharedRequest,requestId}:weightedRequest(buildCableEngineRequest(dependencies,requestId,job.timeout_ms,retainedResult));
@@ -367,6 +373,7 @@ async function executeJob(pool:Pool,job:Row,stopping:AbortSignal,ownedEngine:Eng
         }
         // A reusable response and a retained design merge cross the same output
         // boundary as a fresh native calculation before they can be published.
+        if(!bundleRouteMatches(bundle,response.route?.routeCodes)) bundleReview();
         requireCableEngineStrategy(response,dependencies);
       } catch(error) {
         // Preserve this failure even when cancellation already aborted the signal.
@@ -379,7 +386,11 @@ async function executeJob(pool:Pool,job:Row,stopping:AbortSignal,ownedEngine:Eng
           // This is an honest worker admission refusal, not a C# route or a
           // legacy fallback. Retain the admitted context without any proof.
           response=unavailableBarrierEngineResponse(requestId,dependencies.barriers,error.code);
-        }else response = {schemaVersion:'pathfinder.model.response.v1',requestId,status:error instanceof PathFinderError && error.code === 'ENGINE_DEADLINE' ? 'deadline_exceeded' : 'invalid_request',message:safe,engineeringAccepted:false};
+        }else {
+          const failureStatus = error instanceof PathFinderError && error.code === 'BUNDLE_ROUTE_REVIEW_REQUIRED' ? 'model_needs_review'
+            : error instanceof PathFinderError && error.code === 'ENGINE_DEADLINE' ? 'deadline_exceeded' : 'invalid_request';
+          response = {schemaVersion:'pathfinder.model.response.v1',requestId,status:failureStatus,message:safe,engineeringAccepted:false};
+        }
       }
       signal.throwIfAborted();
       let centreProbe:CentreFallbackProbe|null=null;
@@ -437,12 +448,13 @@ async function executeJob(pool:Pool,job:Row,stopping:AbortSignal,ownedEngine:Eng
           &&isCapacityNoPathResult(dependencies,{...response,calculationMode});
         if(!inputsStale&&(dependencies.settings.trayCapacity||dependencies.settings.routingBalance)&&response.trayCapacity
           &&(response.status==='calculated'&&response.route?.success||noCapacity)){
-          const latestCapacity=await readTrayCapacityRouting(client,{projectId:job.project_id,jobId:job.id,cableId:item.cable_id});
+          const latestCapacity=await readTrayCapacityRouting(client,{projectId:job.project_id,jobId:job.id,cableId:item.cable_id,bundleRouting:Boolean(dependencies.settings.endpointBundling)});
           if(!latestCapacity)capacityChanged=true;
           else{
             const checked=latestCapacity.evaluate(noCapacity?response.trayCapacity.excludedRouteCodes:response.route!.routeCodes);
             capacityChanged=noCapacity?Boolean(checked.policyIssue||checked.unavailableRouteCodes.length
               ||hash([...checked.blockedRouteCodes].sort())!==hash([...response.trayCapacity.excludedRouteCodes].sort())):calculatedRouteCapacityBlocked(checked);
+            capacityChanged ||= !bundleRouteMatches(latestCapacity.bundleRoute,response.route?.routeCodes);
             if(!capacityChanged){
               const observation={...response.trayCapacity,...checked,outcome:noCapacity?'no-capacity' as const:checked.unavailableRouteCodes.length||checked.policyIssue?'unavailable' as const
                 :!latestCapacity.policy.enabled?'balanced' as const:response.trayCapacity.excludedRouteCodes.length?'rerouted' as const:'fits' as const};
@@ -509,10 +521,10 @@ async function executeJob(pool:Pool,job:Row,stopping:AbortSignal,ownedEngine:Eng
           // The failure above stays immutable. Successful probe geometry belongs
           // only to the machine receipt; new heads force normal fresh admission.
           if(capacity){
-            const latest=await readTrayCapacityRouting(client,{projectId:job.project_id,jobId:job.id,cableId:item.cable_id});
+            const latest=await readTrayCapacityRouting(client,{projectId:job.project_id,jobId:job.id,cableId:item.cable_id,bundleRouting:Boolean(dependencies.settings.endpointBundling)});
             if(!latest)return;
             const checked=latest.evaluate(centreProbe.trialResult.route!.routeCodes);
-            if(calculatedRouteCapacityBlocked(checked))return;
+            if(calculatedRouteCapacityBlocked(checked)||!bundleRouteMatches(latest.bundleRoute,centreProbe.trialResult.route!.routeCodes))return;
           }
           await requireCurrentBarrierWriteScope(client,dependencies,{signal});
           await fencedJob(client,job);

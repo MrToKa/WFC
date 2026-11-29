@@ -5,7 +5,7 @@ import { readTrayDrawingSnapshot, saveTrayDrawingSettings, assertCurrentDrawingS
 import { ensureProjectExists } from '../services/projectService.js';
 import { readPurposePolicyState } from './policySchema.js';
 import { readDrawingPolicy } from './drawingPolicy.js';
-import { computeTrayDrawing } from '../../shared/trayDrawing/index.js';
+import { computeTrayDrawing, TRAY_DRAWING_ALGORITHM } from '../../shared/trayDrawing/index.js';
 import { DEFAULT_DRAWING_MODES } from '../../shared/pathfinderDrawingPolicy.js';
 import { projectDrawingMetricsSchema, trayDrawingResponseSchema } from '../../shared/trayDrawingSnapshot.js';
 vi.mock('../services/projectService.js', () => ({ ensureProjectExists: vi.fn() }));
@@ -24,7 +24,7 @@ const projectId = id(1), trayId = id(2), cableId = id(3), userId = id(4), loginI
 const dates = { createdAt: '2026-10-19T00:00:00Z', updatedAt: '2026-10-19T00:00:00Z' };
 const authority = { role: 'admin' as const, isAdmin: true, canEdit: true };
 const reader = { role: 'basic' as const, isAdmin: false, canEdit: false };
-const layout = () => ({ schemaVersion: 'wfc.tray-drawing-layout.v1', algorithmVersion: 'wfc-tray-placement-v3', widthPx: 2000, heightPx: 800, commands: [], summary: { hasBottomRow: true }, diagnostics: [] as Array<{ code: string; cableIds: string[]; message: string }>, placements: [] });
+const layout = () => ({ schemaVersion: 'wfc.tray-drawing-layout.v1', algorithmVersion: TRAY_DRAWING_ALGORITHM, widthPx: 2000, heightPx: 800, commands: [], summary: { hasBottomRow: true }, diagnostics: [] as Array<{ code: string; cableIds: string[]; message: string }>, placements: [] });
 function fixture() {
   const project = { id: projectId, projectNumber: 'SYN', name: 'Synthetic', customer: 'Test', manager: null, description: null, connectionGap: 1, secondaryTrayLength: 7, supportDistance: null, supportWeight: null, additionalBendingPercent: 10, endConnectionLength: 5, trayLoadSafetyFactor: null, supportDistanceOverrides: {}, trayPurposeTemplates: {}, cableLayout: { cableSpacing: 1, considerBundleSpacingAsFree: false, minFreeSpacePercent: null, maxFreeSpacePercent: null, mv: null, power: null, vfd: null, control: null, customBundleRanges: null }, ...dates };
   const tray = { id: trayId, projectId, name: 'SYN-TRAY', type: 'Synthetic', purpose: 'Shared', widthMm: 300, heightMm: 100, lengthMm: 1000, includeGroundingCable: false, groundingCableTypeId: null, useTrefoilClamps: false, trefoilClampSpacingMm: 300, ...dates };

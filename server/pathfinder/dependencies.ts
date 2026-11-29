@@ -37,6 +37,7 @@ export function geometryHash(dependencies: DependencySnapshot): string {
   // evidence and drawing revisions must never become transitive PF dependencies.
   const {schemaVersion,projectId,cableId,cableInputs,model,artifact,options,from,to,engineVersion,routing} = dependencies;
   return hash({schemaVersion,projectId,cableId,cableInputs,model,artifact,options,from,to,engineVersion,
+    ...(dependencies.settings.endpointBundling?{endpointBundling:dependencies.settings.endpointBundling}:{}),
     ...(dependencies.settings.trayCapacity?{trayCapacity:dependencies.settings.trayCapacity}:{}),
     ...(dependencies.settings.routingBalance?{routingBalance:dependencies.settings.routingBalance}:{}),
     ...(dependencies.schemaVersion !== 'pathfinder.dependencies.v2' ? {preparation: dependencies.preparation} : {}),
@@ -355,7 +356,7 @@ export function createTransactionDependencyReadCollector(client: PoolClient, pro
 
 /** Route reuse is narrower than matching geometry: only changed S/E/P with every other frozen authority equal. */
 export function verifiedDesignOnlyChange(current:DependencySnapshot,previous:DependencySnapshot):boolean {
-  if(current.settings.trayCapacity||previous.settings.trayCapacity||current.settings.routingBalance||previous.settings.routingBalance)return false;
+  if(current.settings.endpointBundling||previous.settings.endpointBundling||current.settings.trayCapacity||previous.settings.trayCapacity||current.settings.routingBalance||previous.settings.routingBalance)return false;
   if (current.schemaVersion === 'pathfinder.dependencies.v8' || previous.schemaVersion === 'pathfinder.dependencies.v8') return false;
   if(!['pathfinder.dependencies.v5','pathfinder.dependencies.v6','pathfinder.dependencies.v7'].includes(current.schemaVersion)||current.schemaVersion!==previous.schemaVersion)return false;
   const {settings:a,...left}=current,{settings:b,...right}=previous;
