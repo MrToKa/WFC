@@ -13,6 +13,9 @@ import { mapTrayRow, type TrayRow } from '../models/tray.js';
 import { mapCableRow, type CableWithTypeRow, type PublicCable } from '../models/cable.js';
 import { readDrawingPolicy } from './drawingPolicy.js';
 import { normalizeLocation } from './matching.js';
+import { cableExecutionFacts } from './cableRoutingControlRepository.js';
+import { executionRoutingReasons } from '../../shared/cableRoutingControl.js';
+import { normalizeCablePurpose } from '../../shared/routingCablePurposes.js';
 
 const LIMIT = 100000;
 const ASSESSMENT_CODES = 128;
@@ -27,6 +30,10 @@ const groupKey = (cable: Pick<PublicCable, 'fromLocation' | 'toLocation' | 'mto'
     ? canonicalPurposeJson([logical(cable.fromLocation), logical(cable.toLocation), cable.mto]) : null;
 const destinationKey = (cable: Pick<PublicCable, 'toLocation' | 'mto'>) => logical(cable.toLocation)
   ? canonicalPurposeJson([logical(cable.toLocation), cable.mto]) : null;
+const bulkGroupKey = (cable: PublicCable) => {
+  const pair = groupKey(cable);
+  return pair ? canonicalPurposeJson([pair, normalizeCablePurpose(cable.purpose ?? '')]) : null;
+};
 function orderedCodes(routing: string | string[] | null): string[] {
   const values = (Array.isArray(routing) ? routing : routing?.split('/') ?? []).map(routeCode)
     .filter(value => value !== '/' && value !== '/SECONDARY');
@@ -43,6 +50,7 @@ const unionRouting = (current: string | null, proposed: string | null): string |
 
 type PolicyIssue = TrayCapacityDiagnostics['policyIssue'];
 export type TrayCapacityRoutingContext = {
+  sequentialRebalance?: boolean;
   policy: { enabled: boolean; minimumFreeSpacePercent: number | null; effectiveMinimumFreeSpacePercent: number | null;
     tolerancePercentagePoints: 3; policyIssue?: PolicyIssue };
   minimumFreeSpacePercent: number | null; effectiveMinimumFreeSpacePercent: number | null;
@@ -56,10 +64,8 @@ export type TrayCapacityRoutingContext = {
     meanOccupiedPercent: number | null; knownTrayCount: number; unknownTrayCount: number; sharedSuffixRouteCodes: string[] };
 };
 
-/** Project-locked caller owns admission/commit. This reader starts no transaction and writes no state.
- * This job's finished proposals reserve their planned routes alongside stored routes
- * until the normal writer has actually replaced or cleared the stored route.
- */
+/** Builds the effective placement for this job without changing the Cable List.
+ * Explicit bulk runs release eligible old placements and reserve a common route for each compatible group. */
 export async function readTrayCapacityRouting(client: PoolClient, input: {
   projectId: string; jobId: string; cableId: string;
 }): Promise<TrayCapacityRoutingContext | null> {
@@ -70,24 +76,29 @@ export async function readTrayCapacityRouting(client: PoolClient, input: {
   const project = mapProjectRow(row), minimum = project.cableLayout.minFreeSpacePercent;
   const effectiveMinimum = effectiveTrayCapacityMinimum(minimum);
   const trayRows = (await client.query<TrayRow>('/* tray-capacity:trays */ SELECT * FROM trays WHERE project_id=$1 ORDER BY name,id LIMIT 100001', [projectId])).rows;
-  const cableRows = (await client.query<CableWithTypeRow & { cable_write_revision: string }>(`/* tray-capacity:cables */ SELECT c.*,c.cable_write_revision::text,
-    ct.name AS type_name,ct.purpose AS type_purpose,ct.diameter_mm AS type_diameter_mm,ct.weight_kg_per_m AS type_weight_kg_per_m
+  const cableRows = (await client.query<CableWithTypeRow & { cable_write_revision: string; control_revision: string | null;
+    manual_protected: boolean | null; execution_locked: boolean | null; effective_routing: string | null }>(`/* tray-capacity:cables */
+    SELECT c.*,c.cable_write_revision::text,
+    ct.name AS type_name,ct.purpose AS type_purpose,ct.diameter_mm AS type_diameter_mm,ct.weight_kg_per_m AS type_weight_kg_per_m,
+    k.revision::text AS control_revision,k.manual_protected,k.execution_locked,
+    CASE WHEN k.execution_locked THEN k.execution_routing WHEN k.manual_protected THEN k.manual_routing ELSE c.routing END AS effective_routing
     FROM cables c JOIN cable_types ct ON ct.id=c.cable_type_id AND ct.project_id=c.project_id
+    LEFT JOIN pf_cable_routing_controls k ON k.project_id=c.project_id AND k.cable_id=c.id
     WHERE c.project_id=$1 ORDER BY c.cable_id,c.id LIMIT 100001`, [projectId])).rows;
   const trays = trayRows.slice(0, LIMIT).map(mapTrayRow), cables = cableRows.slice(0, LIMIT).map(mapCableRow);
   const source = cables.find(value => value.id === cableId), sourceKey = source ? groupKey(source) : null;
   const toKey = source ? destinationKey(source) : null;
   const toGroup = toKey ? cables.filter(value => destinationKey(value) === toKey) : [];
-  const group = source ? cables.filter(value => value.id === cableId || sourceKey !== null && groupKey(value) === sourceKey) : [];
-  const groupIds = new Set(group.map(value => value.id));
-  const fallbackGroupIds = group.length ? group.map(value => value.id) : [cableId];
   const groups = new Map<string, PublicCable[]>();
   for (const cable of cables) {
     const key = groupKey(cable); if (!key) continue;
     const previous = groups.get(key); if (previous) previous.push(cable); else groups.set(key, [cable]);
   }
-  const completed = (await client.query<{ cable_id: string; status: string; route_codes: unknown; cable_inputs: unknown }>(`/* tray-capacity:completed */
+  const completed = (await client.query<{ cable_id: string; status: string; route_codes: unknown; route_text: string | null;
+    cable_inputs: unknown; sealed: boolean }>(`/* tray-capacity:completed */
     SELECT p.cable_id,p.status,p.dependencies->'cableInputs' AS cable_inputs,
+      p.result->'route'->>'routeText' AS route_text,
+      EXISTS(SELECT 1 FROM pf_revision_results s WHERE s.project_id=p.project_id AND s.proposal_id=p.id AND s.cable_id=p.cable_id) AS sealed,
       CASE WHEN octet_length((p.result->'route'->'routeCodes')::text)<=262144 THEN p.result->'route'->'routeCodes' ELSE NULL END AS route_codes
     FROM pf_proposals p
     JOIN pf_job_items i ON i.project_id=p.project_id AND i.job_id=p.job_id AND i.cable_id=p.cable_id
@@ -97,25 +108,69 @@ export async function readTrayCapacityRouting(client: PoolClient, input: {
   // A retained, admitted automatic-pair mandate is a planning indication only.
   // It cannot authorize a write, renew a login, or override the normal writer's checks.
   const mandateRows = (await client.query<{ project_id: string; job_id: string; cable_id: string; id: string; actor_id: string;
-    login_id: string; record_sha256: string; record: unknown }>(`/* tray-capacity:mandates */
-    SELECT project_id,job_id,cable_id,id,actor_id,login_id,record_sha256,
-      CASE WHEN octet_length(record::text)<=65536 THEN record ELSE NULL END AS record
-    FROM pf_automatic_pair_mandates WHERE project_id=$1 AND job_id=$2 ORDER BY cable_id LIMIT 10001`, [projectId, jobId])).rows;
-  const currentRevisions = new Map(cableRows.map(value => [value.id, value.cable_write_revision]));
+    login_id: string; record_sha256: string; record: unknown; bulk_job: boolean; plan_active: boolean;
+    item_state: string; item_status: string }>(`/* tray-capacity:mandates */
+    SELECT m.project_id,m.job_id,m.cable_id,m.id,m.actor_id,m.login_id,m.record_sha256,
+      CASE WHEN octet_length(m.record::text)<=65536 THEN m.record ELSE NULL END AS record,
+      j.bulk_submission_sha256 IS NOT NULL AS bulk_job,
+      NOT j.cancel_requested AND j.state IN ('queued','running','complete')
+        AND d.status IN ('pending','running','unknown') AS plan_active,
+      i.state AS item_state,i.status AS item_status
+    FROM pf_automatic_pair_mandates m
+    JOIN pf_jobs j ON j.project_id=m.project_id AND j.id=m.job_id
+    JOIN pf_job_items i ON i.project_id=m.project_id AND i.job_id=m.job_id AND i.cable_id=m.cable_id
+    LEFT JOIN pf_automatic_pair_dispatch d ON d.project_id=m.project_id AND d.job_id=m.job_id AND d.cable_id=m.cable_id
+    WHERE m.project_id=$1 AND m.job_id=$2 ORDER BY m.cable_id LIMIT 10001`, [projectId, jobId])).rows;
+  const currentRows = new Map(cableRows.map(value => [value.id, value]));
   const replaceableRouting = new Set<string>();
-  for (const row of mandateRows.slice(0, AUTOMATIC_PAIR_LIMITS.cables)) {
-    const parsed = automaticPairMandateSchema.safeParse(row.record); if (!parsed.success) continue;
+  const pendingPlacements = new Set<string>(), proposedPlacements = new Set<string>(), bulkCandidates = new Set<string>();
+  const completedByCable = new Map(completed.slice(0, LIMIT).map(proposal => [proposal.cable_id, proposal]));
+  const now = Date.now();
+  let sequentialRebalance = false;
+  for (const mandateRow of mandateRows.slice(0, AUTOMATIC_PAIR_LIMITS.cables)) {
+    const parsed = automaticPairMandateSchema.safeParse(mandateRow.record); if (!parsed.success) continue;
     const mandate = parsed.data;
-    if (mandate.projectId !== projectId || mandate.jobId !== jobId || mandate.projectId !== row.project_id || mandate.jobId !== row.job_id
-      || mandate.cableId !== row.cable_id || mandate.id !== row.id || mandate.actorId !== row.actor_id || mandate.loginId !== row.login_id
-      || mandate.contentSha256 !== row.record_sha256 || digest(automaticPairMandateHashInput(mandate)) !== mandate.contentSha256
-      || currentRevisions.get(mandate.cableId) !== mandate.cableWriteRevision) continue;
-    replaceableRouting.add(mandate.cableId);
+    if (mandate.projectId !== projectId || mandate.jobId !== jobId || mandate.projectId !== mandateRow.project_id || mandate.jobId !== mandateRow.job_id
+      || mandate.cableId !== mandateRow.cable_id || mandate.id !== mandateRow.id || mandate.actorId !== mandateRow.actor_id || mandate.loginId !== mandateRow.login_id
+      || mandate.contentSha256 !== mandateRow.record_sha256 || digest(automaticPairMandateHashInput(mandate)) !== mandate.contentSha256) continue;
+    const bulk = mandateRow.bulk_job && mandate.source.kind === 'explicit-job' && mandate.source.bulkSubmission === true;
+    sequentialRebalance ||= bulk;
+    const current = currentRows.get(mandate.cableId);
+    if (!current) continue;
+    const revisionMatches = current.cable_write_revision === mandate.cableWriteRevision;
+    if (revisionMatches) replaceableRouting.add(mandate.cableId);
+    if (!bulk || Date.parse(mandate.authorityExpiresAt) <= now
+      || current.manual_protected || executionRoutingReasons(cableExecutionFacts(current), current.execution_locked === true).length
+      || (mandate.ownership.kind === 'policy' && mandate.ownership.controlRevision !== current.control_revision)) continue;
+    const proposal = completedByCable.get(mandate.cableId);
+    const storedGroupRoute = proposal?.sealed && proposal.status === 'calculated' && proposal.route_text
+      && current.effective_routing === proposal.route_text;
+    if (storedGroupRoute) bulkCandidates.add(mandate.cableId);
+    if (!revisionMatches || !mandateRow.plan_active) continue;
+    bulkCandidates.add(mandate.cableId);
+    if (mandateRow.item_state === 'waiting' || mandateRow.item_state === 'running') pendingPlacements.add(mandate.cableId);
+    if (mandateRow.item_state === 'complete' && mandateRow.item_status === 'calculated') proposedPlacements.add(mandate.cableId);
   }
-  const occupancy = new Map(cables.map(value => [value.id, { ...value }]));
+  const bulkKey = source && bulkCandidates.has(cableId) ? bulkGroupKey(source) : null;
+  const bulkGroups = new Map<string, PublicCable[]>();
+  for (const cable of cables) {
+    const key = bulkCandidates.has(cable.id) ? bulkGroupKey(cable) : null;
+    if (key) {
+      const members = bulkGroups.get(key) ?? [];
+      members.push(cable);
+      bulkGroups.set(key, members);
+    }
+  }
+  const group = !source ? [] : sequentialRebalance ? (bulkKey && bulkGroups.get(bulkKey)) || [source]
+    : cables.filter(value => value.id === cableId || (sourceKey !== null && groupKey(value) === sourceKey));
+  const groupIds = new Set(group.map(value => value.id));
+  const fallbackGroupIds = group.length ? group.map(value => value.id) : [cableId];
+  const occupancy = new Map(cables.map(value => [value.id, { ...value,
+    routing: pendingPlacements.has(value.id) ? null : sequentialRebalance ? currentRows.get(value.id)!.effective_routing : value.routing }]));
   const originalRouting = new Map(cables.map(value => [value.id, value.routing]));
   const observedPaths = new Map<string, string[]>();
-  for (const member of toGroup) {
+  const plannedGroupRoutes = new Map<string, string>();
+  for (const member of sequentialRebalance ? [] : toGroup) {
     const key = groupKey(member), codes = orderedCodes(member.routing);
     if (key && !observedPaths.has(key) && codes.length && codes.length <= ASSESSMENT_CODES && codes.every(code => code.length <= ASSESSMENT_CODE_LENGTH)) observedPaths.set(key, codes);
   }
@@ -129,6 +184,15 @@ export async function readTrayCapacityRouting(client: PoolClient, input: {
     const rawCodes = proposal.route_codes;
     if (proposal.status === 'calculated' && (!Array.isArray(rawCodes) || !rawCodes.every(value => typeof value === 'string'))) continue;
     const routing = proposal.status === 'no_path' ? null : (rawCodes as string[]).map(routeCode).join('');
+    if (sequentialRebalance) {
+      if (routing !== null && proposal.sealed && bulkCandidates.has(donor.id)
+        && (proposedPlacements.has(donor.id) || donor.routing === proposal.route_text)) {
+        if (proposedPlacements.has(donor.id)) donor.routing = routing;
+        const key = bulkGroupKey(donor);
+        if (key) plannedGroupRoutes.set(key, routing);
+      }
+      continue;
+    }
     const key = groupKey(donor), recipients = key ? groups.get(key) ?? [donor] : [donor];
     if (key && destinationKey(donor) === toKey) {
       const codes = proposal.status === 'calculated' ? orderedCodes(rawCodes as string[]) : [];
@@ -140,6 +204,18 @@ export async function readTrayCapacityRouting(client: PoolClient, input: {
       // evidence that another group's writer committed. Retain its stored route
       // as well as its proposal, deduplicated per cable and tray.
       occupancy.get(recipient.id)!.routing = unionRouting(originalRouting.get(recipient.id) ?? null, routing);
+    }
+  }
+  if (sequentialRebalance) {
+    for (const [key, routing] of plannedGroupRoutes) {
+      for (const recipient of bulkGroups.get(key) ?? []) {
+        if (pendingPlacements.has(recipient.id)) occupancy.get(recipient.id)!.routing = routing;
+      }
+    }
+    for (const member of toGroup) {
+      const key = groupKey(member), codes = orderedCodes(occupancy.get(member.id)?.routing ?? null);
+      if (key && !observedPaths.has(key) && codes.length && codes.length <= ASSESSMENT_CODES
+        && codes.every(code => code.length <= ASSESSMENT_CODE_LENGTH)) observedPaths.set(key, codes);
     }
   }
   // Only observed paths with different From legs can establish a shared To corridor.
@@ -159,12 +235,12 @@ export async function readTrayCapacityRouting(client: PoolClient, input: {
     SELECT p.id,p.cable_id,p.proposal_hash,p.dependencies,
       CASE WHEN octet_length(p.result::text)<=8388608 THEN p.result ELSE NULL END AS result
     FROM pf_proposals p JOIN pf_job_items i ON i.project_id=p.project_id AND i.job_id=p.job_id AND i.cable_id=p.cable_id
-    WHERE p.project_id=$1 AND p.job_id=$2 AND p.cable_id=ANY($3::uuid[])
+    WHERE p.project_id=$1 AND p.job_id=$2 AND p.cable_id=ANY($3::uuid[]) AND (NOT $4::boolean OR p.cable_id<>$5)
       AND i.state='complete' AND i.status=p.status
       AND ((p.status='calculated' AND p.result->'route'->>'success'='true')
         OR (p.status='no_path' AND p.result->'trayCapacity'->>'outcome'='no-capacity'
           AND jsonb_typeof(p.result->'trayCapacity'->'query')='object'))
-    ORDER BY p.created_at DESC,p.id DESC LIMIT 1`, [projectId, jobId, fallbackGroupIds])).rows;
+    ORDER BY p.created_at DESC,p.id DESC LIMIT 1`, [projectId, jobId, fallbackGroupIds, sequentialRebalance, cableId])).rows;
   const settled = settledRows[0];
   const settledSource = settled?.result && groupIds.has(settled.cable_id)
     ? { id: settled.id, proposalHash: settled.proposal_hash, cableId: settled.cable_id, dependencies: settled.dependencies, result: settled.result } : null;
@@ -257,7 +333,8 @@ export async function readTrayCapacityRouting(client: PoolClient, input: {
       tolerancePercentagePoints: TRAY_CAPACITY_TOLERANCE_PERCENTAGE_POINTS, ...(policyIssue ? { policyIssue } : {}) },
     minimumFreeSpacePercent: minimum, effectiveMinimumFreeSpacePercent: effectiveMinimum,
     tolerancePercentagePoints: TRAY_CAPACITY_TOLERANCE_PERCENTAGE_POINTS, occupancySha256,
-    groupKey: sourceKey ?? cableId, groupCableCount: fallbackGroupIds.length, groupCableIds: fallbackGroupIds,
+    sequentialRebalance, groupKey: sequentialRebalance ? bulkKey ?? cableId : sourceKey ?? cableId,
+    groupCableCount: fallbackGroupIds.length, groupCableIds: fallbackGroupIds,
     restrictionEnabled, routeCostMultipliers, parallelPowerTrayOccupancies, sameToGroupKey: toKey ?? cableId,
     sameToGroupCableIds: toGroup.map(value => value.id), preferredCorridors, settledSource, evaluate,
     score(routeCodes) {

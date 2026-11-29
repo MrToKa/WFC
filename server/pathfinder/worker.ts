@@ -243,9 +243,10 @@ async function executeJob(pool:Pool,job:Row,stopping:AbortSignal,ownedEngine:Eng
       });
     } else for (let quantum=0;quantum<1;quantum++) {
       signal.throwIfAborted();
+      const explicitBulkJob = typeof job.bulk_submission_sha256 === 'string';
       const item = await authorized(async client => {
         await fencedJob(client,job);
-        const value = await nextCalculationItem(client,{project_id:job.project_id,id:job.id});
+        const value = await nextCalculationItem(client,{project_id:job.project_id,id:job.id,explicitBulk:explicitBulkJob});
         if(value&&['pathfinder.dependencies.v7','pathfinder.dependencies.v8'].includes(value.dependencies?.schemaVersion)&&await retireSupersededCableItem(client,job,value.cable_id))return {...value,superseded:true};
         if (value) await client.query("UPDATE pf_job_items SET state='running',status='calculating',message='Calculating with the independent PathFinder core.' WHERE project_id=$1 AND job_id=$2 AND cable_id=$3",[job.project_id,job.id,value.cable_id]);
         return value;
@@ -253,7 +254,6 @@ async function executeJob(pool:Pool,job:Row,stopping:AbortSignal,ownedEngine:Eng
       if (!item) break;
       if(item.superseded)continue;
       let dependencies = item.dependencies as DependencySnapshot;
-      const explicitBulkJob = typeof job.bulk_submission_sha256 === 'string';
       let response:EngineResponse,calculationMode = 'calculate',retained:Row|undefined,retainedResult:EngineResponse|undefined;
       let barrierUnavailableBeforeDispatch = false;
       const requestId = randomUUID();
@@ -278,9 +278,19 @@ async function executeJob(pool:Pool,job:Row,stopping:AbortSignal,ownedEngine:Eng
           const parsedSource=engineResponseSchema.safeParse(rawSource);
           if(calculationMode==='calculate'&&parsedSource.success&&parsedSource.data.trayCapacity?.query&&capacity.groupCableIds.includes(settled.cableId)){
             const query=parsedSource.data.trayCapacity.query;
-            const targetRequest=withNativeRoutingQuery(sharedRequest,query);
             try{
               requireVersionedCalculationScope(sourceDependencies);
+              if(capacity.sequentialRebalance && sourceDependencies.schemaVersion==='pathfinder.dependencies.v8'
+                && (hash(sourceDependencies.from)!==hash(dependencies.from) || hash(sourceDependencies.to)!==hash(dependencies.to))){
+                const rebound=await authorized(async client=>{
+                  await fencedJob(client,job);
+                  const current=await collectDependenciesForVersion(client,job.project_id,item.cable_id,dependencies.options,dependencies.schemaVersion,true);
+                  return current.dependencies && await matchesBulkEquipmentCentreAdmission(client,job.id,dependencies,current.dependencies)
+                    ? current.dependencies : null;
+                });
+                if(rebound){dependencies=rebound;sharedRequest=weightedRequest(buildCableEngineRequest(dependencies,requestId,job.timeout_ms));}
+              }
+              const targetRequest=withNativeRoutingQuery(sharedRequest,query);
               const sourceRequest=withNativeRoutingQuery(buildCableEngineRequest(sourceDependencies,parsedSource.data.requestId,query.timeoutMilliseconds),query);
               const key=sameEndpointComputationKey(dependencies,targetRequest);
               if(key&&key===sameEndpointComputationKey(sourceDependencies,sourceRequest)
@@ -318,9 +328,9 @@ async function executeJob(pool:Pool,job:Row,stopping:AbortSignal,ownedEngine:Eng
             }
           }
         }
-        const hint=!settledRequest&&capacityKey?capacityExclusionHint(capacityKey):null;
+        const hint=!capacity?.sequentialRebalance&&!settledRequest&&capacityKey?capacityExclusionHint(capacityKey):null;
         if(sharedRequest&&hint)sharedRequest={...sharedRequest,excludedRouteCodes:hint.codes,timeoutMilliseconds:hint.milliseconds};
-        sharedResponse=sharedRequest?reuse.find(dependencies,sharedRequest):null;
+        sharedResponse=sharedRequest&&(!capacity?.sequentialRebalance||settledRequest)?reuse.find(dependencies,sharedRequest):null;
         if(!sharedResponse&&sharedRequest&&hint)sharedRequest=weightedRequest(buildCableEngineRequest(dependencies,requestId,job.timeout_ms));
         let identity=sharedResponse?undefined:dependencies.schemaVersion==='pathfinder.dependencies.v8'
           ?await(dependencies.barriers.schemaVersion==='wfc.pf.barrier-runtime.v2'?mixedBarrierCalculationEngineIdentity({force:true}):barrierCalculationEngineIdentity({force:true}))
@@ -355,6 +365,9 @@ async function executeJob(pool:Pool,job:Row,stopping:AbortSignal,ownedEngine:Eng
         }else if(sharedCurrent&&sharedResponse){
           response=sharedResponse;
           if(capacity&&sharedRequest){
+            if(capacity.sequentialRebalance && settledRequest && sharedResponse.route?.success
+              && calculatedRouteCapacityBlocked(capacity.evaluate(sharedResponse.route.routeCodes)))
+              throw new PathFinderError('PROPOSAL_STALE',409,'Tray capacity changed after this group was routed. Recalculate the group together.');
             const searched=await executeCapacityRouting({request:sharedRequest,initialResponse:sharedResponse,context:capacity,signal,
               execute:engine.execute.bind(engine),validate:value=>{requireCableEngineStrategy(value,dependencies);requireCalculationLengthLedger(value,dependencies.settings);}});
             response=searched.response;

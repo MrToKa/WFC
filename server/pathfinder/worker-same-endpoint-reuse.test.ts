@@ -40,7 +40,7 @@ const active: Array<ReturnType<typeof createPathFinderWorker>> = [];
 function fixture(options: { count?: number; engineFailure?: boolean; unknownCommit?: boolean; staleSource?: boolean; bulk?:boolean; blockedEndpoint?:boolean;
   purposeRoute?:'allowed'|'forbidden'|'text-mismatch';
   mutateTarget?: (dependencies: BarrierDependencySnapshot) => void; revokeTarget?: boolean; cancelSource?: boolean;capacity?:boolean;capacityNoAlternative?:boolean;
-  balance?:boolean;settledSource?:boolean;clearReuseAtSlice?:number[];interleaveGroup?:boolean;capacityNoAlternativeGroup?:boolean;finalCapacityChange?:'hash'|'free';
+  balance?:boolean;sequentialRebalance?:boolean;settledSource?:boolean;clearReuseAtSlice?:number[];interleaveGroup?:boolean;capacityNoAlternativeGroup?:boolean;finalCapacityChange?:'hash'|'free';
   invalidDonor?:'hash'|'wrong-pair'|'wrong-seal-job'|'wrong-seal-cable' } = {}) {
   const f = syntheticBarrierWriteInputs(), { calculationMode: _mode, ...rawOutput } = f.result;
   if(options.purposeRoute)f.dependencies.cablePurposeRouting={purpose:'Power',allowedRouteCodes:[options.purposeRoute==='forbidden'?'/VFD':'/A']};
@@ -81,7 +81,7 @@ function fixture(options: { count?: number; engineFailure?: boolean; unknownComm
       return {schemaVersion:'wfc.pf.tray-capacity-diagnostics.v1' as const,minimumFreeSpacePercent:30,effectiveMinimumFreeSpacePercent:27,tolerancePercentagePoints:3 as const,
         restrictionEnabled:restricted,occupancySha256,groupCableCount:group.length,blockedRouteCodes:blocked,unavailableRouteCodes:[],
         trays:routeCodes.map(routeCode=>({routeCode,freeSpacePercent:blocked.length?26:options.balance&&!restricted?10:27,status:blocked.length?'below-minimum' as const:'fits' as const}))};};
-    return {policy:{enabled:restricted,minimumFreeSpacePercent:30,effectiveMinimumFreeSpacePercent:27,tolerancePercentagePoints:3},
+    return {sequentialRebalance:options.sequentialRebalance,policy:{enabled:restricted,minimumFreeSpacePercent:30,effectiveMinimumFreeSpacePercent:27,tolerancePercentagePoints:3},
       minimumFreeSpacePercent:30,effectiveMinimumFreeSpacePercent:27,tolerancePercentagePoints:3,occupancySha256,groupCableCount:group.length,groupCableIds:group,groupKey:'test',
       restrictionEnabled:restricted,routeCostMultipliers:weights,parallelPowerTrayOccupancies:options.balance?[{routeCode:'/A',occupiedPercent:proposals.length?95:25}]:[],
       sameToGroupKey:'TO',sameToGroupCableIds:items.map(item=>item.cable_id),preferredCorridors:[],settledSource:settled,
@@ -93,7 +93,14 @@ function fixture(options: { count?: number; engineFailure?: boolean; unknownComm
     const sql = raw.replace(/\s+/g, ' ').trim();
     if (sql.startsWith('SELECT impact_id FROM pf_location_impact_enrollments')) return { rows: [] };
     if (sql.startsWith('SELECT * FROM pf_jobs')) return { rows: [{ ...job }] };
-    if (sql.startsWith('SELECT * FROM pf_job_items')) return { rows: items.filter(item => item.state === 'waiting').slice(0, 1).map(item => ({ ...item })) };
+    if (sql.startsWith('SELECT * FROM pf_job_items')) {
+      const waiting = items.filter(item => item.state === 'waiting');
+      if (sql.includes("ORDER BY dependencies#>>'{endpointResolution,from,logicalKey}'")) {
+        waiting.sort((a,b) => a.dependencies.endpointResolution.from.logicalKey.localeCompare(b.dependencies.endpointResolution.from.logicalKey)
+          || a.dependencies.endpointResolution.to.logicalKey.localeCompare(b.dependencies.endpointResolution.to.logicalKey));
+      }
+      return { rows: waiting.slice(0, 1).map(item => ({ ...item })) };
+    }
     if (sql.startsWith("UPDATE pf_job_items SET state='running'")) { items.find(item => item.cable_id === values[2])!.state = 'running'; return { rows: [] }; }
     if (sql.startsWith('SELECT result,dependencies,status FROM pf_proposals')) return { rows: [] };
     if (sql.startsWith('INSERT INTO pf_proposals')) {
@@ -177,6 +184,17 @@ beforeEach(() => { vi.resetAllMocks(); seams.identity.mockResolvedValue(syntheti
 afterEach(async () => { for (const worker of active.splice(0)) await worker.stop().catch(() => undefined); });
 
 describe('exact same-endpoint computation reuse across actual one-item worker slices', () => {
+  it('reuses the verified route for the whole bulk group before calculating another From/To pair', async () => {
+    const f = fixture({ count: 3, bulk: true, capacity: true, sequentialRebalance: true, settledSource: true, interleaveGroup: true });
+    f.worker.start();
+    await vi.waitFor(() => expect(f.job.state).toBe('complete'));
+    await f.worker.stop();
+    expect(f.engine.execute).toHaveBeenCalledTimes(2);
+    expect(f.proposals.map(value => value.cableId)).toEqual([f.items[0].cable_id, f.items[2].cable_id, f.items[1].cable_id]);
+    expect(f.proposals.map(value => value.result.trayCapacity.groupCableCount)).toEqual([2, 2, 1]);
+    expect(f.proposals[0].result.requestId).toBe(f.proposals[1].result.requestId);
+  });
+
   it('publishes a verified bulk centre trial against the saved centre and continues the job',async()=>{
     const f=fixture({count:2,bulk:true,blockedEndpoint:true});
     const original = f.items[0].dependencies;

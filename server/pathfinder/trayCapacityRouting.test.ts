@@ -23,8 +23,20 @@ const mandate = (selected: string, revision = '0') => {
       previousReceiptSha256: 'd'.repeat(64), afterCableWriteRevision: revision, history: { id: id(8), version: '1' } }, contentSha256: '0'.repeat(64) });
   record.contentSha256 = createHash('sha256').update(canonicalPurposeJson(automaticPairMandateHashInput(record))).digest('hex');
   return { project_id: projectId, job_id: jobId, cable_id: selected, id: record.id, actor_id: record.actorId,
-    login_id: record.loginId, record_sha256: record.contentSha256, record };
+    login_id: record.loginId, record_sha256: record.contentSha256, record, bulk_job: false, plan_active: true,
+    item_state: 'waiting', item_status: 'ready' };
 };
+function bulkMandates(f: ReturnType<typeof fixture>) {
+  for (const mandateRow of f.mandates) {
+    const now = Date.now();
+    mandateRow.bulk_job = true;
+    Object.assign(mandateRow.record, { source: { kind: 'explicit-job', bulkSubmission: true },
+      createdAt: new Date(now - 1000).toISOString(), authorityExpiresAt: new Date(now + 60000).toISOString(),
+      loginExpiresAt: new Date(now + 120000).toISOString() });
+    mandateRow.record.contentSha256 = createHash('sha256').update(canonicalPurposeJson(automaticPairMandateHashInput(mandateRow.record))).digest('hex');
+    mandateRow.record_sha256 = mandateRow.record.contentSha256;
+  }
+}
 function fixture() {
   const project = { id: projectId, project_number: 'CAPACITY', name: 'Capacity', customer: '', manager: null, description: null,
     secondary_tray_length: '7', connection_gap: '1', support_distance: null, support_weight: null, additional_bending_percent: '10',
@@ -36,10 +48,11 @@ function fixture() {
   const cable = (n: number, from = 'A', to = 'B', routing: string | null = '/T1') => ({ id: id(n), project_id: projectId, cable_id: n,
     cable_type_id: id(50), mto: 'Control', revision: null, tag: null, from_location: from, to_location: to, routing,
     design_length: null, install_length: null, delivery: null, pull_date: null, connected_from: null, connected_to: null, tested: null,
-    type_name: 'Synthetic', type_purpose: 'Control', type_diameter_mm: '30', type_weight_kg_per_m: '1', cable_write_revision: '0', ...dates });
+    type_name: 'Synthetic', type_purpose: 'Control', type_diameter_mm: '30', type_weight_kg_per_m: '1', cable_write_revision: '0',
+    manual_protected: false, execution_locked: false, manual_routing: null as string | null, execution_routing: null as string | null, ...dates });
   const cables = [cable(10), cable(11, ' A ', 'b'), cable(12, 'OTHER', 'END')];
   cables[2].type_diameter_mm = '10';
-  const proposals: Array<{ cable_id: string; result: unknown; dependencies?: unknown }> = [];
+  const proposals: Array<{ cable_id: string; result: unknown; dependencies?: unknown; sealed?: boolean }> = [];
   const settledSources: Array<{ id: string; cable_id: string; proposal_hash: string; dependencies: unknown; result: unknown }> = [];
   const mandates = cables.map(value => mandate(value.id));
   const overrides: Array<{ tray_id: string; revision: string; value: unknown }> = [];
@@ -49,10 +62,12 @@ function fixture() {
     calls.push(sql);
     if (sql.includes('tray-capacity:project')) return { rows: [project] };
     if (sql.includes('tray-capacity:trays')) return { rows: trays };
-    if (sql.includes('tray-capacity:cables')) return { rows: cables };
+    if (sql.includes('tray-capacity:cables')) return { rows: cables.map(cable => ({ ...cable,
+      effective_routing: cable.execution_locked ? cable.execution_routing : cable.manual_protected ? cable.manual_routing : cable.routing })) };
     if (sql.includes('tray-capacity:completed')) return { rows: proposals.map(value => {
       const result = value.result as { status: string; route?: { routeCodes: string[] } };
       return { cable_id: value.cable_id, status: result.status, route_codes: result.route?.routeCodes ?? null,
+        route_text: result.route?.routeCodes.join('') ?? null, sealed: value.sealed ?? true,
         cable_inputs: (value.dependencies as { cableInputs?: unknown } | undefined)?.cableInputs ?? null };
     }) };
     if (sql.includes('tray-capacity:settled-source')) return { rows: settledSources };
@@ -71,6 +86,64 @@ beforeEach(() => {
 });
 
 describe('transaction-local tray capacity inputs', () => {
+  it('starts a bulk placement from protected routes and reserves the whole compatible From/To group', async () => {
+    const f = fixture();
+    bulkMandates(f);
+    f.mandates.pop(); // The third cable keeps its stored route.
+    const first = (await f.read())!;
+    expect(first.sequentialRebalance).toBe(true);
+    expect(first.groupCableIds).toEqual([cableId, siblingId]);
+    const initial = first.evaluate(['/T1', '/T2']).trays;
+    expect(initial[0].occupancyPercent).toBeGreaterThan(initial[1].occupancyPercent!);
+    expect(initial[1].freeSpacePercent).toBe(39);
+    const cost = (context: typeof first, routeCode: string) =>
+      context.routeCostMultipliers.find(tray => tray.routeCode === routeCode)!.multiplier;
+    expect(cost(first, '/T1')).toBeGreaterThan(cost(first, '/T2'));
+
+    Object.assign(f.mandates[0], { item_state: 'complete', item_status: 'calculated' });
+    f.proposals.push({ cable_id: cableId, result: { status: 'calculated', route: { routeCodes: ['/T2'] } } });
+    f.settledSources.push({ id: id(80), cable_id: cableId, proposal_hash: 'a'.repeat(64), dependencies: {}, result: f.proposals[0].result });
+    const next = (await f.read(siblingId))!;
+    expect(next.groupCableIds).toEqual([cableId, siblingId]);
+    expect(next.settledSource?.cableId).toBe(cableId);
+    const other = (await f.read(id(12)))!;
+    const reserved = other.evaluate(['/T1', '/T2']).trays;
+    expect(reserved[0].freeSpacePercent).toBe(90);
+    expect(reserved[1].occupancyPercent).toBeGreaterThan(initial[1].occupancyPercent!);
+    expect(cost(other, '/T2')).toBeGreaterThan(cost(other, '/T1'));
+    expect(f.cables.map(cable => cable.routing)).toEqual(['/T1', '/T1', '/T1']);
+
+    Object.assign(f.cables[0], { routing: '/T2', cable_write_revision: '1' });
+    f.mandates[0].plan_active = false;
+    expect((await f.read(siblingId))!.occupancySha256).toBe(next.occupancySha256);
+  });
+
+  it('keeps same-endpoint cables with different tray purposes in separate rebalance groups', async () => {
+    const f = fixture();
+    bulkMandates(f);
+    f.cables[1].type_purpose = 'Power';
+    expect((await f.read())!.groupCableIds).toEqual([cableId]);
+  });
+
+  it.each(['failed calculation', 'terminal write', 'manual protection', 'edited cable', 'unsealed proposal'])(
+    'keeps the old placement when bulk replacement cannot apply: %s', async reason => {
+      const f = fixture();
+      bulkMandates(f);
+      const original = (await f.read())!.evaluate(['/T1', '/T2']).trays;
+      const other = f.mandates[2];
+      if (reason === 'failed calculation') Object.assign(other, { item_state: 'complete', item_status: 'no_path' });
+      if (reason === 'terminal write') other.plan_active = false;
+      if (reason === 'manual protection') Object.assign(f.cables[2], { manual_protected: true, manual_routing: '/T1', routing: '/T2' });
+      if (reason === 'edited cable') f.cables[2].cable_write_revision = '1';
+      if (reason === 'unsealed proposal') {
+        Object.assign(other, { item_state: 'complete', item_status: 'calculated' });
+        f.proposals.push({ cable_id: other.cable_id, sealed: false, result: { status: 'calculated', route: { routeCodes: ['/T2'] } } });
+      }
+      const current = (await f.read())!.evaluate(['/T1', '/T2']).trays;
+      expect(current[0].occupancyPercent).toBeGreaterThan(original[0].occupancyPercent!);
+      expect(current[1]).toEqual(original[1]);
+    });
+
   it('still balances occupied routes when the minimum restriction checkbox is disabled', async () => {
     const f = fixture(); f.project.cable_layout_settings.autoRerouteForFreeSpace = false;
     const context = (await f.read())!;

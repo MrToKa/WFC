@@ -6,8 +6,11 @@ import { readLocationImpactPriority } from './locationImpactRepository.js';
 type Row=Record<string,any>;
 /** The caller owns its job lease and the normal project/authority transaction.
  * Priority changes item order only; it never cancels or takes an active lease. */
-export async function nextCalculationItem(c:PoolClient,job:{project_id:string;id:string}):Promise<Row|undefined>{
+export async function nextCalculationItem(c:PoolClient,job:{project_id:string;id:string;explicitBulk?:boolean}):Promise<Row|undefined>{
   const priority=await readLocationImpactPriority(c,{projectId:job.project_id,jobId:job.id});
+  if(!priority&&job.explicitBulk)return (await c.query<Row>(`SELECT * FROM pf_job_items WHERE project_id=$1 AND job_id=$2 AND state='waiting'
+    ORDER BY dependencies#>>'{endpointResolution,from,logicalKey}',dependencies#>>'{endpointResolution,to,logicalKey}',
+      dependencies#>>'{cableInputs,mto}',dependencies#>>'{cablePurposeRouting,purpose}',cable_id FOR UPDATE LIMIT 1`,[job.project_id,job.id])).rows[0];
   if(!priority)return (await c.query<Row>("SELECT * FROM pf_job_items WHERE project_id=$1 AND job_id=$2 AND state='waiting' ORDER BY cable_id FOR UPDATE LIMIT 1",[job.project_id,job.id])).rows[0];
   return (await c.query<Row>(`SELECT * FROM pf_job_items WHERE project_id=$1 AND job_id=$2 AND state='waiting'
     AND ($4::boolean=false OR cable_id=$3::uuid)
