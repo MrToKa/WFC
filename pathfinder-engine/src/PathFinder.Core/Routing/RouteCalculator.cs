@@ -434,6 +434,33 @@ namespace AddinRibbon.Routing
             first.VerifiedPorts.Count != 0 && last.VerifiedPorts.Count != 0 &&
             (first.HasStartPort || first.HasEndPort) && (last.HasStartPort || last.HasEndPort);
 
+        private static bool CanCheckMeshEndContinuation(Piece first, Piece last) =>
+            SameRoute(first, last) && first.AllowsInterRouteInteriorConnections && last.AllowsInterRouteInteriorConnections &&
+            first.CadSection == null && last.CadSection == null && !first.Independent && !last.Independent &&
+            !first.EndsOnly && !last.EndsOnly && (first.VerifiedPorts.Count == 0 || last.VerifiedPorts.Count == 0) &&
+            first.Surfaces.Count == 1 && last.Surfaces.Count == 1 &&
+            first.HasStartPort && first.HasEndPort && last.HasStartPort && last.HasEndPort &&
+            first.Length > 0 && last.Length > 0;
+
+        private static double MeshWitnessEnd(Piece piece, RoutePoint witness)
+        {
+            var direction = Direction(piece.Start, piece.End);
+            double station = RouteConnectionPort.Dot(Direction(piece.Start, witness), direction) / piece.Length;
+            if (Math.Abs(station) <= VerifiedPortContactPrecisionMeters) return 0;
+            return Math.Abs(piece.Length - station) <= VerifiedPortContactPrecisionMeters ? 1 : -1;
+        }
+
+        private static RoutePoint Direction(RoutePoint from, RoutePoint to) =>
+            new RoutePoint(to.X - from.X, to.Y - from.Y, to.Z - from.Z);
+
+        private static bool LeavesMeshEnd(Piece piece, double fraction, RoutePoint gap, double distance)
+        {
+            // A longitudinal gap must leave at least one end in its outward
+            // direction. Proximity of parallel side walls is not continuation.
+            double outward = RouteConnectionPort.Dot(Direction(piece.Start, piece.End), gap) * (fraction == 0 ? -1 : 1);
+            return outward >= (1 - 0.00002) * piece.Length * distance;
+        }
+
         private static bool SearchesContacts(Piece piece) =>
             !piece.EndsOnly || piece.HasStartPort || piece.HasEndPort ||
             (piece.AllowsInterRouteInteriorConnections && piece.RouteCode != null && !piece.Independent);
@@ -460,7 +487,8 @@ namespace AddinRibbon.Routing
             if (!SameRoute(first, last)) return Bounds.WithinTolerance(first.Bounds, last.Bounds, tolerance);
             double cutoff = CanJoinCadEnds(first, last)
                 ? Math.Max(tolerance, VerifiedPortContactPrecisionMeters)
-                : UsesSameRouteBendPortTolerance(first, last) ? SameRouteBendPortToleranceMeters : VerifiedPortContactPrecisionMeters;
+                : UsesSameRouteBendPortTolerance(first, last) || CanCheckMeshEndContinuation(first, last)
+                    ? SameRouteBendPortToleranceMeters : VerifiedPortContactPrecisionMeters;
             return Bounds.WithinTolerance(first.Bounds, last.Bounds, cutoff);
         }
 
@@ -777,6 +805,13 @@ namespace AddinRibbon.Routing
                             finally { if (request != null) Interlocked.Add(ref request.Diagnostics.surfaceTicks, System.Diagnostics.Stopwatch.GetTimestamp() - started); }
                         }
                         queriedSurfaces.Add(surfaceKey, clearance);
+                        if (CanCheckMeshEndContinuation(first, last))
+                        {
+                            var endClearance = clearance;
+                            if (endClearance == null && surfaceSearch < SameRouteBendPortToleranceMeters)
+                                firstSurface.TryDistanceTo(lastSurface, SameRouteBendPortToleranceMeters, token, out endClearance);
+                            if (!AddMeshEndContinuation(first, last, endClearance, tolerance)) return false;
+                        }
                     }
                     if (clearance == null) return true;
                     // Surface minima can share a gap rank while projecting to
@@ -810,6 +845,26 @@ namespace AddinRibbon.Routing
                     CanJoinCadEnds(first, last) &&
                     IsNearestCadEndPair(first, last, firstFraction, lastFraction, distance);
                 return Link(first, last, firstFraction, lastFraction, distance, tolerance, cadContinuation);
+            }
+
+            private bool AddMeshEndContinuation(Piece first, Piece last, TrayMeshClearanceResult clearance, double tolerance)
+            {
+                if (clearance == null || clearance.DistanceMeters <= ConnectionGapEpsilonMeters ||
+                    clearance.DistanceMeters > SameRouteBendPortToleranceMeters) return true;
+                foreach (var witness in clearance.Contacts)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (witness.DistanceMeters > SameRouteBendPortToleranceMeters) continue;
+                    double a = MeshWitnessEnd(first, witness.FirstPoint), b = MeshWitnessEnd(last, witness.SecondPoint);
+                    if (a < 0 || b < 0) continue;
+                    double distance = witness.DistanceMeters;
+                    if (!LeavesMeshEnd(first, a, Direction(witness.FirstPoint, witness.SecondPoint), distance) &&
+                        !LeavesMeshEnd(last, b, Direction(witness.SecondPoint, witness.FirstPoint), distance)) continue;
+                    // Like a verified bend joint, this counts the travelled
+                    // length, but is not ranked as an unsupported crossing.
+                    if (!Link(first, last, a, b, 0, tolerance)) return false;
+                }
+                return true;
             }
 
             internal bool AddParallelAttachmentContacts(Piece first, Piece last,

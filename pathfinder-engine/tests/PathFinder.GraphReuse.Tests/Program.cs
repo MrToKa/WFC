@@ -24,6 +24,7 @@ internal static class Program
         if (args.Length != 0) return 2;
         PlainParity(); SelectionInputs(); LimitsAndCancellation(); ScopeAndBounds(); Persistence(); ConstrainedParity(); CadSideConnections();
         SameRouteBendContacts();
+        SameRouteCapturedMeshContacts();
         Console.WriteLine(JsonSerializer.Serialize(new
         {
             schemaVersion = "wfc.pf.graph-reuse-checks.v1", status = failures == 0 ? "PASS" : "FAIL",
@@ -123,6 +124,60 @@ internal static class Program
             new("bend", bendRoute, CableCategory.Control, [bendStart, P(distance + 1, 1), P(distance + 1, 2)], true,
                 [new RouteConnectionPort(bendStart, bendOutward, secondSectionAxis, v, .3, bendHeight)])
         ];
+    }
+
+    private static void SameRouteCapturedMeshContacts()
+    {
+        TraySegment Incoming() => CapturedMeshTray("straight", "/B006", P(-2), P(0),
+            Box(x0: -2, x1: 0, y0: -.1, y1: .1, z0: -.03, z1: .03));
+        TraySegment Turning(double gap, string code) => CapturedMeshTray("bend-body", code, P(gap + .1, 0), P(gap + .1, 1),
+            Box(x0: gap, x1: gap + .2, y0: 0, y1: 1, z0: -.03, z1: .03));
+
+        Test("captured same-route mesh end joints close gaps through 50 mm with or without graph reuse", () =>
+        {
+            var options = Options(.01); var cache = new GraphPreparationCache();
+            foreach (var (gap, expected) in new[] { (.03, true), (.05, true), (.051, false) })
+            {
+                TraySegment[] trays = [Incoming(), Turning(gap, "/B006")];
+                var from = trays[0].Points[0]; var to = trays[1].Points[^1];
+                var route = Without(() => Route(trays, from, to, options));
+                Equal(expected, route.Success);
+                if (expected)
+                {
+                    Equal("/B006", route.RouteText);
+                    Need(route.SegmentIds.SequenceEqual(new[] { "straight", "bend-body" }));
+                    Need(Math.Abs(route.LengthMeters - (3.1 + gap)) < 1e-9, "The joint lost its travelled length.");
+                }
+                ExactAt(cache, trays, from, to, options);
+                ExactAt(cache, trays, from, to, options);
+            }
+
+            var restored = new GraphPreparationCache();
+            Need(restored.Import(Identity, cache.Export(Identity)!));
+            TraySegment[] saved = [Incoming(), Turning(.03, "/B006")];
+            ExactAt(restored, saved, saved[0].Points[0], saved[1].Points[^1], options);
+        });
+
+        Test("mesh end tolerance cannot bridge different route tags or parallel side walls", () =>
+        {
+            var from = Incoming();
+            var otherRoute = Turning(.03, "/B004");
+            Need(!Route([from, otherRoute], from.Points[0], otherRoute.Points[^1], Options(.01)).Success);
+            var parallel = CapturedMeshTray("parallel", "/B006", P(-2, .23), P(0, .23),
+                Box(x0: -2, x1: 0, y0: .13, y1: .33, z0: -.03, z1: .03));
+            Need(!Route([from, parallel], from.Points[0], parallel.Points[^1], Options(.1)).Success);
+            var side = CapturedMeshTray("side", "/B006", P(.13, -1), P(.13, 1),
+                Box(x0: .03, x1: .23, y0: -1, y1: 1, z0: -.03, z1: .03));
+            Need(!Route([from, side], from.Points[0], side.Points[^1], Options(.1)).Success);
+        });
+    }
+
+    private static TraySegment CapturedMeshTray(string id, string code, RoutePoint start, RoutePoint end, BarrierMeshInput body)
+    {
+        var mesh = new TrayMeshData([new TrayMeshFragment(body.Vertices.Select(v => P(v.X, v.Y, v.Z)), body.TriangleIndices)]);
+        Need(TrayMeshClearance.TryCreate(mesh, null, false, default, out var surface, out var reason), reason);
+        return new TraySegment(id, code, CableCategory.Control, [start, end], false, null, [surface],
+            independent: false, allowsSideConnections: false, allowsInterRouteInteriorConnections: true);
     }
 
     private static void CadSideConnections()
