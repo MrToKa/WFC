@@ -3,7 +3,7 @@ import { drawingPurposeModesSchema } from '../pathfinderDrawingPolicy.js';
 import { cablePurposeSchema } from '../routingCablePurposes.js';
 import { TrayDrawingService, type CableBundleMap, type CategoryLayoutConfig } from './service.js';
 import { createRecordingCanvas, replayDrawingCommands, validateDrawingCommands, MAX_CANVAS_AREA, MAX_DRAW_COMPUTE_MS, type DrawingCommand } from './recording.js';
-import { DRAWING_CATEGORY_ORDER, DEFAULT_CATEGORY_MODES, drawingPurposeKey, type DrawingCategoryKey, type DrawingCanvas, type CategoryModes, type DrawingDiagnostic } from './types.js';
+import { TRAY_DRAWING_ALGORITHM, TRAY_DRAWING_ALGORITHMS, DRAWING_CATEGORY_ORDER, DEFAULT_CATEGORY_MODES, drawingPurposeKey, type DrawingCategoryKey, type DrawingCanvas, type CategoryModes, type DrawingDiagnostic } from './types.js';
 import { DEFAULT_RANGE_BOUNDS, getBundleRangeLabel } from './ranges.js';
 
 export * from './types.js';
@@ -12,7 +12,6 @@ export * from './trefoilClamps.js';
 export { TrayDrawingService, determineCableDiameterGroup, determineCableDiameterGroupWithCustomRanges, getCustomBundleKeys, DEFAULT_BUNDLE_TYPES } from './service.js';
 export type { CableBundleMap, CategoryLayoutConfig, DrawingLayoutConfig, ProjectLayoutConfig, TrayLayoutSummary } from './service.js';
 export type { DrawingCommand } from './recording.js';
-export const TRAY_DRAWING_ALGORITHM = 'wfc-tray-placement-v3' as const;
 export const TRAY_DRAWING_LIMITS = Object.freeze({ cables: 10000, commands: 500000, canvasDimensionPx: 50000, canvasAreaPx: MAX_CANVAS_AREA, computeMilliseconds: MAX_DRAW_COMPUTE_MS });
 /** Retained drawing-purpose classifier, deliberately independent of PF MTO categories. */
 export function classifyDrawingCategory(purpose: string | null | undefined): DrawingCategoryKey | null {
@@ -25,7 +24,7 @@ export function classifyDrawingCategory(purpose: string | null | undefined): Dra
   return 'generic';
 }
 const bounded = (max: number) => z.number().finite().min(0).max(max);
-const cableSchema = z.object({ id: z.string().min(1).max(200), cableId: z.number().int().safe(), diameterMm: z.number().finite().min(0).max(10000).nullable().optional(), purpose: z.string().max(500).nullable().optional(), fromLocation: z.string().max(1000).nullable().optional(), toLocation: z.string().max(1000).nullable().optional() });
+const cableSchema = z.object({ id: z.string().min(1).max(200), cableId: z.number().int().safe(), diameterMm: z.number().finite().min(0).max(10000).nullable().optional(), purpose: z.string().max(500).nullable().optional(), fromLocation: z.string().max(1000).nullable().optional(), toLocation: z.string().max(1000).nullable().optional(), routing: z.string().nullable().optional(), mto: z.string().nullable().optional(), cableTypeId: z.string().nullable().optional() });
 const traySchema = z.object({ id: z.string().max(200).optional(), name: z.string().max(1000), widthMm: bounded(100000).nullable().optional(), heightMm: bounded(100000).nullable().optional(), useTrefoilClamps: z.boolean().optional() });
 const categoryModesSchema = z.object({ mv: z.enum(['use-default', 'left', 'right']), power: z.enum(['use-default', 'left', 'right']), vfd: z.enum(['use-default', 'left', 'right']), control: z.enum(['use-default', 'left', 'right']) }).strict();
 const configSchema = z.object({ maxRows: z.number().int().min(1).max(1000), maxColumns: z.number().int().min(1).max(1000), bundleSpacing: z.enum(['0', '1D', '2D']), cableSpacing: bounded(10000), trefoil: z.boolean(), trefoilSpacingBetweenBundles: z.boolean(), applyPhaseRotation: z.boolean(), bundleMaxRowsByKey: z.record(z.string().max(100), z.number().int().min(1).max(1000)).optional() }).strict();
@@ -40,7 +39,7 @@ const finite = z.number().finite();
 const diagnosticSchema = z.object({ code: z.string().min(1).max(100), cableIds: z.array(z.string().min(1).max(200)).max(10000), message: z.string().max(1000) }).strict();
 const clampSchema = z.object({ model: z.string().max(100), minDiameterMm: finite, maxDiameterMm: finite, widthMm: finite, heightMm: finite, depthMm: finite, weightGrams: finite }).strict();
 const summarySchema = z.object({ spacingMm: finite.nonnegative(), totalCableWidthMm: finite.nonnegative(), occupiedWidthWithBundleSpacingMm: finite.nonnegative(), occupiedWidthWithoutBundleSpacingMm: finite.nonnegative(), bundleSpacingContributionMm: finite.nonnegative(), segmentCount: z.number().int().nonnegative(), hasBottomRow: z.boolean(), trefoilClamps: z.array(z.object({ cables: z.array(cableSchema).max(3), clamp: clampSchema.nullable() }).strict()).max(10000).optional(), centralFreeGapMm: finite.nonnegative().optional(), overflowMm: finite.nonnegative().optional(), leftOccupiedWidthMm: finite.nonnegative().optional(), rightOccupiedWidthMm: finite.nonnegative().optional() }).strict();
-export const trayDrawingLayoutSchema = z.object({ schemaVersion: z.literal('wfc.tray-drawing-layout.v1'), algorithmVersion: z.enum(['wfc-tray-placement-v2', TRAY_DRAWING_ALGORITHM]), widthPx: z.number().int().positive().max(50000), heightPx: z.number().int().positive().max(50000), commands: z.custom<DrawingCommand[]>((value) => { try { validateDrawingCommands(value); return true; } catch { return false; } }), summary: summarySchema.nullable(), diagnostics: z.array(diagnosticSchema).max(10000), placements: z.array(z.object({ cableId: z.string().min(1).max(200), displayNumber: z.number().int().nonnegative(), category: z.enum(['mv', 'power', 'vfd', 'control', 'generic']), purposeKey: z.string().max(500).optional(), side: z.enum(['left', 'right']), xPx: finite, yPx: finite, radiusPx: finite.nonnegative() }).strict()).max(10000) }).strict().refine(value => value.widthPx * value.heightPx <= MAX_CANVAS_AREA, 'DRAWING_CANVAS_LIMIT');
+export const trayDrawingLayoutSchema = z.object({ schemaVersion: z.literal('wfc.tray-drawing-layout.v1'), algorithmVersion: z.enum(TRAY_DRAWING_ALGORITHMS), widthPx: z.number().int().positive().max(50000), heightPx: z.number().int().positive().max(50000), commands: z.custom<DrawingCommand[]>((value) => { try { validateDrawingCommands(value); return true; } catch { return false; } }), summary: summarySchema.nullable(), diagnostics: z.array(diagnosticSchema).max(10000), placements: z.array(z.object({ cableId: z.string().min(1).max(200), displayNumber: z.number().int().nonnegative(), category: z.enum(['mv', 'power', 'vfd', 'control', 'generic']), purposeKey: z.string().max(500).optional(), side: z.enum(['left', 'right']), xPx: finite, yPx: finite, radiusPx: finite.nonnegative() }).strict()).max(10000) }).strict().refine(value => value.widthPx * value.heightPx <= MAX_CANVAS_AREA, 'DRAWING_CANVAS_LIMIT');
 export type TrayDrawingLayout = z.infer<typeof trayDrawingLayoutSchema>;
 export const parseTrayDrawingLayout = (value: unknown): TrayDrawingLayout => trayDrawingLayoutSchema.parse(value);
 

@@ -18,11 +18,12 @@ internal static partial class Program
     {
         bool obstacleReportOnly = args.Length == 5 && args[4] == "--obstacle-report-only";
         bool edgePartitionOnly = args.Length == 5 && args[4] == "--edge-partition-only";
-        var invocation = edgePartitionOnly || obstacleReportOnly ? args[..4] : args;
+        bool bundleOnly = args.Length == 5 && args[4] == "--bundle-only";
+        var invocation = edgePartitionOnly || obstacleReportOnly || bundleOnly ? args[..4] : args;
         if (invocation is not ["--runner", var runner, "--work-root", var work] || !Path.IsPathFullyQualified(runner) || !File.Exists(runner)
             || !Path.IsPathFullyQualified(work) || File.Exists(work) || Directory.Exists(work)) return 2;
         Directory.CreateDirectory(work);
-        try { if (obstacleReportOnly) await ObstacleReportTransport(runner, work); else if (edgePartitionOnly) { await EdgePartitionTransport(runner, work); await OwnerContactTransport(runner, work); await CutFloorIncidenceTransport(runner, work); } else await Transport(runner, work); }
+        try { if (bundleOnly) await BundleTransport(runner, work); else if (obstacleReportOnly) await ObstacleReportTransport(runner, work); else if (edgePartitionOnly) { await EdgePartitionTransport(runner, work); await OwnerContactTransport(runner, work); await CutFloorIncidenceTransport(runner, work); } else await Transport(runner, work); }
         catch (Exception error) { failures++; Checks.Add(new { name = "mixed-runtime-fixture", status = "FAIL", detail = error.GetType().Name + ": " + error.Message }); }
         Console.WriteLine(JsonSerializer.Serialize(new { status = failures == 0 ? "PASS" : "FAIL", passed = Checks.Count - failures, failed = failures, checks = Checks,
             scope = "Private independent synthetic mixed one-shot/session transport; no live SDK/frame, own-terminal or global catalog authority" }));
@@ -174,6 +175,7 @@ internal static partial class Program
         await RetainedPairsProfileTransport(runner, root);
         await ExpandedCandidatesProfileTransport(runner, root);
         await LargeSelectionTransport(runner, root);
+        await BundleTransport(runner, root);
         await CapacityTransport(runner, root);
     }
     private static async Task EdgePartitionTransport(string runner, string root)

@@ -1,3 +1,4 @@
+import { bundleRouteMatches, bundleReview } from './bundleRoutingPolicy.js';
 import { randomUUID } from 'node:crypto';
 import { engineResponseSchema, MAX_ENGINE_INPUT_BYTES, trayCapacityResultSchema, type DependencySnapshot, type EngineResponse } from './jobContracts.js';
 import type { EngineInvocation } from './engineSession.js';
@@ -24,9 +25,10 @@ export function withTraySelectionInputs(request:EngineInvocation,context:TrayCap
 }
 
 export function withNativeRoutingQuery(request:EngineInvocation,query:NativeRoutingQuery):EngineInvocation{
-  const {routeCostMultipliers:_weights,parallelPowerTrayOccupancies:_occupancies,excludedRouteCodes:_excluded,...base}=request;
+  const {routeCostMultipliers:_weights,parallelPowerTrayOccupancies:_occupancies,preferredBundleRouteCodes:_bundle,excludedRouteCodes:_excluded,...base}=request;
   return {...base,timeoutMilliseconds:query.timeoutMilliseconds,
     ...(query.routeCostMultipliers.length?{routeCostMultipliers:query.routeCostMultipliers}:{}),
+    ...(query.preferredBundleRouteCodes?{preferredBundleRouteCodes:query.preferredBundleRouteCodes}:{}),
     ...(query.parallelPowerTrayOccupancies?{parallelPowerTrayOccupancies:query.parallelPowerTrayOccupancies}:{}),
     ...(query.excludedRouteCodes.length?{excludedRouteCodes:query.excludedRouteCodes}:{})};
 }
@@ -48,6 +50,8 @@ export async function executeCapacityRouting(input:{request:EngineInvocation;con
       ...assessment,restrictionEnabled:restricted,outcome,attempts,excludedRouteCodes:[...excluded].sort(),query:{
         timeoutMilliseconds:request.timeoutMilliseconds,excludedRouteCodes:[...excluded].sort(),
         routeCostMultipliers:Array.isArray(request.routeCostMultipliers)?request.routeCostMultipliers:[],
+        ...(context.bundleRoute?{bundlePolicy:'same-endpoint-pair-v1'}:{}),
+        ...(Object.hasOwn(request,'preferredBundleRouteCodes')?{preferredBundleRouteCodes:request.preferredBundleRouteCodes}:{}),
         ...(Object.hasOwn(request,'parallelPowerTrayOccupancies')?{parallelPowerTrayOccupancies:request.parallelPowerTrayOccupancies}:{})}})})});
   const unavailable=()=>{
     if(!response)throw new Error('Capacity search requires a native observation.');
@@ -65,11 +69,13 @@ export async function executeCapacityRouting(input:{request:EngineInvocation;con
     signal.throwIfAborted();
     response=attempts===0&&input.initialResponse?input.initialResponse:await input.execute(request,signal);
     input.validate(response);attempts++;
+    if(context.bundleRoute?.kind==='conflict' || (context.bundleRoute?.kind==='required' && (response.status!=='calculated' || !bundleRouteMatches(context.bundleRoute,response.route?.routeCodes)))) bundleReview();
     if(response.status!=='calculated'||!response.route?.success){
       return finish(response,restricted&&excluded.size?'no-capacity':'no-path',restricted&&excluded.size&&response.status==='no_path'
         ?'No alternative route meets the project minimum free space with the 3 percentage point tolerance. This cable remains unrouted; other cables continue calculating.':undefined);
     }
     assessment=context.evaluate(response.route.routeCodes);
+    if(restricted && assessment.blockedRouteCodes.length && context.bundleRoute?.kind==='required') bundleReview();
     if(!restricted||!assessment.blockedRouteCodes.length){
       const unknown=assessment.unavailableRouteCodes.length>0||assessment.policyIssue!==undefined;
       return finish(response,unknown?'unavailable':!restricted?'balanced':excluded.size?'rerouted':'fits',unknown

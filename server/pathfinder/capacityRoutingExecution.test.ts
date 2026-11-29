@@ -23,6 +23,21 @@ function context(blocked:(codes:string[])=>string[]=()=>[],unknown=false):TrayCa
 const run=(extras:Partial<Parameters<typeof executeCapacityRouting>[0]>={})=>executeCapacityRouting({request,context:context(),execute:vi.fn(async()=>route('/A')),
   validate:vi.fn(),signal:new AbortController().signal,...extras});
 describe('capacity-aware native search',()=>{
+  it('records the entire ordered bundle route and restores it for native replay',async()=>{
+    const required={...context(),bundleRoute:{kind:'required' as const,routeCodes:['/A']}};
+    const r=await run({request:{...request,preferredBundleRouteCodes:['/A']},context:required});
+    const query=r.response.trayCapacity!.query!;
+    expect(query.bundlePolicy).toBe('same-endpoint-pair-v1');
+    expect(withNativeRoutingQuery(request,query).preferredBundleRouteCodes).toEqual(['/A']);
+  });
+  it('refuses a partial match, a mandatory capacity violation and a failed common route without clearing the current routing',async()=>{
+    const required={...context(),bundleRoute:{kind:'required' as const,routeCodes:['/B','/A']}};
+    for(const response of [route('/A'),noPath]){
+      await expect(run({context:required,execute:vi.fn(async()=>response)})).rejects.toMatchObject({code:'BUNDLE_ROUTE_REVIEW_REQUIRED'});
+    }
+    await expect(run({context:{...context(c=>c),bundleRoute:{kind:'required',routeCodes:['/A']}}}))
+      .rejects.toMatchObject({code:'BUNDLE_ROUTE_REVIEW_REQUIRED'});
+  });
   it('retains independent cable Purpose permissions through capacity query restoration and retries',async()=>{
     const scoped={...request,allowedPurposeRouteCodes:['/A','/B']};
     expect(withNativeRoutingQuery(scoped,{timeoutMilliseconds:30000,excludedRouteCodes:['/A'],routeCostMultipliers:[]})

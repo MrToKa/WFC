@@ -18,7 +18,7 @@ export async function projectRoutingSettings(client:PoolClient,projectId:string,
     tolerancePercentagePoints:3,layoutSha256}:undefined;
   return {settings:{revision:row.pf_settings_revision,connectionGap:row.connection_gap,secondaryTrayLength:row.secondary_tray_length,
     endConnectionLength:row.end_connection_length,additionalBendingPercent:row.additional_bending_percent,
-    routingBalance:{mode:'destination-groups-v1',layoutSha256},...(trayCapacity?{trayCapacity}:{})},options:{...requested,connectionToleranceMeters:gap}};
+    endpointBundling:'same-endpoint-pair-v1',routingBalance:{mode:'destination-groups-v1',layoutSha256},...(trayCapacity?{trayCapacity}:{})},options:{...requested,connectionToleranceMeters:gap}};
 }
 
 /** Preserve the existing strict C# DTO: connection gap belongs to RoutingOptions, not decimal design allowances. */

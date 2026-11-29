@@ -13,6 +13,7 @@ import { mapTrayRow, type TrayRow } from '../models/tray.js';
 import { mapCableRow, type CableWithTypeRow, type PublicCable } from '../models/cable.js';
 import { readDrawingPolicy } from './drawingPolicy.js';
 import { normalizeLocation } from './matching.js';
+import { readBundlePairs, readBundleRoute, type BundleRoute } from './cableRouteBundles.js';
 
 const LIMIT = 100000;
 const ASSESSMENT_CODES = 128;
@@ -43,6 +44,7 @@ const unionRouting = (current: string | null, proposed: string | null): string |
 
 type PolicyIssue = TrayCapacityDiagnostics['policyIssue'];
 export type TrayCapacityRoutingContext = {
+  bundleRoute?:BundleRoute;
   policy: { enabled: boolean; minimumFreeSpacePercent: number | null; effectiveMinimumFreeSpacePercent: number | null;
     tolerancePercentagePoints: 3; policyIssue?: PolicyIssue };
   minimumFreeSpacePercent: number | null; effectiveMinimumFreeSpacePercent: number | null;
@@ -61,7 +63,7 @@ export type TrayCapacityRoutingContext = {
  * until the normal writer has actually replaced or cleared the stored route.
  */
 export async function readTrayCapacityRouting(client: PoolClient, input: {
-  projectId: string; jobId: string; cableId: string;
+  projectId: string; jobId: string; cableId: string; bundleRouting?:boolean;
 }): Promise<TrayCapacityRoutingContext | null> {
   const { projectId, jobId, cableId } = input;
   const row = (await client.query<ProjectRow>('/* tray-capacity:project */ SELECT p.* FROM projects p WHERE p.id=$1', [projectId])).rows[0];
@@ -75,15 +77,17 @@ export async function readTrayCapacityRouting(client: PoolClient, input: {
     FROM cables c JOIN cable_types ct ON ct.id=c.cable_type_id AND ct.project_id=c.project_id
     WHERE c.project_id=$1 ORDER BY c.cable_id,c.id LIMIT 100001`, [projectId])).rows;
   const trays = trayRows.slice(0, LIMIT).map(mapTrayRow), cables = cableRows.slice(0, LIMIT).map(mapCableRow);
-  const source = cables.find(value => value.id === cableId), sourceKey = source ? groupKey(source) : null;
+  const pairs=input.bundleRouting?await readBundlePairs(client,projectId,cables):null;
+  const routeGroup=(cable:PublicCable)=>pairs?pairs.get(cable.id)?.key??null:groupKey(cable);
+  const source = cables.find(value => value.id === cableId), sourceKey = source ? routeGroup(source) : null;
   const toKey = source ? destinationKey(source) : null;
   const toGroup = toKey ? cables.filter(value => destinationKey(value) === toKey) : [];
-  const group = source ? cables.filter(value => value.id === cableId || sourceKey !== null && groupKey(value) === sourceKey) : [];
+  const group = source ? cables.filter(value => value.id === cableId || sourceKey !== null && routeGroup(value) === sourceKey) : [];
   const groupIds = new Set(group.map(value => value.id));
   const fallbackGroupIds = group.length ? group.map(value => value.id) : [cableId];
   const groups = new Map<string, PublicCable[]>();
   for (const cable of cables) {
-    const key = groupKey(cable); if (!key) continue;
+    const key = routeGroup(cable); if (!key) continue;
     const previous = groups.get(key); if (previous) previous.push(cable); else groups.set(key, [cable]);
   }
   const completed = (await client.query<{ cable_id: string; status: string; route_codes: unknown; cable_inputs: unknown }>(`/* tray-capacity:completed */
@@ -116,7 +120,7 @@ export async function readTrayCapacityRouting(client: PoolClient, input: {
   const originalRouting = new Map(cables.map(value => [value.id, value.routing]));
   const observedPaths = new Map<string, string[]>();
   for (const member of toGroup) {
-    const key = groupKey(member), codes = orderedCodes(member.routing);
+    const key = routeGroup(member), codes = orderedCodes(member.routing);
     if (key && !observedPaths.has(key) && codes.length && codes.length <= ASSESSMENT_CODES && codes.every(code => code.length <= ASSESSMENT_CODE_LENGTH)) observedPaths.set(key, codes);
   }
   for (const proposal of completed.slice(0, LIMIT)) {
@@ -129,7 +133,7 @@ export async function readTrayCapacityRouting(client: PoolClient, input: {
     const rawCodes = proposal.route_codes;
     if (proposal.status === 'calculated' && (!Array.isArray(rawCodes) || !rawCodes.every(value => typeof value === 'string'))) continue;
     const routing = proposal.status === 'no_path' ? null : (rawCodes as string[]).map(routeCode).join('');
-    const key = groupKey(donor), recipients = key ? groups.get(key) ?? [donor] : [donor];
+    const key = routeGroup(donor), recipients = key ? groups.get(key) ?? [donor] : [donor];
     if (key && destinationKey(donor) === toKey) {
       const codes = proposal.status === 'calculated' ? orderedCodes(rawCodes as string[]) : [];
       if (codes.length && codes.length <= ASSESSMENT_CODES && codes.every(code => code.length <= ASSESSMENT_CODE_LENGTH)) observedPaths.set(key, codes);
@@ -142,6 +146,7 @@ export async function readTrayCapacityRouting(client: PoolClient, input: {
       occupancy.get(recipient.id)!.routing = unionRouting(originalRouting.get(recipient.id) ?? null, routing);
     }
   }
+  const bundleRoute=pairs ? cableRows.length>LIMIT ? {kind:'conflict' as const}: await readBundleRoute(client,projectId,jobId,cableId,group,pairs) : undefined;
   // Only observed paths with different From legs can establish a shared To corridor.
   // A same-destination member never inherits another member's unverified From prefix.
   const observations = [...observedPaths.entries()].slice(-64), suffixes = new Map<string, string[]>();
@@ -258,7 +263,7 @@ export async function readTrayCapacityRouting(client: PoolClient, input: {
     minimumFreeSpacePercent: minimum, effectiveMinimumFreeSpacePercent: effectiveMinimum,
     tolerancePercentagePoints: TRAY_CAPACITY_TOLERANCE_PERCENTAGE_POINTS, occupancySha256,
     groupKey: sourceKey ?? cableId, groupCableCount: fallbackGroupIds.length, groupCableIds: fallbackGroupIds,
-    restrictionEnabled, routeCostMultipliers, parallelPowerTrayOccupancies, sameToGroupKey: toKey ?? cableId,
+    restrictionEnabled, routeCostMultipliers, parallelPowerTrayOccupancies, ...(bundleRoute?{bundleRoute}:{}),sameToGroupKey: toKey ?? cableId,
     sameToGroupCableIds: toGroup.map(value => value.id), preferredCorridors, settledSource, evaluate,
     score(routeCodes) {
       const assessment = evaluate(routeCodes), occupancies = assessment.trays.flatMap(value => value.occupancyPercent == null ? [] : [value.occupancyPercent]);

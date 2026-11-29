@@ -1,4 +1,5 @@
 import { routeObstacleRemarks, exactObstacleRemarksTransition } from './obstacleRemarks.js';
+import { requireCurrentBundleRoute } from './bundleWriteFence.js';
 import { randomUUID } from 'node:crypto';
 import { assertAutomaticRoutingControl } from './cableRoutingControlRepository.js';
 import type { Pool } from 'pg';
@@ -70,6 +71,7 @@ export function createPathFinderApply(pool:Pool) {
     const before = (await client.query<Row>(`SELECT to_jsonb(c)||jsonb_build_object('design_length',c.design_length::text,'install_length',c.install_length::text,'cable_write_revision',c.cable_write_revision::text) AS value FROM cables c WHERE c.project_id=$1 AND c.id=$2 FOR UPDATE`,[projectId,proposal.cable_id])).rows[0]?.value;
     if (!before || before.cable_write_revision !== input.expectedCableWriteRevision) throw new PathFinderError('CABLE_WRITE_CONFLICT',409);
     await assertAutomaticRoutingControl(client, projectId, proposal.cable_id, before);
+    if(dependencies.settings.endpointBundling) await requireCurrentBundleRoute(client,projectId,proposal.job_id,proposal.cable_id,result);
     await requireEnrollmentAuthority(client,{projectId,jobId:proposal.job_id,cableId:proposal.cable_id});
     const remarks = routeObstacleRemarks(before.remarks, result) ?? null;
     if (sameCableRouteValues({ routing: before.routing, designLength: before.design_length, remarks: before.remarks },

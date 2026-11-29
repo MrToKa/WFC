@@ -38,6 +38,7 @@ function fixture(options: { kind?: 'current-login' | 'calculation-grant'; unknow
   const provenance = { kind: 'calculation-grant' as const, projectId: id(1), grantId: id(10), grantRevision: '2', grantEpoch: '3',
     installationEpoch: id(11), issuerId: id(6), issuerAdminRevision: '4' };
   const dependencies = { schemaVersion: 'pathfinder.dependencies.v5', projectId: id(1), cableId: id(3),
+    routing: {catalogRevision:'1',routingContentSha256:'e'.repeat(64),routingPolicyRevision:'1',routingPolicySha256:'f'.repeat(64)},
     options: {}, artifact: { id: id(4), sha256: 'a'.repeat(64) }, model: { id: id(5), selectionRevision: '5', contentFingerprint: 'b'.repeat(64) },
     cableInputs: { mto: 'Control' }, from: { point: [0, 0, 0] }, to: { point: [1, 0, 0] },
     settings: { revision: '1', connectionGap: '1', secondaryTrayLength: '7', endConnectionLength: '5', additionalBendingPercent: '10' } };
