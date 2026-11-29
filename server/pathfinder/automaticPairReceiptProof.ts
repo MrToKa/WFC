@@ -17,6 +17,7 @@ import { PathFinderError } from './errors.js';
 import { RETAINED_PROPOSAL_BYTES, RETAINED_WRITE_RECEIPT_BYTES } from './retainedProposalLimits.js';
 import { automaticPairCapacityClearTransition, validCapacityClearEvidence } from './capacityClearWrite.js';
 import { continuesAutomaticSnapshot, automaticPairObservedSnapshot, validAutomaticPairMaterialObservation } from './automaticPairSnapshot.js';
+import { readBulkEquipmentCentreAdmission } from './equipmentCentreAdmission.js';
 
 type Row = Record<string, any>;
 export const automaticPairHash = (value: unknown): string => createHash('sha256').update(canonicalPurposeJson(value)).digest('hex');
@@ -103,6 +104,8 @@ export function createAutomaticPairReceiptProofReader(client: PoolClient, check:
         || p.revisionResult.revisionResultSha256 !== seal.revisionResultSha256 || p.revisionResult.admissionId !== seal.admissionId
         || p.revisionResult.baselineHash !== seal.baselineHash || p.revisionResult.engineResultSha256 !== seal.engineResultSha256
         || p.revisionResult.ledgerHash !== seal.ledgerHash || p.revisionResult.dependencyHash !== seal.dependencyHash) return null;
+      if (p.schemaVersion === 'pathfinder.automatic-pair.v1' && p.centreFallback
+        && !await readBulkEquipmentCentreAdmission(client, m.jobId, dependencies, m.dependencyHash)) return null;
       afterMaterialState = p.materialObservation?.after;
       const stored = await query(`/* automatic-pair:historical-mandate */ SELECT record,record_sha256 FROM pf_automatic_pair_mandates
         WHERE project_id=$1 AND job_id=$2 AND cable_id=$3 AND id=$4`, [projectId, m.jobId, cableId, m.id]);

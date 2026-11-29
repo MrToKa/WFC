@@ -2,6 +2,7 @@ import {evaluateCrossModelEndpointMatch} from './crossModelEndpointMatch.js';
 import type {ModelLocationMatchAssign} from '../../shared/pathfinderModelLocationMatch.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
+import { matchesBulkEquipmentCentreAdmission } from './equipmentCentreAdmission.js';
 import { z } from 'zod';
 import { canonicalPurposeJson, policyUuidSchema, policyRevisionSchema } from '../../shared/pathfinderPurposePolicy.js';
 import { ENDPOINT_BINDING_LIMITS, ENDPOINT_ANCHOR_RULE, endpointBindingSchema, endpointBindingWriteSchema, endpointBindingContextSchema, endpointLocationSchema, endpointBindingPageSchema, endpointBindingSummarySchema, endpointBindingReceiptSchema, endpointBindingHistorySchema, endpointMigrationWriteSchema, endpointMigrationConfirmSchema, endpointCurrentScopeSchema, type EndpointBinding, type EndpointBindingWrite, type EndpointBindingContext, type EndpointCurrentScope, type EndpointObjectRef } from '../../shared/pathfinderEndpointBindings.js';
@@ -279,13 +280,12 @@ export async function confirmMatchedEndpointInTransaction(c: PoolClient, pid: st
   }, signal);
 }
 
-/** Internal machine write, after a complete successful native probe. The caller
- * owns the human job, exact current dependency/proof/capacity fences and project
- * transaction. This neither impersonates a new human decision nor admits the
- * probe as a cable result: changing the head requires fresh normal admission. */
+/** Internal machine write after a complete native probe. The caller owns
+ * the project transaction and the live job, dependency and capacity checks. */
 export async function appendEquipmentCentreFallbackInTransaction(c: PoolClient, pid: string, who: JobPrincipal, input: {
   source: EndpointBinding; current: EndpointCurrentScope;
   evidence: NonNullable<EndpointBinding['centreFallbackEvidence']>; proofRecord: Record<string, unknown>;
+  bulkAdmission?: { ownerToken: string; dependencies: BarrierDependencySnapshot };
 }, signal?: AbortSignal) {
   assertLoginNotExpired(who); signal?.throwIfAborted();
   const source = record(input.source), evidence = (await import('../../shared/pathfinderEndpointBindings.js')).endpointCentreFallbackEvidenceSchema.parse(input.evidence);
@@ -311,9 +311,25 @@ export async function appendEquipmentCentreFallbackInTransaction(c: PoolClient, 
     if (old.request_sha256 !== endpointBindingHash(request) || canonicalPurposeJson(old.request) !== canonicalPurposeJson(request)) return fail('ENDPOINT_CENTRE_COMMAND_CONFLICT');
     return endpointBindingReceiptSchema.parse(old.receipt);
   }
-  const sealed = (await c.query<{dependencies:BarrierDependencySnapshot;result:Record<string,unknown>;status:string}>(`/* centre-fallback:source-proposal */ SELECT dependencies,result,status FROM pf_proposals
+  let sealed: { dependencies: BarrierDependencySnapshot; result: Record<string, unknown>; status: string } | undefined;
+  if (input.bulkAdmission) {
+    const admitted = (await c.query<{ dependencies: BarrierDependencySnapshot }>(`/* centre-fallback:running-bulk-item */
+      SELECT i.dependencies FROM pf_job_items i JOIN pf_jobs j ON j.project_id=i.project_id AND j.id=i.job_id
+      WHERE i.project_id=$1 AND i.job_id=$2 AND i.cable_id=$3 AND i.state='running'
+        AND j.state='running' AND j.owner_token=$4 AND NOT j.cancel_requested AND j.lease_until>NOW()
+        AND j.bulk_submission_sha256 IS NOT NULL AND j.authority_kind='current-login' AND j.requested_by=$5 AND j.login_id=$6
+        AND octet_length(i.dependencies::text)<=1048576
+      FOR SHARE OF i,j`, [pid, evidence.sourceJobId, evidence.sourceCableId, input.bulkAdmission.ownerToken, who.userId, who.loginId])).rows[0]?.dependencies;
+    const effective = input.bulkAdmission.dependencies;
+    if (!admitted || (endpointBindingHash(admitted) !== endpointBindingHash(effective)
+      && !await matchesBulkEquipmentCentreAdmission(c, evidence.sourceJobId, admitted, effective)))
+      return fail('ENDPOINT_CENTRE_PROPOSAL_INVALID');
+    sealed = { dependencies: effective, result: { ...failed, calculationMode: 'calculate' }, status: 'no_path' };
+  } else {
+    sealed = (await c.query<{dependencies:BarrierDependencySnapshot;result:Record<string,unknown>;status:string}>(`/* centre-fallback:source-proposal */ SELECT dependencies,result,status FROM pf_proposals
     WHERE project_id=$1 AND job_id=$2 AND cable_id=$3 AND octet_length(dependencies::text)<=1048576 AND octet_length(result::text)<=1048576 FOR SHARE`,
-  [pid, evidence.sourceJobId, evidence.sourceCableId])).rows[0];
+    [pid, evidence.sourceJobId, evidence.sourceCableId])).rows[0];
+  }
   const deps = sealed?.dependencies;
   if (!deps || deps.schemaVersion !== 'pathfinder.dependencies.v8' || endpointBindingHash(deps) !== evidence.sourceDependencySha256
     || deps.projectId !== pid || deps.cableId !== evidence.sourceCableId || sealed.status !== 'no_path') return fail('ENDPOINT_CENTRE_PROPOSAL_INVALID');

@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { endpointBindingSchema, type EndpointBinding, type EndpointCurrentScope } from '../../shared/pathfinderEndpointBindings.js';
 import { canonicalPurposeJson } from '../../shared/pathfinderPurposePolicy.js';
-import { engineResponseSchema, type DependencySnapshot, type EngineResponse, type JobPrincipal } from './jobContracts.js';
+import { engineResponseSchema, type BarrierDependencySnapshot, type DependencySnapshot, type EngineResponse, type JobPrincipal } from './jobContracts.js';
 import type { EngineInvocation } from './engineSession.js';
 import { hash } from './dependencies.js';
 import { appendEquipmentCentreFallbackInTransaction, readCurrentEndpointBindingContext, readEndpointBindingScope } from './endpointBindingRepository.js';
@@ -109,22 +109,26 @@ export function equipmentCentreProofRecord(probe: CentreFallbackProbe) {
  * transaction. Both endpoints append atomically; expiry after writes rolls all
  * of them back, without rechecking the generation dirtied by our own mutation. */
 export async function appendEquipmentCentreProbe(client:PoolClient,input:{projectId:string;jobId:string;cableId:string;principal:JobPrincipal;
-  probe:CentreFallbackProbe;finiteDeadline:number;signal:AbortSignal}):Promise<void>{
+  probe:CentreFallbackProbe;finiteDeadline:number;signal:AbortSignal;
+  bulkAdmission?:{ownerToken:string;dependencies:BarrierDependencySnapshot}}):Promise<Map<string,EndpointBinding>>{
   const check=()=>{input.signal.throwIfAborted();if(!Number.isFinite(input.finiteDeadline)||Date.now()>=input.finiteDeadline)
     throw new PathFinderError('AUTOMATIC_AUTHORITY_EXPIRED',409);};
-  check();const {probe}=input,proofRecord=equipmentCentreProofRecord(probe),locations=new Set<string>();
+  check();const {probe}=input,proofRecord=equipmentCentreProofRecord(probe),locations=new Map<string,EndpointBinding>();
   for(const candidate of probe.candidates){
-    if(locations.has(candidate.source.locationId))continue;locations.add(candidate.source.locationId);
-    await appendEquipmentCentreFallbackInTransaction(client,input.projectId,input.principal,{source:candidate.source,current:candidate.current,
+    if(locations.has(candidate.source.locationId))continue;
+    const receipt=await appendEquipmentCentreFallbackInTransaction(client,input.projectId,input.principal,{source:candidate.source,current:candidate.current,
       evidence:{schemaVersion:'wfc.pf.endpoint-centre-fallback.v1',sourceBindingId:candidate.source.id,sourceBindingSha256:candidate.source.contentSha256,
         current:candidate.current,commandId:equipmentCentreCommandId(candidate.source.id,probe.dependencySha256),actorId:input.principal.userId,
         sourceJobId:input.jobId,sourceCableId:input.cableId,sourceDependencySha256:probe.dependencySha256,side:candidate.side,
         failedRequestId:probe.failedResult.requestId,failedResultSha256:hash(probe.failedResult),trialRequestId:probe.trialResult.requestId,
         trialRequestSha256:hash(probe.trialRequest),trialResultSha256:hash(probe.trialResult),
         barrierProofSha256:hash('barriers' in probe.trialResult?probe.trialResult.barriers?.proof:null),
-        policy:'blocked-automatic-bottom-to-same-bounds-centre.v1',approximate:true,engineeringAccepted:false,authority:'machine-derived-under-current-human-job'},proofRecord},input.signal);
+        policy:'blocked-automatic-bottom-to-same-bounds-centre.v1',approximate:true,engineeringAccepted:false,authority:'machine-derived-under-current-human-job'},
+      proofRecord,bulkAdmission:input.bulkAdmission},input.signal);
+    locations.set(candidate.source.locationId,receipt.binding);
     check();
   }
+  return locations;
 }
 /** Retire in the source-append transaction. No old-generation authority check,
  * proposal publication or pause of the newly dirtied automatic schedule. */

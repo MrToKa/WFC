@@ -8,12 +8,15 @@ import { syntheticBarrierWriteInputs } from './barrierWriteFixtures.js';
 import { syntheticBarrierEngineIdentity } from './calculationFixtures.js';
 import { PathFinderError } from './errors.js';
 import type { BarrierDependencySnapshot } from './jobContracts.js';
+import { endpointCalculationPoint } from './endpointCalculationProvenance.js';
+import type { EndpointBinding } from '../../shared/pathfinderEndpointBindings.js';
 
 const seams = vi.hoisted(() => ({ claim: vi.fn(), acquire: vi.fn(), transaction: vi.fn(), collect: vi.fn(), enrollment: vi.fn(),
   identity: vi.fn(), baseline: vi.fn(), seal: vi.fn(), verify: vi.fn(), publish: vi.fn(), physical: vi.fn(),snapshot:vi.fn(),capacity:vi.fn(),
-  blockedSides:vi.fn(),centreCandidates:vi.fn(),centreProbe:vi.fn() }));
+  blockedSides:vi.fn(),centreCandidates:vi.fn(),centreProbe:vi.fn(),appendCentre:vi.fn() }));
 vi.mock('./equipmentCentreFallback.js', async original => ({ ...await original<typeof import('./equipmentCentreFallback.js')>(),
-  blockedEquipmentSides:seams.blockedSides,readEquipmentCentreCandidates:seams.centreCandidates,probeEquipmentCentreFallback:seams.centreProbe }));
+  blockedEquipmentSides:seams.blockedSides,readEquipmentCentreCandidates:seams.centreCandidates,
+  probeEquipmentCentreFallback:seams.centreProbe,appendEquipmentCentreProbe:seams.appendCentre }));
 vi.mock('./trayCapacityRouting.js',()=>({readTrayCapacityRouting:seams.capacity}));
 vi.mock('./workerScheduling.js', async original => ({ ...await original<typeof import('./workerScheduling.js')>(), claimCalculationSlice: seams.claim }));
 vi.mock('./dependencies.js', async original => ({ ...await original<typeof import('./dependencies.js')>(), collectDependenciesForVersion: seams.collect }));
@@ -104,7 +107,7 @@ function fixture(options: { count?: number; engineFailure?: boolean; unknownComm
     if (sql.startsWith('UPDATE pf_jobs SET completed=completed+1')) { job.completed++; return { rows: [] }; }
     if (sql.startsWith('SELECT 1 FROM pf_job_items')) return { rows: items.some(item => item.state === 'waiting') ? [{}] : [] };
     if (sql.startsWith('UPDATE pf_jobs SET state=$3,owner_token=NULL')) { job.state = values[2]; job.owner_token = null; return { rows: [] }; }
-    if (sql.startsWith('UPDATE pf_jobs SET state=CASE')) { job.state = job.cancel_requested ? 'cancelled' : values[2] ? 'queued' : 'failed'; job.owner_token = null; return { rows: [] }; }
+    if (sql.startsWith('UPDATE pf_jobs SET state=CASE')) { job.state = job.cancel_requested ? 'cancelled' : values[2] ? 'queued' : 'failed'; job.failure = values[3]; job.owner_token = null; return { rows: [] }; }
     if (sql.startsWith('UPDATE pf_jobs j SET lease_until')) return { rows: [{ id: job.id }] };
     throw new Error('Unexpected isolated worker SQL: ' + sql);
   });
@@ -174,21 +177,40 @@ beforeEach(() => { vi.resetAllMocks(); seams.identity.mockResolvedValue(syntheti
 afterEach(async () => { for (const worker of active.splice(0)) await worker.stop().catch(() => undefined); });
 
 describe('exact same-endpoint computation reuse across actual one-item worker slices', () => {
-  it('reports a verified bulk centre trial and continues processing without publishing the trial as the admitted route',async()=>{
+  it('publishes a verified bulk centre trial against the saved centre and continues the job',async()=>{
+    const f=fixture({count:2,bulk:true,blockedEndpoint:true});
+    const original = f.items[0].dependencies;
+    original.to.point = [5, 0, -0.3];
+    const id = syntheticBarrierWriteInputs().id;
+    const binding = { ...original.to, id: id(700), contentSha256: 'e'.repeat(64), locationRevision: '2', bindingRevision: '2',
+      pointProjectMetres: [5, 0, 0], sourceDecisionId: null } as unknown as EndpointBinding;
+    let appended = false;
+    const collect = seams.collect.getMockImplementation()!;
+    seams.collect.mockImplementation(async (...args) => {
+      const current = await collect(...args);
+      if (appended && args[2] === original.cableId) current.dependencies.to = endpointCalculationPoint(binding);
+      return current;
+    });
+    seams.appendCentre.mockImplementation(async () => {
+      appended = true;
+      return new Map([[binding.locationId, binding]]);
+    });
     seams.blockedSides.mockReturnValueOnce(['to']);
     const candidate={side:'to'};
     seams.centreCandidates.mockResolvedValue([candidate]);
     seams.centreProbe.mockImplementation(async input=>{
-      const trialRequest={...input.request(input.dependencies,f.job.id),to:{x:13.085,y:77.14,z:16.3}};
+      const trialRequest={...input.request(input.dependencies,f.job.id),to:{x:5,y:0,z:0}};
       const {response}=await input.execute(trialRequest,input.dependencies);
       return {candidates:[candidate],trialRequest,trialResult:response};
     });
-    const f=fixture({count:2,bulk:true,blockedEndpoint:true});
-    f.worker.start();await vi.waitFor(()=>expect(f.job.state).toBe('complete'));await f.worker.stop();
+    f.worker.start();await vi.waitFor(()=>expect(f.job.state, f.job.failure ?? undefined).toBe('complete'));await f.worker.stop();
     expect(seams.centreCandidates).toHaveBeenCalledOnce();
-    expect(f.items[0].message).toContain('centre trial verified a route using To (13.085, 77.14, 16.3) m');
-    expect(f.proposals.map(value=>value.status)).toEqual(['no_path','calculated']);
-    expect(f.autoLengths.map(value=>value.cableId)).toEqual([f.items[1].cable_id]);
+    expect(seams.appendCentre).toHaveBeenCalledOnce();
+    expect(f.items[0].message).toContain('Calculated using the equipment bounding-box centre.');
+    expect(f.items[0].dependencies.to.point).toEqual([5, 0, -0.3]);
+    expect(f.proposals[0].dependencies.to).toEqual(endpointCalculationPoint(binding));
+    expect(f.proposals.map(value=>value.status)).toEqual(['calculated','calculated']);
+    expect(f.autoLengths.map(value=>value.cableId)).toEqual(f.items.map(value=>value.cable_id));
   });
 
   it.each([{capacity:false,balance:false},{capacity:true,balance:false},{capacity:false,balance:true}])(

@@ -40,6 +40,8 @@ import { isPermittedCablePurposeRoute } from '../../shared/routingCablePurposes.
 import { routingEngineCategory } from '../../shared/pathfinderCableEligibility.js';
 import { blockedEquipmentSides, readEquipmentCentreCandidates, probeEquipmentCentreFallback, appendEquipmentCentreProbe,
   retireCentreSupersededJob, type CentreFallbackProbe } from './equipmentCentreFallback.js';
+import { matchesBulkEquipmentCentreAdmission } from './equipmentCentreAdmission.js';
+import { endpointCalculationPoint } from './endpointCalculationProvenance.js';
 export const nextAutomaticCursor = (rows:Array<{project_id:string}>):string|null => rows.length===5 ? rows.at(-1)!.project_id : null;
 /** Successful geometry follows the same capacity settlement rule everywhere.
  * Unknown drawing/category data stays a diagnostic warning; only an assessed
@@ -250,7 +252,8 @@ async function executeJob(pool:Pool,job:Row,stopping:AbortSignal,ownedEngine:Eng
       });
       if (!item) break;
       if(item.superseded)continue;
-      const dependencies = item.dependencies as DependencySnapshot;
+      let dependencies = item.dependencies as DependencySnapshot;
+      const explicitBulkJob = typeof job.bulk_submission_sha256 === 'string';
       let response:EngineResponse,calculationMode = 'calculate',retained:Row|undefined,retainedResult:EngineResponse|undefined;
       let barrierUnavailableBeforeDispatch = false;
       const requestId = randomUUID();
@@ -331,8 +334,17 @@ async function executeJob(pool:Pool,job:Row,stopping:AbortSignal,ownedEngine:Eng
             ?await(dependencies.barriers.schemaVersion==='wfc.pf.barrier-runtime.v2'?mixedBarrierCalculationEngineIdentity({force:true}):barrierCalculationEngineIdentity({force:true}))
             :await calculationEngineIdentity({force:true});
           const current=sharedCurrent?.current??await collectDependenciesForVersion(client,job.project_id,item.cable_id,dependencies.options,dependencies.schemaVersion,true,identity);
-          if (!current.dependencies || hash(current.dependencies)!==hash(dependencies))
-            throw new PathFinderError('PROPOSAL_STALE',409,'The tray catalog, routing permissions or another calculation input changed. Calculate a fresh proposal.');
+          if (!current.dependencies || hash(current.dependencies)!==hash(dependencies)) {
+            if (!explicitBulkJob || !current.dependencies
+              || !await matchesBulkEquipmentCentreAdmission(client, job.id, dependencies, current.dependencies))
+              throw new PathFinderError('PROPOSAL_STALE',409,'The tray catalog, routing permissions or another calculation input changed. Calculate a fresh proposal.');
+            dependencies = current.dependencies;
+            sharedCurrent = null;
+            sharedResponse = null;
+            settledRequest = false;
+            settledFailure = undefined;
+            sharedRequest = weightedRequest(buildCableEngineRequest(dependencies, requestId, job.timeout_ms));
+          }
           await requireEnrollmentAuthority(client,{projectId:job.project_id,jobId:job.id,cableId:item.cable_id});
         });
         if(supersededBeforeDispatch)continue;
@@ -384,7 +396,6 @@ async function executeJob(pool:Pool,job:Row,stopping:AbortSignal,ownedEngine:Eng
       signal.throwIfAborted();
       let centreProbe:CentreFallbackProbe|null=null;
       let centreTrialAttempted=false;
-      const explicitBulkJob=typeof job.bulk_submission_sha256==='string';
       const blockedSides=blockedEquipmentSides(response);
       if(!isGrantPrincipal(execution.principal)&&blockedSides.length&&dependencies.schemaVersion==='pathfinder.dependencies.v8'){
         try{
@@ -400,7 +411,11 @@ async function executeJob(pool:Pool,job:Row,stopping:AbortSignal,ownedEngine:Eng
           });
           centreProbe=await probeEquipmentCentreFallback({dependencies,failedResult:response,candidates,signal,
             request:(trial,id)=>weightedRequest(buildCableEngineRequest(trial,id,job.timeout_ms)),
-            validate:(result,trial)=>{requireCableEngineStrategy(result,trial);requireCalculationLengthLedger(result,trial.settings);},
+            validate:(result,trial)=>{
+              requireCableEngineStrategy(result,trial);
+              requireCalculationLengthLedger(result,trial.settings);
+              requireCablePurposeRoute(result,trial);
+            },
             execute:async(request,trial)=>{
               centreTrialAttempted=true;
               if(!capacity)return {request,response:await engine.execute(request,signal)};
@@ -454,18 +469,41 @@ async function executeJob(pool:Pool,job:Row,stopping:AbortSignal,ownedEngine:Eng
         }
         const stale=inputsStale||capacityChanged;
         await requireEnrollmentAuthority(client,{projectId:job.project_id,jobId:job.id,cableId:item.cable_id});
-        const status = stale ? 'stale' : response.status, result = {...response,calculationMode};
-        let centreTrialNote='';
-        if(!stale&&explicitBulkJob&&centreTrialAttempted){
-          if(centreProbe){
-            const {trialRequest}=centreProbe;
-            const points=centreProbe.candidates.map(({side})=>{
-              const {x,y,z}=trialRequest[side] as {x:number;y:number;z:number};
-              return `${side==='from'?'From':'To'} (${x}, ${y}, ${z}) m`;
-            }).join(' and ');
-            centreTrialNote=` The equipment bounding-box centre trial verified a route using ${points}. Review the location before recalculating.`;
-          }else centreTrialNote=' The equipment bounding-box centre trial did not verify a route.';
+        let centreSaved = false;
+        if (!stale && explicitBulkJob && centreProbe && !isGrantPrincipal(execution.principal)
+          && dependencies.schemaVersion === 'pathfinder.dependencies.v8') {
+          const trial = centreProbe.trialResult;
+          requireCablePurposeRoute(trial, dependencies);
+          const latest = capacity ? await readTrayCapacityRouting(client, { projectId: job.project_id, jobId: job.id,
+            cableId: item.cable_id }) : null;
+          const routeCodes = trial.route!.routeCodes;
+          const checked = latest?.evaluate(routeCodes);
+          if (!capacity || (checked && !calculatedRouteCapacityBlocked(checked))) {
+            await requireCurrentBarrierWriteScope(client, dependencies, { signal });
+            const bindings = await appendEquipmentCentreProbe(client, { projectId: job.project_id, jobId: job.id,
+              cableId: item.cable_id, principal: execution.principal, probe: centreProbe, signal,
+              finiteDeadline: execution.principal.loginExpiresAt, bulkAdmission: { ownerToken: job.owner_token, dependencies } });
+            const from = bindings.get(dependencies.from.locationId), to = bindings.get(dependencies.to.locationId);
+            const expected = { ...dependencies, from: from ? endpointCalculationPoint(from) : dependencies.from,
+              to: to ? endpointCalculationPoint(to) : dependencies.to };
+            const rebound = await collectDependenciesForVersion(client, job.project_id, item.cable_id,
+              dependencies.options, dependencies.schemaVersion, true, finalIdentity);
+            if (rebound.dependencies?.schemaVersion !== 'pathfinder.dependencies.v8' || hash(rebound.dependencies) !== hash(expected))
+              throw new PathFinderError('PROPOSAL_STALE', 409, 'Calculation inputs changed while saving the equipment centre.');
+            requireCableEngineStrategy(trial, rebound.dependencies);
+            dependencies = rebound.dependencies;
+            response = checked && trial.trayCapacity ? engineResponseSchema.parse({ ...trial,
+              trayCapacity: { ...trial.trayCapacity, ...checked } }) : trial;
+            calculationMode = 'calculate';
+            computedRequest = centreProbe.trialRequest;
+            computedResponse = response;
+            centreSaved = true;
+          }
         }
+        const status = stale ? 'stale' : response.status, result = {...response,calculationMode};
+        const centreTrialNote = centreSaved ? ' Calculated using the equipment bounding-box centre.'
+          : !stale && explicitBulkJob && centreTrialAttempted
+            ? ' The equipment bounding-box centre trial did not produce a route that could be saved.' : '';
         const baseline=await readRevisionBaseline(client,{projectId:job.project_id,jobId:job.id,cableId:item.cable_id});
         if(!baseline)throw new PathFinderError('REVISION_BASELINE_REQUIRED',409,'Recalculate this historical job to record a current immutable cable baseline.');
         const proposalHash = hash({dependencies,result,baselineHash:baseline.baselineHash});

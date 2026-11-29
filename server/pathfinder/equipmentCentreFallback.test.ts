@@ -17,6 +17,7 @@ import {requireCalculationLengthLedger} from './lengthLedger.js';
 import {appendEquipmentCentreFallbackInTransaction,endpointBindingTransaction,endpointBindingHash} from './endpointBindingRepository.js';
 import {readCableEndpointDisplay} from './cableEndpointDisplay.js';
 import {evaluateCrossModelEndpointMatch} from './crossModelEndpointMatch.js';
+import { readBulkEquipmentCentreAdmission } from './equipmentCentreAdmission.js';
 
 /** In-memory SQL and synthetic transport proofs, not physical model evidence. */
 async function fixture(both=false){
@@ -59,7 +60,10 @@ async function fixture(both=false){
     const key=String(args[1])+':'+String(args[2]);
     if(sql.startsWith('/* centre-fallback:command */')||sql.startsWith('/* centre-fallback:display-command */'))return {rows:f.state.commands.has(key)?[f.state.commands.get(key)!]:[]};
     if(sql.startsWith('/* centre-fallback:source-proposal */'))return {rows:[{dependencies:deps,result:{...failed,calculationMode:'calculate'},status:'no_path'}]};
-    if(sql.startsWith('/* centre-fallback:original-head */')||sql.startsWith('/* centre-fallback:display-source */')){
+    if(sql.startsWith('/* centre-fallback:running-bulk-item */')||sql.startsWith('/* centre-fallback:bulk-admission */'))
+      return {rows:[{dependencies:deps}]};
+    if(sql.startsWith('/* centre-fallback:original-head */')||sql.startsWith('/* centre-fallback:display-source */')
+      ||sql.startsWith('/* centre-fallback:admitted-transition */')){
       const record=f.state.bindings.get(String(args[2]));return {rows:record?[{record,record_sha256:record.contentSha256}]:[]};
     }
     if(sql.startsWith('INSERT INTO pf_endpoint_binding_commands')&&sql.includes("'confirm'")){
@@ -78,10 +82,27 @@ async function fixture(both=false){
       approximate:true as const,engineeringAccepted:false as const,authority:'machine-derived-under-current-human-job' as const};
     return {source,current:f.context.current,evidence,proofRecord:equipmentCentreProofRecord(p)};
   };
-  const append=async(value:Awaited<ReturnType<typeof input>>)=>endpointBindingTransaction(f.pool,f.projectId,f.who,c=>appendEquipmentCentreFallbackInTransaction(c,f.projectId,f.who,value));
+  const append=async(value:Parameters<typeof appendEquipmentCentreFallbackInTransaction>[3])=>
+    endpointBindingTransaction(f.pool,f.projectId,f.who,c=>appendEquipmentCentreFallbackInTransaction(c,f.projectId,f.who,value));
   return {...f,source,deps,success,failed,options,execute,validate,probe,input,append};
 }
 describe('verified approximate equipment centre fallback',()=>{
+  it('binds a verified bulk route to the new centre while retaining the original admission', async () => {
+    const f = await fixture();
+    const input = await f.input();
+    const originalHash = endpointBindingHash(f.deps);
+    const receipt = await f.append({ ...input, bulkAdmission: { ownerToken: id(821), dependencies: f.deps } });
+    const effective = { ...f.deps, to: endpointCalculationPoint(receipt.binding) };
+    expect(endpointBindingHash(f.deps)).toBe(originalHash);
+    expect(effective.to.point).toEqual([2, 3, 4]);
+    await endpointBindingTransaction(f.pool, f.projectId, f.who, async client => {
+      expect(await readBulkEquipmentCentreAdmission(client, input.evidence.sourceJobId, effective, originalHash)).toBe(true);
+      expect(await readBulkEquipmentCentreAdmission(client, id(822), effective, originalHash)).toBe(false);
+      expect(await readBulkEquipmentCentreAdmission(client, input.evidence.sourceJobId, effective, '0'.repeat(64))).toBe(false);
+      expect(await readBulkEquipmentCentreAdmission(client, input.evidence.sourceJobId,
+        { ...effective, cableWriteRevision: '999' }, originalHash)).toBe(false);
+    });
+  });
   it('probes once at the same equipment centre with every original numeric option and barrier preserved',async()=>{
     const f=await fixture(),before=structuredClone(f.deps),p=await f.probe();
     expect(p?.trialResult.status).toBe('calculated');expect(f.execute).toHaveBeenCalledTimes(1);

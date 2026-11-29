@@ -106,9 +106,11 @@ export function createAutomaticPairWriter(pool: Pool, adapters: AutomaticPairWri
       await mandateFence(client, m);
       const dependencies = p.dependencies as BarrierDependencySnapshot, result = p.result as EngineResponse;
       const capacityClear = isCapacityNoPathResult(dependencies, result), expectedStatus = capacityClear ? 'no_path' : 'calculated';
+      const centreFallback = p.dependency_hash !== m.dependencyHash;
       if (p.job_id !== m.jobId || p.cable_id !== m.cableId || p.status !== expectedStatus || p.item_state !== 'complete' || p.item_status !== expectedStatus
         || p.cancel_requested || !['queued', 'running', 'complete'].includes(p.job_state) || dependencies?.schemaVersion !== 'pathfinder.dependencies.v8'
-        || dependencies.cableWriteRevision !== m.cableWriteRevision || hash(dependencies) !== m.dependencyHash || p.dependency_hash !== m.dependencyHash
+        || dependencies.cableWriteRevision !== m.cableWriteRevision || hash(dependencies) !== p.dependency_hash
+        || (centreFallback && (capacityClear || m.source.kind !== 'explicit-job' || !m.source.bulkSubmission))
         || (!capacityClear && (result?.status !== 'calculated' || !result.route?.success || !result.design))) return fail('AUTOMATIC_PAIR_EXACT_RESULT_REQUIRED');
       const barrierEvidence = capacityClear ? null : requireBarrierWriteEvidence(dependencies, result);
       const ledger = capacityClear ? null : requireCalculationLengthLedger(result, dependencies.settings);
@@ -118,7 +120,7 @@ export function createAutomaticPairWriter(pool: Pool, adapters: AutomaticPairWri
       const applicable = capacityClear ? { applicable: await (adapters.clearApplicability ?? ((c, input) => capacityClearItemApplicable(c, input, m)))(client,
         { projectId: m.projectId, jobId: m.jobId, cableId: m.cableId, jobState: p.job_state, cancelRequested: p.cancel_requested }) }
         : await (adapters.applicability ?? ((c, input) => readAutomaticPairProposalApplicability(c, input, m)))(client, { projectId: m.projectId, jobId: m.jobId, cableId: m.cableId,
-        proposalId: p.id, dependencyVersion: dependencies.schemaVersion, dependencyHash: m.dependencyHash,
+        proposalId: p.id, dependencyVersion: dependencies.schemaVersion, dependencyHash: p.dependency_hash,
         jobState: p.job_state, cancelRequested: p.cancel_requested, seal });
       if (!applicable.applicable) return fail('PROPOSAL_NOT_APPLICABLE');
       const verified=capacityClear ? null : readVerifiedSameEndpointCurrent(await adapters.verifiedCurrent?.(client,dependencies,p.result,signal));
@@ -135,7 +137,7 @@ export function createAutomaticPairWriter(pool: Pool, adapters: AutomaticPairWri
         if(!await verified.recheck(client,signal))return fail('PROPOSAL_STALE');return verified.identity;};
       const identity = verified?.identity??await barrierFence(client, dependencies, { signal });
       const current = verified?.current??await collect(client, m.projectId, m.cableId, dependencies.options, dependencies.schemaVersion, true, identity);
-      if (!current.dependencies || hash(current.dependencies) !== m.dependencyHash || current.cable.cable_write_revision !== m.cableWriteRevision)
+      if (!current.dependencies || hash(current.dependencies) !== p.dependency_hash || current.cable.cable_write_revision !== m.cableWriteRevision)
         return { status: 'stale', receiptId: null, code: 'AUTOMATIC_PAIR_DEPENDENCIES_CHANGED' };
       const before = (await client.query<Row>(`/* automatic-pair:write-baseline */ SELECT CASE WHEN octet_length(to_jsonb(c)::text)<=65536
         THEN to_jsonb(c)||jsonb_build_object('design_length',c.design_length::text,'install_length',c.install_length::text,'cable_write_revision',c.cable_write_revision::text) ELSE NULL END AS value
@@ -188,7 +190,8 @@ export function createAutomaticPairWriter(pool: Pool, adapters: AutomaticPairWri
       const provenance = capacityClear
         ? automaticPairCapacityClearProvenanceSchema.parse({ ...provenanceBody, schemaVersion: 'pathfinder.automatic-pair-capacity-clear.v1',
           validationMethod: 'automatic-owned-capacity-clear', capacityEvidence })
-        : automaticPairProvenanceSchema.parse({ ...provenanceBody, schemaVersion: 'pathfinder.automatic-pair.v1', validationMethod: 'automatic-owned-pair', barrierEvidence });
+        : automaticPairProvenanceSchema.parse({ ...provenanceBody, schemaVersion: 'pathfinder.automatic-pair.v1',
+          validationMethod: 'automatic-owned-pair', barrierEvidence, ...(centreFallback ? { centreFallback: true } : {}) });
       const recordedBefore = automaticPairBaselineSnapshot(before, m.baselinePolicy), recordedAfter = automaticPairBaselineSnapshot(after, m.baselinePolicy);
       if (Buffer.byteLength(canonicalPurposeJson({ before: recordedBefore, after: recordedAfter, provenance })) > RETAINED_WRITE_RECEIPT_BYTES) return fail('AUTOMATIC_PAIR_RECEIPT_LIMIT', 413);
       const receiptId = randomUUID(); await client.query(`INSERT INTO pf_apply_receipts(id,project_id,actor_id,idempotency_key,payload_hash,proposal_id,cable_id,before_snapshot,after_snapshot,provenance)

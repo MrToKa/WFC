@@ -11,6 +11,7 @@ import { requireCurrentAutomaticPairMandate } from './automaticPairMandates.js';
 import { routingEngineCategory } from '../../shared/pathfinderCableEligibility.js';
 import { isPermittedCablePurposeRoute } from '../../shared/routingCablePurposes.js';
 import { RETAINED_PROPOSAL_BYTES } from './retainedProposalLimits.js';
+import { readBulkEquipmentCentreAdmission } from './equipmentCentreAdmission.js';
 
 type Seal = { projectId: string; jobId: string; cableId: string; proposalId: string; dependencyHash: string;
   proposalHash?: string; engineResultSha256?: string; baselineHash?: string };
@@ -55,7 +56,8 @@ export async function readAutomaticPairProposalApplicability(client: PoolClient,
   mandate: AutomaticPairMandate): Promise<{ applicable: boolean; evidence: SealedCableItemApplicability | null }> {
   if (input.cancelRequested || !['queued', 'running', 'complete'].includes(input.jobState)
     || input.dependencyVersion !== 'pathfinder.dependencies.v8' || mandate.projectId !== input.projectId
-    || mandate.jobId !== input.jobId || mandate.cableId !== input.cableId || mandate.dependencyHash !== input.dependencyHash)
+    || mandate.jobId !== input.jobId || mandate.cableId !== input.cableId
+    || (mandate.dependencyHash !== input.dependencyHash && (mandate.source.kind !== 'explicit-job' || !mandate.source.bulkSubmission)))
     return { applicable: false, evidence: null };
   return readBarrierProposalApplicability(client, input, mandate);
 }
@@ -83,10 +85,15 @@ async function readBarrierProposalApplicability(client: PoolClient, input: Propo
     [input.projectId,input.jobId,input.cableId,input.proposalId])).rows[0];
   if (!row || row.state !== 'complete' || row.status !== 'calculated' || row.proposal_status !== 'calculated' || row.cancel_requested
     || row.job_state !== input.jobState || !row.dependencies || hash(row.dependencies) !== input.dependencyHash
-    || row.item_dependencies_match !== true || row.dependency_hash !== input.dependencyHash
+    || row.dependency_hash !== input.dependencyHash
     || (row.dependencies as { schemaVersion?: unknown }).schemaVersion !== 'pathfinder.dependencies.v8') return no;
   try {
     const dependencies = row.dependencies as BarrierDependencySnapshot;
+    if (row.item_dependencies_match !== true || (automaticMandate && automaticMandate.dependencyHash !== input.dependencyHash)) {
+      if (row.item_dependencies_match !== false || (automaticMandate
+        && (automaticMandate.source.kind !== 'explicit-job' || !automaticMandate.source.bulkSubmission))
+        || !await readBulkEquipmentCentreAdmission(client, input.jobId, dependencies, automaticMandate?.dependencyHash)) return no;
+    }
     requireVersionedCalculationScope(dependencies);
     if (dependencies.projectId !== input.projectId || dependencies.cableId !== input.cableId || !input.seal.proposalHash || !input.seal.engineResultSha256
       || !input.seal.baselineHash || row.proposal_hash !== input.seal.proposalHash || hash(row.result) !== input.seal.engineResultSha256

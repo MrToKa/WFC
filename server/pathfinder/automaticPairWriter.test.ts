@@ -128,6 +128,23 @@ function historicalWriterProof(fixtures: ReturnType<typeof fixture>[]) {
   return { client, read, query };
 }
 describe('automatic pair exact sealed write with transactional synthetic SQL', () => {
+  it('writes the verified bulk centre proposal using its effective dependency hash and the original mandate', async () => {
+    const f = fixture();
+    engineeringAdmission(f, true);
+    f.mandate.source = { kind: 'explicit-job', bulkSubmission: true };
+    const beforeCentre = structuredClone(f.dependencies);
+    beforeCentre.to.point = [5, 0, -0.3];
+    f.mandate.dependencyHash = automaticPairHash(beforeCentre);
+    f.mandate.contentSha256 = automaticPairHash(automaticPairMandateHashInput(f.mandate));
+    expect(await f.run()).toMatchObject({ status: 'written' });
+    expect(f.applicability).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ dependencyHash: f.p.dependency_hash }));
+    expect(f.state.cable).toMatchObject({ routing: '/A', design_length: '7' });
+    expect(automaticPairProvenanceSchema.parse(f.state.receipts[0].provenance)).toMatchObject({
+      centreFallback: true, mandate: { dependencyHash: f.mandate.dependencyHash },
+      revisionResult: { dependencyHash: f.p.dependency_hash },
+    });
+  });
+
   it('keeps the cable revision and receipt history intact when recalculation returns the same values', async () => {
     const f = fixture();
     Object.assign(f.baseline, { routing: '/A', design_length: '7.0000', remarks: null });

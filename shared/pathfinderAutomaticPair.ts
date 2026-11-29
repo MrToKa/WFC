@@ -81,6 +81,7 @@ export type AutomaticPairWriteRequest = z.infer<typeof automaticPairWriteRequest
 export const automaticPairProvenanceSchema = z.object({ schemaVersion: z.literal('pathfinder.automatic-pair.v1'),
   validationMethod: z.literal('automatic-owned-pair'), engineeringAccepted: z.literal(false), nativeParity: z.literal('not-performed'),
   request: automaticPairWriteRequestSchema, mandate: automaticPairMandateSchema, dependencies: z.unknown(), barrierEvidence: z.unknown(),
+  centreFallback: z.literal(true).optional(),
   revisionResult: z.object({ admissionId: uuid, revisionResultSha256: hash, baselineHash: hash, engineResultSha256: hash,
     ledgerHash: hash, dependencyHash: hash }).strict(), history: automaticPairHistorySchema,
   authorizedAt: timestamp, materialObservation: automaticPairMaterialObservationSchema.optional() }).strict().superRefine((value, ctx) => {
@@ -88,7 +89,8 @@ export const automaticPairProvenanceSchema = z.object({ schemaVersion: z.literal
   if (r.mandateId !== m.id || r.mandateSha256 !== m.contentSha256 || r.projectId !== m.projectId || r.jobId !== m.jobId
     || r.cableId !== m.cableId || r.expectedCableWriteRevision !== m.cableWriteRevision
     || Date.parse(value.authorizedAt) < Date.parse(m.createdAt) || Date.parse(value.authorizedAt) >= Date.parse(m.authorityExpiresAt)
-    || value.revisionResult.dependencyHash !== m.dependencyHash
+    || Boolean(value.centreFallback) !== (value.revisionResult.dependencyHash !== m.dependencyHash)
+    || (value.centreFallback && (m.source.kind !== 'explicit-job' || !m.source.bulkSubmission))
     || Boolean(m.baselinePolicy) !== Boolean(value.materialObservation))
     ctx.addIssue({ code: 'custom', message: 'The automatic write retains its exact original mandate and result.' });
 });
