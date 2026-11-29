@@ -94,11 +94,16 @@ function fixture(options: { count?: number; engineFailure?: boolean; unknownComm
     const sql = raw.replace(/\s+/g, ' ').trim();
     if (sql.startsWith('SELECT impact_id FROM pf_location_impact_enrollments')) return { rows: [] };
     if (sql.startsWith('SELECT * FROM pf_jobs')) return { rows: [{ ...job }] };
-    if (sql.startsWith('SELECT * FROM pf_job_items')) {
+    if (sql.startsWith('SELECT * FROM pf_job_items') || sql.includes('scheduling:bulk-source-priority')) {
       const waiting = items.filter(item => item.state === 'waiting');
-      if (sql.includes("ORDER BY dependencies#>>'{endpointResolution,from,logicalKey}'")) {
-        waiting.sort((a,b) => a.dependencies.endpointResolution.from.logicalKey.localeCompare(b.dependencies.endpointResolution.from.logicalKey)
-          || a.dependencies.endpointResolution.to.logicalKey.localeCompare(b.dependencies.endpointResolution.to.logicalKey));
+      if (sql.includes('scheduling:bulk-source-priority')) {
+        const from = (item: Row) => item.dependencies.endpointResolution.from.logicalKey as string;
+        const to = (item: Row) => item.dependencies.endpointResolution.to.logicalKey as string;
+        const count = (key: string) => items.filter(item => from(item) === key || to(item) === key).length;
+        const source = (item: Row) => count(to(item)) > count(from(item)) ? to(item) : from(item);
+        const peer = (item: Row) => source(item) === from(item) ? to(item) : from(item);
+        waiting.sort((a,b) => count(source(b)) - count(source(a)) || source(a).localeCompare(source(b))
+          || peer(a).localeCompare(peer(b)));
       }
       return { rows: waiting.slice(0, 1).map(item => ({ ...item })) };
     }

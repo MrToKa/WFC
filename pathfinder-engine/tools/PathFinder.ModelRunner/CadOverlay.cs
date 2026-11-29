@@ -9,6 +9,7 @@ internal sealed record CadOverlayEnvelope(string SchemaVersion, string Sha256, s
 internal static partial class Program
 {
     private const int MaximumCadOverlaySegments = 256;
+    private const string CadCompositeKeyVersion = "wfc.pf.cad-composite.v2";
 
     private static PreparedModel MergeCadOverlay(PreparedModel prepared, Request request, CancellationToken token)
     {
@@ -36,7 +37,7 @@ internal static partial class Program
             string id = row.GetProperty("id").GetString()!, name = row.GetProperty("name").GetString()!;
             int mask = row.GetProperty("allowedCategoryMask").GetInt32();
             if (!id.StartsWith("cad:", StringComparison.Ordinal) || !Guid.TryParseExact(id[4..], "D", out _)
-                || !ids.Add(id) || !Regex.IsMatch(name, "^/[A-Z0-9][A-Z0-9_.-]{0,199}$") || name == "/SECONDARY" || mask is < 1 or > 7)
+                || !ids.Add(id) || !Regex.IsMatch(name, "^/[A-Z0-9][A-Z0-9_.-]{0,199}$") || name == RouteCodeParser.SecondaryApproachCode || mask is < 1 or > 7)
                 throw new ArgumentException("Invalid CAD overlay identity or permissions.");
             var points = row.GetProperty("pointsMetres"); var ports = row.GetProperty("ports");
             bool independent = row.TryGetProperty("independent", out var independentValue);
@@ -55,9 +56,11 @@ internal static partial class Program
             // Historical v1/v2 geometry keeps its original port policy.
             bool current = payloadVersion == "wfc.pf.cad-overlay-payload.v3";
             segments.Add(new TraySegment(id, name, (CableCategory)mask, line, true, ends, null, independent,
-                current && TraySegment.IsStraightCenterline(line), allowsInterRouteInteriorConnections: current));
+                current && TraySegment.IsStraightCenterline(line), allowsInterRouteInteriorConnections: current,
+                nameIsCanonicalRouteCode: true));
         }
-        string key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("wfc.pf.cad-composite.v1\n" + prepared.Key + "\n" + envelope.Sha256))).ToLowerInvariant();
+        // Old graph preparations may contain route codes inferred from the overlay name.
+        string key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(CadCompositeKeyVersion + "\n" + prepared.Key + "\n" + envelope.Sha256))).ToLowerInvariant();
         return prepared with { Key = key, Segments = segments };
     }
     private static RoutePoint CadPoint(JsonElement value)

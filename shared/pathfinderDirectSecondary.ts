@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 export const DIRECT_SECONDARY_POLICY = 'nearest-eligible-tray-or.v1' as const;
+export const SECONDARY_ROUTE_CODE = '/SECONDARY';
 export const directSecondaryPolicySchema = z.literal(DIRECT_SECONDARY_POLICY);
 const point = z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]);
 /** Evidence comparison only; C# remains the sole engineering calculator. */
@@ -41,7 +42,7 @@ type DirectRouteEvidence = {
 /** Shape/evidence validation, not a replacement for the C# routing or length calculation. */
 export function directSecondaryRouteIssue(decision: DirectSecondaryDecision, route: DirectRouteEvidence): string | null {
   if (decision.mode !== 'direct-secondary') return null;
-  if (!route.success || route.routeText !== '/SECONDARY' || route.routeCodes.length !== 1 || route.routeCodes[0] !== '/SECONDARY'
+  if (!route.success || route.routeText !== SECONDARY_ROUTE_CODE || route.routeCodes.length !== 1 || route.routeCodes[0] !== SECONDARY_ROUTE_CODE
     || route.segmentIds.length !== 0 || route.lengthMeters !== decision.distanceMeters || route.fromDistanceMeters !== 0 || route.toDistanceMeters !== 0
     || route.fromRequiresSecondary || route.toRequiresSecondary || route.connectionGapCount !== 0 || route.connectionGapLengthMeters !== 0)
     return 'Direct SECONDARY must retain its exact raw distance without tray IDs, legacy allowances or extra gaps.';

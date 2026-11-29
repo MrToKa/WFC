@@ -8,9 +8,29 @@ type Row=Record<string,any>;
  * Priority changes item order only; it never cancels or takes an active lease. */
 export async function nextCalculationItem(c:PoolClient,job:{project_id:string;id:string;explicitBulk?:boolean}):Promise<Row|undefined>{
   const priority=await readLocationImpactPriority(c,{projectId:job.project_id,jobId:job.id});
-  if(!priority&&job.explicitBulk)return (await c.query<Row>(`SELECT * FROM pf_job_items WHERE project_id=$1 AND job_id=$2 AND state='waiting'
-    ORDER BY dependencies#>>'{endpointResolution,from,logicalKey}',dependencies#>>'{endpointResolution,to,logicalKey}',
-      dependencies#>>'{cableInputs,mto}',dependencies#>>'{cablePurposeRouting,purpose}',cable_id FOR UPDATE LIMIT 1`,[job.project_id,job.id])).rows[0];
+  if(!priority&&job.explicitBulk)return (await c.query<Row>(`/* scheduling:bulk-source-priority */
+    WITH endpoints AS (
+      SELECT id AS cable_id, nullif(upper(btrim(normalize(from_location))), '') AS from_key,
+        nullif(upper(btrim(normalize(to_location))), '') AS to_key
+      FROM cables WHERE project_id=$1
+    ), source_counts AS (
+      SELECT key, count(*) AS cable_count FROM (
+        SELECT from_key AS key FROM endpoints WHERE from_key IS NOT NULL
+        UNION ALL
+        SELECT to_key FROM endpoints WHERE to_key IS NOT NULL AND to_key IS DISTINCT FROM from_key
+      ) occurrences GROUP BY key
+    )
+    SELECT i.* FROM pf_job_items i
+    LEFT JOIN endpoints e ON e.cable_id=i.cable_id
+    LEFT JOIN source_counts f ON f.key=e.from_key
+    LEFT JOIN source_counts t ON t.key=e.to_key
+    CROSS JOIN LATERAL (SELECT coalesce(t.cable_count,0) > coalesce(f.cable_count,0) AS by_to) source
+    WHERE i.project_id=$1 AND i.job_id=$2 AND i.state='waiting'
+    ORDER BY greatest(f.cable_count,t.cable_count) DESC NULLS LAST,
+      CASE WHEN source.by_to THEN e.to_key ELSE e.from_key END,
+      CASE WHEN source.by_to THEN e.from_key ELSE e.to_key END,
+      i.dependencies#>>'{cableInputs,mto}',i.dependencies#>>'{cablePurposeRouting,purpose}',i.cable_id
+    FOR UPDATE OF i LIMIT 1`,[job.project_id,job.id])).rows[0];
   if(!priority)return (await c.query<Row>("SELECT * FROM pf_job_items WHERE project_id=$1 AND job_id=$2 AND state='waiting' ORDER BY cable_id FOR UPDATE LIMIT 1",[job.project_id,job.id])).rows[0];
   return (await c.query<Row>(`SELECT * FROM pf_job_items WHERE project_id=$1 AND job_id=$2 AND state='waiting'
     AND ($4::boolean=false OR cable_id=$3::uuid)

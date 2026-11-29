@@ -5,6 +5,7 @@ import {syntheticBarrierWriteInputs} from './barrierWriteFixtures.js';
 import {MAX_ENGINE_INPUT_BYTES,type EngineResponse} from './jobContracts.js';
 import type {TrayCapacityRoutingContext} from './trayCapacityRouting.js';
 import type {EngineInvocation} from './engineSession.js';
+import {countSourceLocations,leadsFromTo,physicalRouteCodes} from './sourceCorridors.js';
 
 const id='00000000-0000-4000-8000-000000000001';
 const request={requestId:id,timeoutMilliseconds:120000,operation:'calculate'};
@@ -12,6 +13,10 @@ const route=(code:string):EngineResponse=>({schemaVersion:'pathfinder.model.resp
   route:{success:true,message:'Calculated.',routeText:code,routeCodes:[code],segmentIds:[code],pathPoints:[],lengthMeters:10,fromDistanceMeters:0,toDistanceMeters:0,
     fromRequiresSecondary:false,toRequiresSecondary:false,connectionGapCount:0,connectionGapLengthMeters:0},design:null});
 const noPath:EngineResponse={schemaVersion:'pathfinder.model.response.v1',requestId:id,status:'no_path',engineeringAccepted:false,message:'No path.'};
+function corridorRoute(codes: string[]): EngineResponse {
+  const result = route(codes.join(''));
+  return { ...result, route: { ...result.route!, routeCodes: codes, segmentIds: codes } };
+}
 function context(blocked:(codes:string[])=>string[]=()=>[],unknown=false):TrayCapacityRoutingContext{
   const evaluate=(codes:string[])=>({schemaVersion:'wfc.pf.tray-capacity-diagnostics.v1' as const,minimumFreeSpacePercent:30,effectiveMinimumFreeSpacePercent:27,
     tolerancePercentagePoints:3 as const,occupancySha256:'a'.repeat(64),groupCableCount:2,blockedRouteCodes:blocked(codes),unavailableRouteCodes:unknown?codes:[],trays:[]});
@@ -23,6 +28,81 @@ function context(blocked:(codes:string[])=>string[]=()=>[],unknown=false):TrayCa
 const run=(extras:Partial<Parameters<typeof executeCapacityRouting>[0]>={})=>executeCapacityRouting({request,context:context(),execute:vi.fn(async()=>route('/A')),
   validate:vi.fn(),signal:new AbortController().signal,...extras});
 describe('capacity-aware native search',()=>{
+  it('counts each cable once per location and ranks a panel mentioned in both directions', () => {
+    const rows: Array<[string, string]> = [
+      ...Array.from({ length: 29 }, (_, index): [string, string] => ['X', 'X-' + index]),
+      ...Array.from({ length: 25 }, (_, index): [string, string] => ['Y-' + index, 'Y']),
+      ['X', 'X'], ['SINGLE', ''],
+    ];
+    const counts = countSourceLocations(rows);
+    expect([counts.get('X'), counts.get('Y'), counts.get('SINGLE')]).toEqual([30, 25, 1]);
+    expect(leadsFromTo('Y-0', 'Y', counts)).toBe(true);
+    expect(leadsFromTo('X', 'Y', counts)).toBe(false);
+    expect(leadsFromTo('X-0', 'Y-0', counts)).toBe(false);
+  });
+  const east = ['/FEEDER-EAST', '/TURN_EAST', '/MERGE.HEADER', '/DROP-OUT'];
+  const west = ['/5LD04', '/TURN_WEST', '/MERGE.HEADER', '/DROP-OUT'];
+  it('normalizes project route codes in order and rejects repeated trays', () => {
+    expect(physicalRouteCodes('/SECONDARY/feeder-east/Turn_East/merge.header/SECONDARY')).toEqual(east.slice(0, -1));
+    expect(physicalRouteCodes('/feeder-east/turn_east/FEEDER-EAST')).toEqual([]);
+  });
+  function corridorCapacity(loads: Record<string, number>, adopted: string[] = [], reversed = false) {
+    const placement = context();
+    const evaluate = placement.evaluate;
+    placement.evaluate = codes => ({ ...evaluate(codes), trays: codes.map(routeCode => ({
+      routeCode, freeSpacePercent: Math.max(0, 100 - (loads[routeCode] ?? 10)),
+      occupancyPercent: loads[routeCode] ?? 10, status: 'fits' as const,
+    })) });
+    placement.sourceCorridorPlan = { reversed, fitsRemainingCohort: () => true, paths: [
+      { kind: 'fixed', codes: [...east.slice(0, 3), '/MANUAL-A'] },
+      { kind: 'fixed', codes: [...west.slice(0, 3), '/MANUAL-B'] },
+      ...(adopted.length ? [{ kind: 'adopted' as const, codes: adopted }] : []),
+    ] };
+    return placement;
+  }
+  it('prefers the branch with the lower whole-route peak when either fixed corridor can fit the remaining cohort', async () => {
+    const placement = corridorCapacity({ '/FEEDER-EAST': 45, '/TURN_EAST': 95, '/5LD04': 64, '/TURN_WEST': 80 });
+    const engine = vi.fn().mockResolvedValueOnce(corridorRoute(east)).mockResolvedValueOnce(corridorRoute(west));
+    const result = await run({ context: placement, execute: engine });
+    expect(result.response.route?.routeCodes).toEqual(west);
+    expect(engine.mock.calls[1][0].excludedRouteCodes).toEqual(['/FEEDER-EAST', '/TURN_EAST']);
+    expect(result.response.trayCapacity?.query?.excludedRouteCodes).toEqual(['/FEEDER-EAST', '/TURN_EAST']);
+  });
+  it('chooses a fitting projected cohort over a less occupied route for the first group', async () => {
+    const placement = corridorCapacity({ '/FEEDER-EAST': 30, '/5LD04': 70 });
+    placement.sourceCorridorPlan!.fitsRemainingCohort = prefix => prefix[0] === '/5LD04';
+    const engine = vi.fn().mockResolvedValueOnce(corridorRoute(east)).mockResolvedValueOnce(corridorRoute(west));
+    expect((await run({ context: placement, execute: engine })).response.route?.routeCodes).toEqual(west);
+  });
+  it('consolidates a new From/To group on the adopted branch, then splits when it is full', async () => {
+    for (const occupancy of [88, 101]) {
+      const placement = corridorCapacity({ '/FEEDER-EAST': occupancy, '/5LD04': 45 }, east);
+      const engine = vi.fn().mockResolvedValueOnce(corridorRoute(west)).mockResolvedValueOnce(corridorRoute(east));
+      const result = await run({ context: placement, execute: engine });
+      expect(result.response.route?.routeCodes).toEqual(occupancy <= 100 ? east : west);
+    }
+  });
+  it('matches from the dominant To without reversing the published cable route', async () => {
+    const placement = corridorCapacity({ '/FEEDER-EAST': 95, '/5LD04': 65 }, [], true);
+    const oldOrder = [...east].reverse(), newOrder = [...west].reverse();
+    const engine = vi.fn().mockResolvedValueOnce(corridorRoute(oldOrder)).mockResolvedValueOnce(corridorRoute(newOrder));
+    expect((await run({ context: placement, execute: engine })).response.route?.routeCodes).toEqual(newOrder);
+  });
+  it('does not accept an unrelated route merely because it includes the common tray tag', async () => {
+    const placement = corridorCapacity({ '/FEEDER-EAST': 95, '/5LD04': 60 });
+    const engine = vi.fn().mockResolvedValueOnce(corridorRoute(east))
+      .mockResolvedValueOnce(corridorRoute(['/5LD04', '/OTHER', '/MERGE.HEADER', '/DROP-OUT']));
+    expect((await run({ context: placement, execute: engine })).response.route?.routeCodes).toEqual(east);
+  });
+  it('can compare both protected corridors when the baseline arrives through a third feeder', async () => {
+    const placement = corridorCapacity({ '/FEEDER-EAST': 95, '/5LD04': 60 });
+    const engine = vi.fn().mockResolvedValueOnce(corridorRoute(['/THIRD', '/MERGE.HEADER', '/DROP-OUT']))
+      .mockResolvedValueOnce(corridorRoute(east)).mockResolvedValueOnce(corridorRoute(west));
+    const result = await run({ context: placement, execute: engine });
+    expect(engine.mock.calls[1][0].excludedRouteCodes).toEqual(['/5LD04', '/THIRD', '/TURN_WEST']);
+    expect(engine.mock.calls[2][0].excludedRouteCodes).toEqual(['/FEEDER-EAST', '/THIRD', '/TURN_EAST']);
+    expect(result.response.route?.routeCodes).toEqual(west);
+  });
   it('retains independent cable Purpose permissions through capacity query restoration and retries',async()=>{
     const scoped={...request,allowedPurposeRouteCodes:['/A','/B']};
     expect(withNativeRoutingQuery(scoped,{timeoutMilliseconds:30000,excludedRouteCodes:['/A'],routeCostMultipliers:[]})

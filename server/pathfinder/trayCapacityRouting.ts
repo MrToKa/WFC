@@ -16,10 +16,13 @@ import { normalizeLocation } from './matching.js';
 import { cableExecutionFacts } from './cableRoutingControlRepository.js';
 import { executionRoutingReasons } from '../../shared/cableRoutingControl.js';
 import { normalizeCablePurpose } from '../../shared/routingCablePurposes.js';
+import { SECONDARY_ROUTE_CODE } from '../../shared/pathfinderDirectSecondary.js';
+import { isNativeRouteCode, MAX_NATIVE_ROUTE_CODE_LENGTH } from './jobContracts.js';
+import { countSourceLocations, fitsSourceCorridor, leadsFromTo, physicalRouteCodes, SOURCE_CORRIDOR_LIMITS,
+  type SourceCorridorPlan, type SourcePath } from './sourceCorridors.js';
 
 const LIMIT = 100000;
 const ASSESSMENT_CODES = 128;
-const ASSESSMENT_CODE_LENGTH = 256;
 const COST_TRAYS = 4096;
 const digest = (value: unknown) => createHash('sha256').update(canonicalPurposeJson(value)).digest('hex');
 const routeKey = (value: string) => value.normalize('NFC').trim().replace(/^\/+/, '').trim().toUpperCase();
@@ -36,7 +39,7 @@ const bulkGroupKey = (cable: PublicCable) => {
 };
 function orderedCodes(routing: string | string[] | null): string[] {
   const values = (Array.isArray(routing) ? routing : routing?.split('/') ?? []).map(routeCode)
-    .filter(value => value !== '/' && value !== '/SECONDARY');
+    .filter(value => value !== '/' && value !== SECONDARY_ROUTE_CODE);
   return values.filter((value, index) => index === 0 || value !== values[index - 1]);
 }
 function commonSuffix(left: string[], right: string[]): string[] {
@@ -58,6 +61,7 @@ export type TrayCapacityRoutingContext = {
   restrictionEnabled: boolean; routeCostMultipliers: Array<{ routeCode: string; multiplier: number }>;
   parallelPowerTrayOccupancies: Array<{ routeCode: string; occupiedPercent: number }>;
   sameToGroupKey: string; sameToGroupCableIds: string[]; preferredCorridors: string[][];
+  sourceCorridorPlan?: SourceCorridorPlan;
   settledSource: { id: string; proposalHash: string; cableId: string; dependencies: unknown; result: unknown } | null;
   evaluate: (routeCodes: string[]) => TrayCapacityDiagnostics;
   score: (routeCodes: string[]) => { assessment: TrayCapacityDiagnostics; bottleneckOccupiedPercent: number | null;
@@ -172,7 +176,7 @@ export async function readTrayCapacityRouting(client: PoolClient, input: {
   const plannedGroupRoutes = new Map<string, string>();
   for (const member of sequentialRebalance ? [] : toGroup) {
     const key = groupKey(member), codes = orderedCodes(member.routing);
-    if (key && !observedPaths.has(key) && codes.length && codes.length <= ASSESSMENT_CODES && codes.every(code => code.length <= ASSESSMENT_CODE_LENGTH)) observedPaths.set(key, codes);
+    if (key && !observedPaths.has(key) && codes.length && codes.length <= ASSESSMENT_CODES && codes.every(code => code.length <= MAX_NATIVE_ROUTE_CODE_LENGTH)) observedPaths.set(key, codes);
   }
   for (const proposal of completed.slice(0, LIMIT)) {
     if (proposal.status !== 'no_path' && proposal.status !== 'calculated') continue;
@@ -196,7 +200,7 @@ export async function readTrayCapacityRouting(client: PoolClient, input: {
     const key = groupKey(donor), recipients = key ? groups.get(key) ?? [donor] : [donor];
     if (key && destinationKey(donor) === toKey) {
       const codes = proposal.status === 'calculated' ? orderedCodes(rawCodes as string[]) : [];
-      if (codes.length && codes.length <= ASSESSMENT_CODES && codes.every(code => code.length <= ASSESSMENT_CODE_LENGTH)) observedPaths.set(key, codes);
+      if (codes.length && codes.length <= ASSESSMENT_CODES && codes.every(code => code.length <= MAX_NATIVE_ROUTE_CODE_LENGTH)) observedPaths.set(key, codes);
       else if (recipients.every(value => replaceableRouting.has(value.id))) observedPaths.delete(key);
     }
     for (const recipient of recipients) {
@@ -215,7 +219,7 @@ export async function readTrayCapacityRouting(client: PoolClient, input: {
     for (const member of toGroup) {
       const key = groupKey(member), codes = orderedCodes(occupancy.get(member.id)?.routing ?? null);
       if (key && !observedPaths.has(key) && codes.length && codes.length <= ASSESSMENT_CODES
-        && codes.every(code => code.length <= ASSESSMENT_CODE_LENGTH)) observedPaths.set(key, codes);
+        && codes.every(code => code.length <= MAX_NATIVE_ROUTE_CODE_LENGTH)) observedPaths.set(key, codes);
     }
   }
   // Only observed paths with different From legs can establish a shared To corridor.
@@ -274,17 +278,15 @@ export async function readTrayCapacityRouting(client: PoolClient, input: {
   for (const tray of trays) { const key = routeKey(tray.name), old = byCode.get(key); if (old) old.push(tray); else byCode.set(key, [tray]); }
   const overrides = new Map(overrideRows.map(value => [value.tray_id, value.value]));
   const cableList = [...occupancy.values()].filter(value => !groupIds.has(value.id) || !replaceableRouting.has(value.id));
-  const evaluated = new Map<string, TrayCapacityDiagnostics['trays'][number]>();
-  const assess = (code: string): TrayCapacityDiagnostics['trays'][number] => {
-    const known = evaluated.get(code); if (known) return known;
+  const measure = (code: string, members: PublicCable[]): TrayCapacityDiagnostics['trays'][number] => {
     const matches = byCode.get(routeKey(code));
     if (policyIssue || !matches || matches.length !== 1) {
       const value = { routeCode: code, freeSpacePercent: null, status: 'unavailable' as const,
         occupancyPercent: null,
         diagnosticCodes: [policyIssue ?? (matches ? 'CAPACITY_TRAY_AMBIGUOUS' : 'CAPACITY_TRAY_NOT_FOUND')] };
-      evaluated.set(code, value); return value;
+      return value;
     }
-    const tray = matches[0], onTray = [...new Map([...cableList.filter(value => drawingRoutingContainsTray(value.routing, tray.name)), ...group]
+    const tray = matches[0], onTray = [...new Map([...cableList.filter(value => drawingRoutingContainsTray(value.routing, tray.name)), ...members]
       .map(value => [value.id, value])).values()]
       .sort((a, b) => a.cableId - b.cableId || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     const materials = materialRows.filter(value => value.tray_type.trim().toLowerCase() === (tray.type ?? '').trim().toLowerCase());
@@ -295,12 +297,68 @@ export async function readTrayCapacityRouting(client: PoolClient, input: {
     const data: TrayDrawingPlacementData = { project, tray, trayCables: onTray,
       materialTrays: materials.slice(0, 1).map(value => ({ id: value.id, type: value.tray_type,
         rungHeightMm: value.rung_height_mm === null ? null : Number(value.rung_height_mm) })) };
-    const value = { routeCode: code, ...assessTrayCapacity({ data, override: override.success ? override.data : null, categoryModes: modes, purposeModes: drawingRule?.purposeModes,
+    return { routeCode: code, ...assessTrayCapacity({ data, override: override.success ? override.data : null, categoryModes: modes, purposeModes: drawingRule?.purposeModes,
       minimumFreeSpacePercent: minimum, restrictionEnabled,
       ...(materials.length > 1 ? { unavailableDiagnostic: 'DRAWING_MATERIAL_AMBIGUOUS' }
         : !override.success ? { unavailableDiagnostic: 'CAPACITY_OVERRIDE_INVALID' } : {}) }) };
-    evaluated.set(code, value); return value;
   };
+  const evaluated = new Map<string, TrayCapacityDiagnostics['trays'][number]>();
+  const assess = (code: string) => {
+    const known = evaluated.get(code); if (known) return known;
+    const value = measure(code, group);
+    evaluated.set(code, value);
+    return value;
+  };
+  let sourceCorridorPlan: SourceCorridorPlan | undefined;
+  if (bulkKey && source && !policyIssue) {
+    const counts = countSourceLocations(cables.map(cable => [logical(cable.fromLocation), logical(cable.toLocation)]));
+    const from = logical(source.fromLocation), to = logical(source.toLocation);
+    const reversed = leadsFromTo(from, to, counts);
+    const sourceLocation = reversed ? to : from;
+    const fixed = new Map<string, SourcePath>();
+    const adopted = new Map<string, SourcePath>();
+    const pending = new Map<string, PublicCable[]>();
+    for (const member of cables) {
+      const start = logical(member.fromLocation), end = logical(member.toLocation);
+      if (groupIds.has(member.id) || start === end || (start !== sourceLocation && end !== sourceLocation)) continue;
+      const memberReversed = end === sourceLocation;
+      const directedCodes = (routing: string | null) => {
+        const codes = physicalRouteCodes(routing);
+        return memberReversed ? codes.reverse() : codes;
+      };
+      const stored = currentRows.get(member.id)!;
+      const protectedRoute = stored.manual_protected || stored.execution_locked
+        || executionRoutingReasons(cableExecutionFacts(stored)).length > 0;
+      if (protectedRoute) {
+        const codes = directedCodes(stored.effective_routing);
+        if (codes.length && fixed.size < SOURCE_CORRIDOR_LIMITS.pathsPerKind) fixed.set(codes.join(''), { codes, kind: 'fixed' });
+        continue;
+      }
+      if (memberReversed !== leadsFromTo(start, end, counts)) continue;
+      const key = bulkGroupKey(member);
+      const planned = key ? plannedGroupRoutes.get(key) : undefined;
+      if (key && planned) {
+        const codes = directedCodes(planned);
+        if (codes.length && !adopted.has(key) && adopted.size < SOURCE_CORRIDOR_LIMITS.pathsPerKind) adopted.set(key, { codes, kind: 'adopted' });
+        continue;
+      }
+      if (!pendingPlacements.has(member.id) || member.mto !== source.mto
+        || normalizeCablePurpose(member.purpose ?? '') !== normalizeCablePurpose(source.purpose ?? '')) continue;
+      for (const code of physicalRouteCodes(member.routing)) {
+        const cohort = pending.get(code) ?? [];
+        cohort.push(member);
+        pending.set(code, cohort);
+      }
+    }
+    const paths = [...fixed.values(), ...adopted.values()];
+    if (paths.length) sourceCorridorPlan = {
+      paths, reversed,
+      fitsRemainingCohort(prefix) {
+        const cohort = pending.get(prefix.at(-1)!);
+        return !cohort?.length || prefix.every(code => fitsSourceCorridor(measure(code, [...group, ...cohort])));
+      },
+    };
+  }
   // The first other-From path can seed a soft destination affinity before two
   // paths establish a proven common suffix. These weights never copy its feeder
   // geometry or claim that its whole prefix is already a shared corridor.
@@ -308,16 +366,16 @@ export async function readTrayCapacityRouting(client: PoolClient, input: {
   const preferredCodes = new Set([...preferredCorridors.flat(), ...destinationAffinityCodes]);
   const parallelPowerTrayOccupancies: TrayCapacityRoutingContext['parallelPowerTrayOccupancies'] = [];
   const routeCostMultipliers = trays.length > COST_TRAYS ? [] : [...byCode.keys()].map(key => routeCode(key))
-    .filter(code => /^\/[A-Z0-9][A-Z0-9_.-]*$/.test(code) && code.length <= ASSESSMENT_CODE_LENGTH).sort().map(code => {
+    .filter(isNativeRouteCode).sort().map(code => {
       const occupancy = assess(code).occupancyPercent;
       if (occupancy != null) parallelPowerTrayOccupancies.push({ routeCode: code, occupiedPercent: occupancy });
       const base = occupancy == null ? 100 : 1 + 8 * (occupancy / 100) ** 2;
       return { routeCode: code, multiplier: Math.max(1, Math.min(1000, occupancy == null ? base : base * (preferredCodes.has(code) ? 0.85 : 1))) };
     });
   const evaluate = (routeCodes: string[]): TrayCapacityDiagnostics => {
-    const allCodes = [...new Set(routeCodes.map(routeCode).filter(value => value !== '/SECONDARY'))];
-    const oversized = allCodes.length > ASSESSMENT_CODES || allCodes.some(value => value.length > ASSESSMENT_CODE_LENGTH);
-    const codes = allCodes.filter(value => value.length <= ASSESSMENT_CODE_LENGTH).slice(0, ASSESSMENT_CODES);
+    const allCodes = [...new Set(routeCodes.map(routeCode).filter(value => value !== SECONDARY_ROUTE_CODE))];
+    const oversized = allCodes.length > ASSESSMENT_CODES || allCodes.some(value => value.length > MAX_NATIVE_ROUTE_CODE_LENGTH);
+    const codes = allCodes.filter(value => value.length <= MAX_NATIVE_ROUTE_CODE_LENGTH).slice(0, ASSESSMENT_CODES);
     const assessments = oversized ? codes.map(code => ({ routeCode: code, freeSpacePercent: null, occupancyPercent: null, status: 'unavailable' as const,
       diagnosticCodes: ['CAPACITY_INPUT_LIMIT'] })) : codes.map(assess);
     return trayCapacityDiagnosticsSchema.parse({ schemaVersion: TRAY_CAPACITY_DIAGNOSTICS_VERSION,
@@ -336,7 +394,7 @@ export async function readTrayCapacityRouting(client: PoolClient, input: {
     sequentialRebalance, groupKey: sequentialRebalance ? bulkKey ?? cableId : sourceKey ?? cableId,
     groupCableCount: fallbackGroupIds.length, groupCableIds: fallbackGroupIds,
     restrictionEnabled, routeCostMultipliers, parallelPowerTrayOccupancies, sameToGroupKey: toKey ?? cableId,
-    sameToGroupCableIds: toGroup.map(value => value.id), preferredCorridors, settledSource, evaluate,
+    sameToGroupCableIds: toGroup.map(value => value.id), preferredCorridors, sourceCorridorPlan, settledSource, evaluate,
     score(routeCodes) {
       const assessment = evaluate(routeCodes), occupancies = assessment.trays.flatMap(value => value.occupancyPercent == null ? [] : [value.occupancyPercent]);
       const sharedSuffixRouteCodes = preferredCorridors.map(value => commonSuffix(orderedCodes(routeCodes), value)).sort((a, b) => b.length - a.length)[0] ?? [];

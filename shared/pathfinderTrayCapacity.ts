@@ -7,9 +7,12 @@ import type { TrayBundleOverride } from './trayDrawingSnapshot.js';
 
 export const TRAY_CAPACITY_TOLERANCE_PERCENTAGE_POINTS = 3 as const;
 export const TRAY_CAPACITY_DIAGNOSTICS_VERSION = 'wfc.pf.tray-capacity-diagnostics.v1' as const;
-export const trayCapacityStatusSchema = z.enum(['fits', 'below-minimum', 'unavailable']);
+export const TRAY_CAPACITY_FITS = 'fits';
+export const TRAY_FULL_OCCUPANCY_PERCENT = 100;
+export const isTrayOverflowDiagnostic = (code: string): boolean => /OVERFLOW/.test(code);
+export const trayCapacityStatusSchema = z.enum([TRAY_CAPACITY_FITS, 'below-minimum', 'unavailable']);
 const code = z.string().min(1).max(2048);
-const percent = z.number().finite().min(0).max(100);
+const percent = z.number().finite().min(0).max(TRAY_FULL_OCCUPANCY_PERCENT);
 export const trayCapacityDiagnosticsSchema = z.object({
   schemaVersion: z.literal(TRAY_CAPACITY_DIAGNOSTICS_VERSION),
   minimumFreeSpacePercent: percent.nullable(), effectiveMinimumFreeSpacePercent: percent.nullable(),
@@ -27,7 +30,7 @@ export type TrayCapacityAssessment = { status: z.infer<typeof trayCapacityStatus
   occupancyPercent: number | null; diagnosticCodes: string[] };
 
 export const effectiveTrayCapacityMinimum = (minimum: number | null | undefined): number | null =>
-  typeof minimum === 'number' && Number.isFinite(minimum) && minimum >= 0 && minimum <= 100
+  typeof minimum === 'number' && Number.isFinite(minimum) && minimum >= 0 && minimum <= TRAY_FULL_OCCUPANCY_PERCENT
     ? Math.max(0, minimum - TRAY_CAPACITY_TOLERANCE_PERCENTAGE_POINTS) : null;
 
 /** Uses the authoritative placement/diagnostic path; it never invents cable diameters or free space. */
@@ -53,13 +56,13 @@ export function assessTrayCapacity(input: {
     if (typeof width !== 'number' || !Number.isFinite(width) || width <= 0) return unavailable(['TRAY_DIMENSIONS_REQUIRED']);
     const occupied = input.data.project.cableLayout.considerBundleSpacingAsFree
       ? layout.summary.occupiedWidthWithoutBundleSpacingMm : layout.summary.occupiedWidthWithBundleSpacingMm;
-    const occupancyPercent = occupied / width * 100;
+    const occupancyPercent = occupied / width * TRAY_FULL_OCCUPANCY_PERCENT;
     if (!Number.isFinite(occupancyPercent)) return unavailable(['CAPACITY_DRAWING_INVALID']);
-    const freeSpacePercent = Math.max(0, Math.min(100, (width - occupied) / width * 100));
-    const provenOverflow = allDiagnosticCodes.some(value => /OVERFLOW/.test(value));
+    const freeSpacePercent = Math.max(0, Math.min(TRAY_FULL_OCCUPANCY_PERCENT, (width - occupied) / width * TRAY_FULL_OCCUPANCY_PERCENT));
+    const provenOverflow = allDiagnosticCodes.some(isTrayOverflowDiagnostic);
     if (restrictionEnabled && (provenOverflow || freeSpacePercent + 1e-9 < minimum!)) return { status: 'below-minimum', freeSpacePercent, occupancyPercent, diagnosticCodes };
     if (blocked && !provenOverflow) return unavailable(diagnosticCodes.length ? diagnosticCodes : ['CAPACITY_DRAWING_UNAVAILABLE']);
-    return { status: 'fits', freeSpacePercent, occupancyPercent, diagnosticCodes };
+    return { status: TRAY_CAPACITY_FITS, freeSpacePercent, occupancyPercent, diagnosticCodes };
   } catch {
     return unavailable(['CAPACITY_DRAWING_INVALID']);
   }

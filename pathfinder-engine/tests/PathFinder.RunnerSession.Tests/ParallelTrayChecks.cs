@@ -76,5 +76,46 @@ internal static partial class TestProgram
             !ParallelTrayRouting.Parallel(Point(0), Point(40), Point(40, .4), Point(80, .4)));
         Check("The parallel span must remain within one metre in world space",
             !ParallelTrayRouting.Parallel(Point(0), Point(40), Point(0, 0, 2), Point(40, 0, 2)));
+        EntireRouteLoadChecks(request);
+    }
+
+    private static void EntireRouteLoadChecks(Request request)
+    {
+        TraySegment Tray(string code, params RoutePoint[] points) => new(code, code, CableCategory.LV, points);
+        var east = Tray("/B001", new(0, 0, 0), new(40, 0, 0));
+        var west = Tray("/B002", new(0, .4, 0), new(40, .4, 0));
+        var eastExit = Tray("/B003", new(40, 0, 0), new(60, 0, 0));
+        var westExit = Tray("/B004", new(40, .4, 0), new(42, 1.6, 0), new(58, 1.6, 0), new(60, 0, 0));
+        var trunk = Tray("/B006", new(60, 0, 0), new(65, 0, 0));
+        TraySegment[] eastRoute = [east, eastExit, trunk], westRoute = [west, westExit, trunk];
+        var from = east.Points[0];
+        var to = trunk.Points[^1];
+        RouteResult Path(TraySegment[] trays, CancellationToken token) =>
+            new RouteCalculator().Calculate(trays, from, to, CableCategory.LV, cancellationToken: token);
+        var baseline = Path(eastRoute, default);
+        var alternate = Path(westRoute, default);
+        Check("Whole-route balance fixtures have valid physical paths within the detour allowance",
+            baseline.RouteText == "/B001/B003/B006" && alternate.RouteText == "/B002/B004/B006" &&
+            alternate.LengthMeters < baseline.LengthMeters + 2);
+        RouteResult Select(params (TraySegment Tray, double ProjectedOccupancy)[] loads)
+        {
+            // These projections already include every cable of the candidate group.
+            var input = request with { ParallelPowerTrayOccupancies = loads.Select(value => new ParallelTrayOccupancy
+                { RouteCode = value.Tray.RouteCode, OccupiedPercent = value.ProjectedOccupancy }).ToArray() };
+            return ParallelTrayRouting.Select(input, [east, west, eastExit, westExit, trunk],
+                (trial, token) => trial.ExcludedRouteCodes?.Contains(east.RouteCode) == true ? alternate : baseline,
+                route => route.Success ? route : null, default);
+        }
+        Check("A fuller parallel feeder still wins when it avoids the worst downstream overload",
+            Select((east, 75), (west, 85), (eastExit, 110), (westExit, 90), (trunk, 65)) == alternate);
+        Check("A freer parallel feeder loses when its downstream tray is more overloaded",
+            Select((east, 95), (west, 60), (eastExit, 90), (westExit, 105), (trunk, 75)) == baseline);
+        Check("When a shared bottleneck ties, the next most loaded tray decides",
+            Select((east, 90), (west, 60), (eastExit, 75), (westExit, 105), (trunk, 110)) == baseline &&
+            Select((east, 90), (west, 60), (eastExit, 75), (westExit, 70), (trunk, 110)) == alternate);
+        Check("A corridor with an unknown downstream load is not called a balancing improvement",
+            Select((east, 95), (west, 60), (eastExit, 90), (trunk, 75)) == baseline);
+        Check("An unmeasured shared trunk does not hide a proven difference between the alternative corridors",
+            Select((east, 75), (west, 85), (eastExit, 110), (westExit, 90)) == alternate);
     }
 }

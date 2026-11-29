@@ -73,6 +73,18 @@ describe('actual C# base-network plus immutable CAD overlay',()=>{
     const result=await calculate({...request(),allowedPurposeRouteCodes:['/BC001','/BC002'],cadOverlay:encodeCadOverlay(payload())});
     expect(result.route?.success??false).toBe(false);
   },40000);
+  it('uses the complete declared project code for routing and exclusions', async () => {
+    const overlay = payload();
+    const projectCode = '/FEEDER_EAST.B12';
+    overlay.segments[0].name = projectCode;
+    const query = { ...request(), allowedPurposeRouteCodes: ['/BC001', '/BC002', projectCode],
+      cadOverlay: encodeCadOverlay(overlay) };
+    const result = await calculate(query);
+    expect(result.status).toBe('calculated');
+    expect(result.route?.routeCodes).toEqual(['/BC001', projectCode, '/BC002']);
+    const excluded = await calculate({ ...query, excludedRouteCodes: [projectCode] });
+    expect(excluded.status).toBe('no_path');
+  }, 40000);
   it('uses an overlay-specific graph cache identity and leaves the base snapshot bytes intact',async()=>{
     const first=await calculate({...request(),cadOverlay:encodeCadOverlay(payload())});
     const other=payload();other.segments[0].name='/CAD002';

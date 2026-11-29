@@ -122,6 +122,13 @@ namespace AddinRibbon.Routing
         public TraySegment(string id, string name, CableCategory allowedCategories,
             IEnumerable<RoutePoint> points, bool connectionsAtEndsOnly, IEnumerable<RouteConnectionPort> verifiedPorts,
             IEnumerable<TrayMeshClearance> connectionSurfaces, bool independent, bool allowsSideConnections, bool allowsInterRouteInteriorConnections)
+            : this(id, name, allowedCategories, points, connectionsAtEndsOnly, verifiedPorts, connectionSurfaces,
+                independent, allowsSideConnections, allowsInterRouteInteriorConnections, false) { }
+
+        public TraySegment(string id, string name, CableCategory allowedCategories,
+            IEnumerable<RoutePoint> points, bool connectionsAtEndsOnly, IEnumerable<RouteConnectionPort> verifiedPorts,
+            IEnumerable<TrayMeshClearance> connectionSurfaces, bool independent, bool allowsSideConnections, bool allowsInterRouteInteriorConnections,
+            bool nameIsCanonicalRouteCode)
         {
             if (string.IsNullOrWhiteSpace(id)) throw new ArgumentException("A tray needs a stable identifier.", "id");
             if (points == null) throw new ArgumentNullException("points");
@@ -131,8 +138,18 @@ namespace AddinRibbon.Routing
                 throw new ArgumentException("Unknown cable category.", "allowedCategories");
             Id = id;
             Name = name ?? string.Empty;
-            RouteCode = RouteCodeParser.Parse(Name);
-            ConnectionRouteCode = RouteCodeParser.ConnectionIdentity(Name);
+            if (nameIsCanonicalRouteCode)
+            {
+                CapacityRouting.ValidateExcludedRouteCodes(new[] { Name });
+                if (Name == RouteCodeParser.SecondaryApproachCode)
+                    throw new ArgumentException("A declared tray code must identify a physical route.", "name");
+                RouteCode = ConnectionRouteCode = Name;
+            }
+            else
+            {
+                RouteCode = RouteCodeParser.Parse(Name);
+                ConnectionRouteCode = RouteCodeParser.ConnectionIdentity(Name);
+            }
             AllowedCategories = allowedCategories;
             Points = new ReadOnlyCollection<RoutePoint>(copy);
             ConnectionsAtEndsOnly = connectionsAtEndsOnly;

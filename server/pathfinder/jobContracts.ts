@@ -15,19 +15,27 @@ import { trayCapacityDiagnosticsSchema } from '../../shared/pathfinderTrayCapaci
 import type { CablePurposeRouting } from '../../shared/routingCablePurposes.js';
 
 export const MAX_ENGINE_INPUT_BYTES = 1024 * 1024;
+export const MIN_ENGINE_TIMEOUT_MILLISECONDS = 100;
+export const MAX_NATIVE_ROUTE_CODE_LENGTH = 256;
+export const MAX_CAPACITY_SEARCH_ATTEMPTS = 16;
+const NATIVE_ROUTE_CODE_PATTERN = /^\/[A-Z0-9][A-Z0-9_.-]*$/;
+export const isNativeRouteCode = (value: string): boolean =>
+  value.length <= MAX_NATIVE_ROUTE_CODE_LENGTH && NATIVE_ROUTE_CODE_PATTERN.test(value);
+
+const nativeRouteCodeSchema = z.string().regex(NATIVE_ROUTE_CODE_PATTERN).max(MAX_NATIVE_ROUTE_CODE_LENGTH);
 
 const parallelPowerTrayOccupanciesSchema = z.array(z.object({
-  routeCode:z.string().regex(/^\/[A-Z0-9][A-Z0-9_.-]*$/).max(256),
+  routeCode:nativeRouteCodeSchema,
   occupiedPercent:z.number().finite().nonnegative(),
 }).strict()).min(1).max(4096).refine(entries => new Set(entries.map(entry => entry.routeCode)).size === entries.length,
   'Parallel power tray route codes must be unique.');
 
 export const trayCapacityResultSchema=trayCapacityDiagnosticsSchema.extend({
   outcome:z.enum(['balanced','fits','rerouted','unavailable','no-capacity','no-path','search-limit']),
-  attempts:z.number().int().min(0).max(16),excludedRouteCodes:z.array(z.string().max(256)).max(4096),
-  query:z.object({timeoutMilliseconds:z.number().int().min(100).max(120000),
-    excludedRouteCodes:z.array(z.string().regex(/^\/[A-Z0-9][A-Z0-9_.-]*$/).max(256)).max(4096),
-    routeCostMultipliers:z.array(z.object({routeCode:z.string().regex(/^\/[A-Z0-9][A-Z0-9_.-]*$/).max(256),
+  attempts:z.number().int().min(0).max(MAX_CAPACITY_SEARCH_ATTEMPTS),excludedRouteCodes:z.array(z.string().max(MAX_NATIVE_ROUTE_CODE_LENGTH)).max(4096),
+  query:z.object({timeoutMilliseconds:z.number().int().min(MIN_ENGINE_TIMEOUT_MILLISECONDS).max(120000),
+    excludedRouteCodes:z.array(nativeRouteCodeSchema).max(4096),
+    routeCostMultipliers:z.array(z.object({routeCode:nativeRouteCodeSchema,
       multiplier:z.number().finite().min(1).max(1000)}).strict()).max(4096),
     parallelPowerTrayOccupancies:parallelPowerTrayOccupanciesSchema.optional()}).strict().optional(),
 }).strict();
@@ -49,7 +57,7 @@ export function proposalRoutingPreferences(options:unknown):{secondaryDistanceMe
     ? {secondaryDistanceMeters,preferVerticalApproach,...(barrier?.success ? {barrierRouting:barrier.data} : {})} : null;
 }
 export const createJobSchema = z.object({cableIds:z.array(uuid).min(1).max(10_000).optional(),expectedRegistryRevision:revision,
-  options:optionsSchema.optional(),timeoutMilliseconds:z.number().int().min(100).max(120_000).optional(),force:z.boolean().optional(),
+  options:optionsSchema.optional(),timeoutMilliseconds:z.number().int().min(MIN_ENGINE_TIMEOUT_MILLISECONDS).max(120_000).optional(),force:z.boolean().optional(),
   automaticPairPolicy:automaticPairPolicySchema.optional(),submissionId:uuid.optional()}).strict()
   .refine(input => !input.submissionId || (input.force === true && input.automaticPairPolicy !== undefined),
     {path:['submissionId'],message:'Submission IDs are reserved for forced calculations with automatic output policy.'})
@@ -109,7 +117,7 @@ const engineResponseObjectSchema = z.object({schemaVersion:z.literal('pathfinder
   message:z.string().max(32768),engineeringAccepted:z.literal(false),model:z.unknown().optional(),prepared:z.unknown().optional(),
   trayCapacity:trayCapacityResultSchema.optional(),
   effectiveCategory:z.string().nullable().optional(),route:routeSchema.optional(),design:designSchema.nullable().optional(),lengthLedger:lengthLedgerSchema.optional(),projectSettings:z.unknown().optional(),
-  routeCodes:z.array(z.string().max(256).regex(/^\/[A-Z0-9][A-Z0-9_.-]*$/)).min(1).max(100).optional(),usedConnectionGapMeters:z.number().finite().positive().max(100).nullable().optional(),
+  routeCodes:z.array(nativeRouteCodeSchema).min(1).max(100).optional(),usedConnectionGapMeters:z.number().finite().positive().max(100).nullable().optional(),
   lookupScope:z.object({requestedCodeCount:z.number().int().nonnegative(),uniqueCodeCount:z.number().int().nonnegative(),discoveredObjectCount:z.number().int().nonnegative(),resolvedOwnerCount:z.number().int().nonnegative(),resolvedLeafCount:z.number().int().nonnegative(),warnings:z.array(z.string().max(32768)).max(2048)}).strict().nullable().optional(),
 }).strict();
 const legacyEngineResponseSchema = engineResponseObjectSchema.extend({ lengthLedger: legacyLengthLedgerSchema.optional() }).strict();

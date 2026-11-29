@@ -12,6 +12,8 @@ internal sealed record ParallelTrayOccupancy
 internal static class ParallelTrayRouting
 {
     private const int MaximumTrials = 3;
+    private const int MinimumOccupancyReadings = 2;
+    private const int TrialReturnReserveMilliseconds = 250;
     private const int MaximumPieceComparisons = 200000;
     private const double MaximumSpacingMeters = 1.0;
     private const double MinimumOverlapMeters = 1.0;
@@ -33,14 +35,17 @@ internal static class ParallelTrayRouting
         long initialStart = Stopwatch.GetTimestamp();
         T initial = calculate(request, token);
         double observedTrialMs = Stopwatch.GetElapsedTime(initialStart).TotalMilliseconds;
-        if (request.ParallelPowerTrayOccupancies is not { Length: >= 2 } readings ||
+        if (request.ParallelPowerTrayOccupancies is not { Length: >= MinimumOccupancyReadings } readings ||
             acceptedRoute(initial) is not { Success: true, SegmentIds.Count: > 0 } baseline)
             return initial;
         var occupancy = readings.ToDictionary(row => row.RouteCode, row => row.OccupiedPercent, StringComparer.Ordinal);
+        var bestProfile = LoadProfile(baseline, occupancy);
+        if (bestProfile.KnownLoads.Length == 0) return initial;
+        double baselinePeak = bestProfile.KnownLoads[0];
         var excluded = new HashSet<string>(request.ExcludedRouteCodes ?? [], StringComparer.Ordinal);
         if (excluded.Count >= CapacityRouting.MaximumExcludedRouteCodes) return initial;
         long started = requestStart ?? initialStart;
-        double OptionalTimeRemaining() => request.TimeoutMilliseconds - Stopwatch.GetElapsedTime(started).TotalMilliseconds - 250;
+        double OptionalTimeRemaining() => request.TimeoutMilliseconds - Stopwatch.GetElapsedTime(started).TotalMilliseconds - TrialReturnReserveMilliseconds;
         double remaining = OptionalTimeRemaining();
         if (remaining <= observedTrialMs) return initial;
         // Reserve time to return the initial result inside the original deadline. The
@@ -53,11 +58,11 @@ internal static class ParallelTrayRouting
         catch (OperationCanceledException) when (trialDeadline.IsCancellationRequested && !token.IsCancellationRequested) { return initial; }
         var ranked = (from source in peers
                       from target in source.Value.Values.Distinct(StringComparer.Ordinal)
-                      where occupancy.TryGetValue(target, out var fill) && fill < occupancy[source.Key]
+                      where occupancy.TryGetValue(target, out var fill) && fill <= baselinePeak
                       orderby occupancy[source.Key] - occupancy[target] descending, source.Key ascending, target ascending
                       select (Original: source.Key, Target: target)).Take(MaximumTrials);
         T best = initial;
-        double bestGain = 0, bestLength = baseline.LengthMeters;
+        double bestLength = baseline.LengthMeters;
         double maxLength = baseline.LengthMeters + Math.Min(MaximumExtraLengthMeters, baseline.LengthMeters * MaximumExtraLengthFraction);
         foreach (var (code, target) in ranked)
         {
@@ -78,20 +83,45 @@ internal static class ParallelTrayRouting
             if (acceptedRoute(alternate) is not { Success: true } route || route.LengthMeters > maxLength ||
                 route.RouteCodes.Contains(code, StringComparer.Ordinal)) continue;
             if (!route.SegmentIds.Any(id => matches.TryGetValue(id, out var peer) && peer == target)) continue;
-            // Compare the changed sections only. A common trunk may dominate both paths.
-            double largestNewLoad = occupancy[target];
-            foreach (var added in route.RouteCodes.Where(c => c != "/SECONDARY" && !originals.Contains(c)))
+            var profile = LoadProfile(route, occupancy);
+            // An unmeasured shared tray contributes the same load on both
+            // routes. A changed unmeasured tray prevents a fair comparison.
+            if (!profile.UnmeasuredTrays.SetEquals(bestProfile.UnmeasuredTrays)) continue;
+            int comparison = CompareLoadProfiles(profile.KnownLoads, bestProfile.KnownLoads);
+            if (comparison < 0 || (comparison == 0 && route.LengthMeters < bestLength))
             {
-                if (!occupancy.TryGetValue(added, out double occupied)) { largestNewLoad = double.PositiveInfinity; break; }
-                largestNewLoad = Math.Max(largestNewLoad, occupied);
-            }
-            double gain = occupancy[code] - largestNewLoad;
-            if (gain > 0 && (gain > bestGain || gain == bestGain && route.LengthMeters < bestLength))
-            {
-                best = alternate; bestLength = route.LengthMeters; bestGain = gain;
+                best = alternate; bestLength = route.LengthMeters; bestProfile = profile;
             }
         }
         return best;
+    }
+
+    private static (double[] KnownLoads, HashSet<string> UnmeasuredTrays) LoadProfile(
+        RouteResult route, Dictionary<string, double> occupancy)
+    {
+        // The server projects occupancy on each tray with the entire eligible
+        // From/To group installed. Every physical tray on the route contributes once.
+        var loads = new List<double>();
+        var unmeasured = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var code in route.RouteCodes.Distinct(StringComparer.Ordinal))
+        {
+            if (code == RouteCodeParser.SecondaryApproachCode) continue;
+            if (occupancy.TryGetValue(code, out double projected)) loads.Add(projected);
+            else unmeasured.Add(code);
+        }
+        return (loads.OrderDescending().ToArray(), unmeasured);
+    }
+
+    private static int CompareLoadProfiles(double[] candidate, double[] incumbent)
+    {
+        // Minimize the bottleneck first. When a common trunk ties, compare
+        // the next most loaded trays so the parallel lanes can still balance.
+        for (int i = 0; i < Math.Min(candidate.Length, incumbent.Length); i++)
+        {
+            int comparison = candidate[i].CompareTo(incumbent[i]);
+            if (comparison != 0) return comparison;
+        }
+        return candidate.Length.CompareTo(incumbent.Length);
     }
 
     private static Dictionary<string, Dictionary<string, string>> FindPeers(Request request, IEnumerable<TraySegment> segments,

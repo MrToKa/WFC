@@ -5,6 +5,8 @@ namespace AddinRibbon.Routing
 {
     public static class RouteCodeParser
     {
+        public const string SecondaryApproachCode = "/SECONDARY";
+
         private static readonly Regex KnownCode = new Regex(
             @"(?<![A-Za-z0-9])/?(?<code>(?:DFBC|DFB|DFC|DFV|VFD|BC|A|B|C)\d+(?:-\d+)?)(?![A-Za-z0-9-])",
             RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);

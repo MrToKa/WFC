@@ -86,6 +86,33 @@ beforeEach(() => {
 });
 
 describe('transaction-local tray capacity inputs', () => {
+  it('collects both protected branches in the direction away from the most connected location', async () => {
+    const f = fixture();
+    f.cables[0].from_location = 'consumer';
+    f.cables[0].to_location = 'PANEL';
+    Object.assign(f.cables[1], { from_location: 'PANEL', to_location: 'fixed-1',
+      manual_protected: true, manual_routing: '/T1/T3' });
+    Object.assign(f.cables[2], { from_location: 'fixed-2', to_location: 'panel',
+      execution_locked: true, execution_routing: '/T3/T2' });
+    bulkMandates(f);
+    const plan = (await f.read())!.sourceCorridorPlan;
+    expect(plan).toMatchObject({ reversed: true, paths: [
+      { kind: 'fixed', codes: ['/T1', '/T3'] },
+      { kind: 'fixed', codes: ['/T2', '/T3'] },
+    ] });
+    expect(f.cables[1].manual_routing).toBe('/T1/T3');
+    expect(f.cables[2].execution_routing).toBe('/T3/T2');
+  });
+  it('uses a protected route as a guide when exactly two cables share a location', async () => {
+    const f = fixture();
+    Object.assign(f.cables[0], { from_location: 'Помпа №1', to_location: '  Табло — Изток ' });
+    Object.assign(f.cables[1], { from_location: 'ТАБЛО — ИЗТОК', to_location: 'Помпа №2',
+      manual_protected: true, manual_routing: '/SECONDARY/feeder-west/HEADER.A/SECONDARY' });
+    bulkMandates(f);
+    expect((await f.read())!.sourceCorridorPlan).toMatchObject({ reversed: true, paths: [
+      { kind: 'fixed', codes: ['/FEEDER-WEST', '/HEADER.A'] },
+    ] });
+  });
   it('starts a bulk placement from protected routes and reserves the whole compatible From/To group', async () => {
     const f = fixture();
     bulkMandates(f);

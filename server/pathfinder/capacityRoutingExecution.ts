@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { engineResponseSchema, MAX_ENGINE_INPUT_BYTES, trayCapacityResultSchema, type DependencySnapshot, type EngineResponse } from './jobContracts.js';
+import { engineResponseSchema, isNativeRouteCode, MAX_CAPACITY_SEARCH_ATTEMPTS, MAX_ENGINE_INPUT_BYTES, MIN_ENGINE_TIMEOUT_MILLISECONDS,
+  trayCapacityResultSchema, type DependencySnapshot, type EngineResponse } from './jobContracts.js';
+import { TRAY_CAPACITY_TOLERANCE_PERCENTAGE_POINTS } from '../../shared/pathfinderTrayCapacity.js';
 import type { EngineInvocation } from './engineSession.js';
 import type { TrayCapacityRoutingContext } from './trayCapacityRouting.js';
+import { fitsSourceCorridor, followsSourceCorridor, physicalRouteCodes, sourceCorridorExclusions, sourceCorridors,
+  SOURCE_CORRIDOR_LIMITS } from './sourceCorridors.js';
+import { PathFinderError } from './errors.js';
 import type { z } from 'zod';
 
 export type NativeRoutingQuery=NonNullable<z.infer<typeof trayCapacityResultSchema>['query']>;
@@ -31,8 +36,25 @@ export function withNativeRoutingQuery(request:EngineInvocation,query:NativeRout
     ...(query.excludedRouteCodes.length?{excludedRouteCodes:query.excludedRouteCodes}:{})};
 }
 
-export const CAPACITY_SEARCH_LIMITS=Object.freeze({attempts:16,excludedRouteCodes:128});
-const nativeCode=(value:string)=>/^\/[A-Z0-9][A-Z0-9_.-]*$/.test(value)&&value.length<=256;
+export const CAPACITY_SEARCH_LIMITS=Object.freeze({attempts:MAX_CAPACITY_SEARCH_ATTEMPTS,excludedRouteCodes:128});
+
+type Placement = ReturnType<TrayCapacityRoutingContext['evaluate']>;
+type FittingCorridor = { adopted: number; fitsCohort: boolean; loads: number[]; length: number };
+function scoreCorridor(assessment: Placement, adopted: number, fitsCohort: boolean, length: number): FittingCorridor | null {
+  if (assessment.policyIssue || assessment.blockedRouteCodes.length || assessment.unavailableRouteCodes.length
+    || !assessment.trays.length || !assessment.trays.every(fitsSourceCorridor)) return null;
+  return { adopted, fitsCohort, loads: assessment.trays.map(tray => tray.occupancyPercent!).sort((a, b) => b - a), length };
+}
+
+function compareCorridors(a: FittingCorridor, b: FittingCorridor): number {
+  // Keep assigning to a used corridor until a whole group can no longer fit.
+  const affinity = b.adopted - a.adopted || Number(b.fitsCohort) - Number(a.fitsCohort);
+  if (affinity) return affinity;
+  for (let i = 0; i < Math.min(a.loads.length, b.loads.length); i++) {
+    if (a.loads[i] !== b.loads[i]) return a.loads[i] - b.loads[i];
+  }
+  return a.loads.length - b.loads.length || a.length - b.length;
+}
 
 /** This pass checks placement, never geometry or length. Every alternate path,
  * barrier check and design length still comes from the ordinary native engine. */
@@ -61,23 +83,85 @@ export async function executeCapacityRouting(input:{request:EngineInvocation;con
     }
     return finish({schemaVersion:'pathfinder.model.response.v1',requestId:response.requestId,status:'resource_limit',engineeringAccepted:false,message},'search-limit');
   };
+  const preferSourceCorridor = async (baseline: EngineResponse) => {
+    const plan = context.sourceCorridorPlan;
+    if (!plan || !baseline.route?.success || request.operation !== 'calculate'
+      || Object.hasOwn(request, 'manualRouteConstraint')) return;
+    const directedCodes = (routeCodes: string[]) => {
+      const codes = physicalRouteCodes(routeCodes);
+      return plan.reversed ? codes.reverse() : codes;
+    };
+    const codes = directedCodes(baseline.route.routeCodes);
+    const options = sourceCorridors(plan, codes);
+    if (!options.length) return;
+    const current = options.find(option => followsSourceCorridor(codes, option.prefix));
+    if (current && options.length === 1) return;
+    const largestAdopted = Math.max(...options.map(option => option.adopted));
+    const fitsCohort = (prefix: string[]) => largestAdopted === 0 && plan.fitsRemainingCohort(prefix);
+    let bestScore = current ? scoreCorridor(assessment, current.adopted, fitsCohort(current.prefix), baseline.route.lengthMeters) : null;
+    if (bestScore && bestScore.adopted > 0 && bestScore.adopted === largestAdopted
+      && options.every(option => option === current || option.adopted < largestAdopted)) return;
+    const { parallelPowerTrayOccupancies: _parallel, ...base } = request;
+    let selection: { value: EngineResponse; query: EngineInvocation; capacity: Placement } | undefined;
+    const seen = new Set<string>();
+    for (const option of options.sort((a, b) => b.adopted - a.adopted)) {
+      if (option === current || (bestScore && option.adopted < bestScore.adopted)) continue;
+      const avoid = sourceCorridorExclusions(codes, option.prefix, options);
+      if (!avoid.length || option.prefix.some(code => excluded.has(code))) continue;
+      const exclusions = [...new Set([...excluded, ...avoid])].sort();
+      const key = exclusions.join('');
+      if (exclusions.length > CAPACITY_SEARCH_LIMITS.excludedRouteCodes || seen.has(key)) continue;
+      const remaining = Math.floor(input.request.timeoutMilliseconds - (performance.now() - started));
+      if (remaining < MIN_ENGINE_TIMEOUT_MILLISECONDS || attempts >= CAPACITY_SEARCH_LIMITS.attempts
+        || seen.size >= SOURCE_CORRIDOR_LIMITS.nativeTrials) break;
+      signal.throwIfAborted();
+      const query = { ...base, requestId: randomUUID(), timeoutMilliseconds: remaining, excludedRouteCodes: exclusions };
+      if (Buffer.byteLength(JSON.stringify(query)) > MAX_ENGINE_INPUT_BYTES) continue;
+      seen.add(key);
+      attempts++;
+      let value: EngineResponse;
+      try { value = await input.execute(query, signal); }
+      catch (cause) {
+        signal.throwIfAborted();
+        if (cause instanceof PathFinderError && cause.code === 'ENGINE_DEADLINE') break;
+        throw cause;
+      }
+      input.validate(value);
+      if (value.status !== 'calculated' || !value.route?.success) continue;
+      const actual = directedCodes(value.route.routeCodes);
+      if (!followsSourceCorridor(actual, option.prefix)) continue;
+      const capacity = context.evaluate(value.route.routeCodes);
+      const score = scoreCorridor(capacity, option.adopted, fitsCohort(option.prefix), value.route.lengthMeters);
+      if (score && (!bestScore || compareCorridors(score, bestScore) < 0)) {
+        bestScore = score;
+        selection = { value, query, capacity };
+      }
+    }
+    if (!selection) return;
+    response = selection.value;
+    request = selection.query;
+    assessment = selection.capacity;
+    excluded.clear();
+    for (const code of selection.query.excludedRouteCodes as string[]) excluded.add(code);
+  };
   while(attempts<CAPACITY_SEARCH_LIMITS.attempts){
     signal.throwIfAborted();
     response=attempts===0&&input.initialResponse?input.initialResponse:await input.execute(request,signal);
     input.validate(response);attempts++;
     if(response.status!=='calculated'||!response.route?.success){
       return finish(response,restricted&&excluded.size?'no-capacity':'no-path',restricted&&excluded.size&&response.status==='no_path'
-        ?'No alternative route meets the project minimum free space with the 3 percentage point tolerance. This cable remains unrouted; other cables continue calculating.':undefined);
+        ?`No alternative route meets the project minimum free space with the ${TRAY_CAPACITY_TOLERANCE_PERCENTAGE_POINTS} percentage point tolerance. This cable remains unrouted; other cables continue calculating.`:undefined);
     }
     assessment=context.evaluate(response.route.routeCodes);
     if(!restricted||!assessment.blockedRouteCodes.length){
+      await preferSourceCorridor(response);
       const unknown=assessment.unavailableRouteCodes.length>0||assessment.policyIssue!==undefined;
-      return finish(response,unknown?'unavailable':!restricted?'balanced':excluded.size?'rerouted':'fits',unknown
-        ?response.message+' Tray capacity could not be verified for all route sections; check the tray dimensions and cable data.':undefined);
+      return finish(response!,unknown?'unavailable':!restricted?'balanced':excluded.size?'rerouted':'fits',unknown
+        ?response!.message+' Tray capacity could not be verified for all route sections; check the tray dimensions and cable data.':undefined);
     }
-    for(const code of assessment.blockedRouteCodes){if(!nativeCode(code))return unavailable();excluded.add(code);}
+    for(const code of assessment.blockedRouteCodes){if(!isNativeRouteCode(code))return unavailable();excluded.add(code);}
     const remaining=Math.floor(input.request.timeoutMilliseconds-(performance.now()-started));
-    if(excluded.size>CAPACITY_SEARCH_LIMITS.excludedRouteCodes||remaining<100||attempts>=CAPACITY_SEARCH_LIMITS.attempts)return unavailable();
+    if(excluded.size>CAPACITY_SEARCH_LIMITS.excludedRouteCodes||remaining<MIN_ENGINE_TIMEOUT_MILLISECONDS||attempts>=CAPACITY_SEARCH_LIMITS.attempts)return unavailable();
     request=fitOptionalTrayOccupancies({...input.request,requestId:randomUUID(),timeoutMilliseconds:remaining,excludedRouteCodes:[...excluded].sort()});
   }
   return unavailable();
