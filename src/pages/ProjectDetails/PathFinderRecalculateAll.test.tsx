@@ -79,6 +79,22 @@ describe('filtered background recalculation', () => {
 });
 
 describe('whole-project background pass', () => {
+  it.each([['complete', 'Finished'], ['cancelled', 'Stopped']] as const)(
+    'shows the server start time and a separate terminal time for a %s job', async (status, label) => {
+      vi.useFakeTimers();
+      const props = setup();
+      const startedAt = '2026-11-29T20:31:00.000Z', finishedAt = '2026-11-29T22:36:03.000Z';
+      localStorage.setItem(storageKey, id(20));
+      vi.mocked(fetchPathFinderJob).mockResolvedValueOnce({ ...makeJob('running'), startedAt, finishedAt: null })
+        .mockResolvedValue({ ...makeJob(status), startedAt, finishedAt });
+      render(<PathFinderRecalculateAll {...props} />);
+      await act(async () => {});
+      expect(screen.getByText('Started:').querySelector('time')).toHaveAttribute('dateTime', startedAt);
+      expect(screen.queryByText(`${label}:`)).not.toBeInTheDocument();
+      await act(async () => vi.advanceTimersByTimeAsync(2000));
+      expect(screen.getByText(`${label}:`).querySelector('time')).toHaveAttribute('dateTime', finishedAt);
+    },
+  );
   it('submits all cables exactly once with fresh registry and automatic output policy, without waiting for the engine', async () => {
     const props = setup(); render(<PathFinderRecalculateAll {...props} />);
     expect(submitAllPathFinderCalculations).not.toHaveBeenCalled();

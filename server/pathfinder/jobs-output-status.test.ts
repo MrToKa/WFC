@@ -14,7 +14,7 @@ beforeEach(() => vi.clearAllMocks());
 describe('read-only job output disposition', () => {
   it('joins only the requested project/job/cable, never the cable latest output from another job', async () => {
     fx.query.mockImplementation(async (sql: string, args: string[]) => {
-      if (sql.startsWith('SELECT * FROM pf_jobs')) return { rows: [row(args[1])] };
+      if (sql.startsWith('SELECT j.*')) return { rows: [row(args[1])] };
       expect(sql).toContain('d.project_id=i.project_id AND d.job_id=i.job_id AND d.cable_id=i.cable_id');
       expect(sql).toContain('WHERE i.project_id=$1 AND i.job_id=$2');
       return { rows: [item({ automatic_update_status: args[1] === id(5) ? 'refused' : 'written',
@@ -27,6 +27,19 @@ describe('read-only job output disposition', () => {
   it('keeps historical calculation items without an automatic write mandate unchanged', async () => {
     fx.query.mockResolvedValueOnce({ rows: [row(id(5))] }).mockResolvedValueOnce({ rows: [item({ automatic_update_status: null })] });
     expect((await repository().get(id(1), who, id(5))).items).toEqual([{ cableId: id(4), status: 'calculated', state: 'complete', message: 'Route found.' }]);
+  });
+  it('keeps the original preparation start time and finishes after the last automatic save', async () => {
+    const startedAt = '2026-10-26T23:59:00Z', finishedAt = '2026-10-27T00:00:05Z';
+    const job = { ...row(id(5)), run_started_at: startedAt };
+    fx.query.mockResolvedValueOnce({ rows: [job] }).mockResolvedValueOnce({ rows: [
+      item({ automatic_update_status: 'pending', automatic_update_at: finishedAt }),
+    ] });
+    expect(await repository().get(id(1), who, id(5))).toMatchObject({ startedAt, finishedAt: null });
+    fx.query.mockResolvedValueOnce({ rows: [job] }).mockResolvedValueOnce({ rows: [
+      item({ automatic_update_status: 'unchanged', automatic_update_at: finishedAt }),
+      item({ automatic_update_status: 'unchanged', automatic_update_at: '2026-10-27T00:00:03Z' }),
+    ] });
+    expect(await repository().get(id(1), who, id(5))).toMatchObject({ startedAt, finishedAt });
   });
   it('reports the current retained route independently of why this job did not save', async () => {
     fx.query.mockResolvedValueOnce({ rows: [row(id(5))] }).mockResolvedValueOnce({ rows: [

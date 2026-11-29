@@ -30,6 +30,14 @@ const isUnsavedCalculation = (item: JobItem) => item.status === 'calculated' && 
   || ['refused', 'stale', 'authority-expired', 'unknown'].includes(item.automaticUpdate.status));
 const isBlockedCalculation = (item: JobItem) =>
   ['complete', 'blocked', 'cancelled', 'failed'].includes(item.state) && item.status !== 'calculated';
+const jobDateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium', hourCycle: 'h23' });
+
+function RecalculationTime({ label, value }: { label: string; value: string | null }) {
+  if (!value) return null;
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return null;
+  return <Caption1 block>{label}: <time dateTime={date.toISOString()}>{jobDateTime.format(date)}</time></Caption1>;
+}
 
 export function backgroundCalculationCounts(job: PathFinderJob) {
   const items = job.items ?? [];
@@ -374,6 +382,12 @@ function BackgroundPass({ projectId, accountId, token, preferences, disabled, bl
           : job?.preparation ? 'Preparing background recalculation.' : job?.status === 'complete' ? 'Saving calculated routes…' : 'Recalculating cables in the background…'} />
         : job ? <Caption1 block>{job.status === 'cancelled' || (job.status === 'complete' && job.cancelRequested) ? 'Background recalculation stopped.'
           : job.status === 'complete' ? 'Background recalculation finished.' : `Background recalculation ${job.status}.`}</Caption1> : null}
+      {job && !submitting && <RecalculationTime label="Started" value={job.startedAt ?? job.createdAt} />}
+      {job && !submitting && !stopping && !running && ['complete', 'cancelled', 'failed'].includes(job.status) &&
+        <RecalculationTime
+          label={job.status === 'cancelled' || job.cancelRequested ? 'Stopped' : job.status === 'failed' ? 'Failed' : 'Finished'}
+          value={job.finishedAt === undefined ? job.updatedAt : job.finishedAt}
+        />}
       {job?.preparation && running && <div>
         <ProgressBar value={job.preparation.total ? job.preparation.prepared / job.preparation.total : undefined} />
         {job.preparation.total > 0 && <Caption1 block>{job.preparation.stage === 'reading' ? 'Read accepted routes for' : 'Verified accepted routes for'} {job.preparation.prepared} of {job.preparation.total} cables.</Caption1>}

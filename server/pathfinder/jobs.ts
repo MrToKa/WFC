@@ -315,7 +315,10 @@ export function createPathFinderJobs(pool:Pool,registry:PathFinderRepository) {
     },
     async get(projectId:string,who:JobPrincipal,jobId:string) {
       return principalTransaction(pool,projectId,who,async client => {
-        const row = (await client.query<Row>('SELECT * FROM pf_jobs WHERE project_id=$1 AND id=$2',[projectId,jobId])).rows[0];
+        const row = (await client.query<Row>(`SELECT j.*, COALESCE(b.created_at, j.created_at) AS run_started_at
+          FROM pf_jobs j LEFT JOIN pf_bulk_preparations b ON b.id=j.id AND b.project_id=j.project_id
+            AND b.request_sha256=j.bulk_submission_sha256
+          WHERE j.project_id=$1 AND j.id=$2`,[projectId,jobId])).rows[0];
         if (!row) {
           const preparation=await readPendingPreparation(client,projectId,who.userId,jobId);
           if (preparation) return preparation;
@@ -323,6 +326,7 @@ export function createPathFinderJobs(pool:Pool,registry:PathFinderRepository) {
         }
         const items = await client.query<Row>(`/* job-output-items */ SELECT i.cable_id,i.state,i.status,i.message,p.id AS proposal_id,
           COALESCE(d.status,CASE WHEN a.reason_code IS NOT NULL THEN 'review-required' END) AS automatic_update_status,
+          d.updated_at AS automatic_update_at,
           d.receipt_id AS automatic_update_receipt,CASE WHEN d.status IS NOT NULL THEN d.reason_code ELSE a.reason_code END AS automatic_update_reason,
           CASE WHEN c.id IS NULL OR d.status IN ('pending','running','written','already-written','unchanged') THEN NULL
             WHEN NULLIF(btrim(c.routing),'') IS NULL THEN 'none'
@@ -335,7 +339,14 @@ export function createPathFinderJobs(pool:Pool,registry:PathFinderRepository) {
           LEFT JOIN cables c ON i.status='calculated' AND c.project_id=i.project_id AND c.id=i.cable_id
           LEFT JOIN pf_cable_routing_controls rc ON rc.project_id=c.project_id AND rc.cable_id=c.id
           WHERE i.project_id=$1 AND i.job_id=$2 ORDER BY i.cable_id`,[projectId,jobId]);
-        return {...jobDto(row),items:items.rows.map(item => {
+        const terminal = ['complete','cancelled','failed'].includes(row.state);
+        const writesPending = items.rows.some(item => ['pending','running'].includes(item.automatic_update_status)
+          || (item.automatic_update_status === 'unknown' && !row.cancel_requested));
+        const finishedAt = terminal && !writesPending
+          ? items.rows.reduce<Date | string>((latest, item) => item.automatic_update_at &&
+              new Date(item.automatic_update_at).getTime() > new Date(latest).getTime() ? item.automatic_update_at : latest, row.updated_at)
+          : null;
+        return {...jobDto(row),startedAt:row.run_started_at ?? row.created_at,finishedAt,items:items.rows.map(item => {
           const value = {cableId:item.cable_id,status:item.status,state:item.state,message:item.message,
             ...(item.proposal_id ? {proposalId:z.string().uuid().parse(item.proposal_id)} : {}),
             ...(item.retained_route ? {retainedRoute:retainedCableRouteSchema.parse(item.retained_route)} : {})};
