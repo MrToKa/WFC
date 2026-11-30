@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Button, Field, Textarea } from '@fluentui/react-components';
 import { request } from '@/api/http';
+import { CableCatalogResearch } from './Materials/CableCatalogResearch';
 
 export type AssistantCatalog = {
   endpoint: string;
@@ -8,11 +9,22 @@ export type AssistantCatalog = {
   onCreated: () => void;
 };
 
-export function PageAssistant({ token, page, catalog }: {
+type PageAssistantProps = {
   token: string;
   page: string;
   catalog?: AssistantCatalog;
-}) {
+};
+export function PageAssistant(props: PageAssistantProps) {
+  if (props.catalog?.endpoint === 'cable-types') {
+    return <>
+      <CableCatalogResearch token={props.token} onSaved={props.catalog.onCreated} />
+      <details><summary>Other questions</summary><PageAssistantForm token={props.token} page={props.page} /></details>
+    </>;
+  }
+  return <PageAssistantForm {...props} />;
+}
+
+function PageAssistantForm({ token, page, catalog }: PageAssistantProps) {
   const [prompt, setPrompt] = useState('');
   const [answer, setAnswer] = useState('');
   const [error, setError] = useState('');

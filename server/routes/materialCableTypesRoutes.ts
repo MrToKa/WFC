@@ -1,3 +1,4 @@
+import { registerCableResearch } from '../assistant/cableResearch.js';
 import {
   materialIdentityPredicate,
   materialIdentityConflict,
@@ -90,6 +91,87 @@ const selectMaterialCableTypesQuery = `
 
 const materialCableTypesRouter = Router();
 
+async function insertMaterialCableType(
+  client: Pick<typeof pool, 'query'>,
+  data: z.infer<typeof createMaterialCableTypeSchema>,
+) {
+  const {
+    name,
+    purpose,
+    material,
+    description,
+    manufacturer,
+    partNo,
+    remarks,
+    diameterMm,
+    weightKgPerM,
+    unitPrice,
+    minimumOrderQuantity,
+    orderMeasurement,
+    packaging,
+    source,
+  } = data;
+  return client.query<MaterialCableTypeRow>(
+    `
+      INSERT INTO material_cable_types (
+        id,
+        name,
+        purpose,
+        material,
+        description,
+        manufacturer,
+        part_no,
+        remarks,
+        diameter_mm,
+        weight_kg_per_m
+        ,unit_price
+        ,minimum_order_quantity
+        ,order_measurement
+        ,packaging
+        ,source
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+      RETURNING
+        id,
+        name,
+        purpose,
+        material,
+        description,
+        manufacturer,
+        part_no,
+        remarks,
+        diameter_mm,
+        weight_kg_per_m,
+        unit_price,
+        minimum_order_quantity,
+        order_measurement,
+        packaging,
+        source,
+        created_at,
+        updated_at;
+    `,
+    [
+      randomUUID(),
+      name.trim(),
+      normalizeOptionalString(purpose ?? null),
+      normalizeOptionalString(material ?? null),
+      normalizeOptionalString(description ?? null),
+      normalizeOptionalString(manufacturer ?? null),
+      normalizeOptionalString(partNo ?? null),
+      normalizeOptionalString(remarks ?? null),
+      diameterMm ?? null,
+      weightKgPerM ?? null,
+      unitPrice ?? 0,
+      minimumOrderQuantity ?? 1,
+      orderMeasurement ?? 'meters',
+      packaging ?? 'm',
+      normalizeOptionalString(source ?? null),
+    ],
+  );
+}
+
+registerCableResearch(materialCableTypesRouter, insertMaterialCableType);
+
 materialCableTypesRouter.get('/', async (_req: Request, res: Response): Promise<void> => {
   try {
     const result = await pool.query<MaterialCableTypeRow>(
@@ -118,82 +200,8 @@ materialCableTypesRouter.post(
       return;
     }
 
-    const {
-      name,
-      purpose,
-      material,
-      description,
-      manufacturer,
-      partNo,
-      remarks,
-      diameterMm,
-      weightKgPerM,
-      unitPrice,
-      minimumOrderQuantity,
-      orderMeasurement,
-      packaging,
-      source,
-    } = parseResult.data;
-
     try {
-      const result = await pool.query<MaterialCableTypeRow>(
-        `
-          INSERT INTO material_cable_types (
-            id,
-            name,
-            purpose,
-            material,
-            description,
-            manufacturer,
-            part_no,
-            remarks,
-            diameter_mm,
-            weight_kg_per_m
-            ,unit_price
-            ,minimum_order_quantity
-            ,order_measurement
-            ,packaging
-            ,source
-          )
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
-          RETURNING
-            id,
-            name,
-            purpose,
-            material,
-            description,
-            manufacturer,
-            part_no,
-            remarks,
-            diameter_mm,
-            weight_kg_per_m,
-            unit_price,
-            minimum_order_quantity,
-            order_measurement,
-            packaging,
-            source,
-            created_at,
-            updated_at;
-        `,
-        [
-          randomUUID(),
-          name.trim(),
-          normalizeOptionalString(purpose ?? null),
-          normalizeOptionalString(material ?? null),
-          normalizeOptionalString(description ?? null),
-          normalizeOptionalString(manufacturer ?? null),
-          normalizeOptionalString(partNo ?? null),
-          normalizeOptionalString(remarks ?? null),
-          diameterMm ?? null,
-          weightKgPerM ?? null,
-          unitPrice ?? 0,
-          minimumOrderQuantity ?? 1,
-          orderMeasurement ?? 'meters',
-          packaging ?? 'm',
-          normalizeOptionalString(source ?? null),
-        ],
-      );
-
+      const result = await insertMaterialCableType(pool, parseResult.data);
       res.status(201).json({ cableType: mapMaterialCableTypeRow(result.rows[0]) });
     } catch (error) {
       if (isMaterialIdentityConflict(error)) {

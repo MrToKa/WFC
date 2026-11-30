@@ -11,7 +11,7 @@ export async function requestPageAssistant(owner: string, prompt: string, page: 
   try {
     const secret = (await readFile('/run/secrets/assistant-token', 'utf8')).trim();
     const { status, result } = await analyzeForAccount(owner,
-      new URL('/page-request', worker), secret, { prompt, page, catalog }, 120000,
+      new URL('/page-request', worker), secret, { prompt, page, catalog }, catalog === 'cable-types' ? 200000 : 120000,
     );
     if (status === 429) {
       throw new PathFinderError('ASSISTANT_BUSY', 429, 'Assistant is busy. Try again shortly.');

@@ -130,14 +130,25 @@ function validateInput(input, schema) {
         && (content.detail === undefined || ['auto', 'low', 'high'].includes(content.detail)))));
 }
 
-function parseOutput(output) {
+function parseOutput(output, webSearch) {
   if (!Array.isArray(output)) throw new OpenAIAdapterError('OPENAI_RESPONSE_INVALID');
   const texts = [];
+  const sources = new Set();
   let messages = 0;
   let incomplete = false;
   for (const item of output) {
     if (!object(item)) throw new OpenAIAdapterError('OPENAI_RESPONSE_INVALID');
     if (item.type === 'reasoning') continue;
+    if (webSearch && item.type === 'message' && item.role === 'assistant' && item.phase === 'commentary') continue;
+    if (webSearch && item.type === 'web_search_call') {
+      if (item.status === 'completed') {
+        for (const source of item.action?.sources ?? []) {
+          if (typeof source.url === 'string') sources.add(source.url);
+        }
+        if (item.action?.type === 'open_page' && typeof item.action.url === 'string') sources.add(item.action.url);
+      }
+      continue;
+    }
     if (item.type !== 'message' || item.role !== 'assistant' || !Array.isArray(item.content)) throw new OpenAIAdapterError('OPENAI_UNEXPECTED_OUTPUT');
     messages++;
     if (item.status !== undefined && item.status !== 'completed') incomplete = true;
@@ -145,6 +156,11 @@ function parseOutput(output) {
       if (content?.type === 'refusal') throw new OpenAIAdapterError('OPENAI_REFUSAL');
       if (content?.type !== 'output_text' || typeof content.text !== 'string') throw new OpenAIAdapterError('OPENAI_UNEXPECTED_OUTPUT');
       texts.push(content.text);
+      if (webSearch) {
+        for (const citation of content.annotations ?? []) {
+          if (citation.type === 'url_citation' && typeof citation.url === 'string') sources.add(citation.url);
+        }
+      }
     }
   }
   if (messages > 1 || texts.length > 1) throw new OpenAIAdapterError('OPENAI_MULTIPLE_OUTPUTS');
@@ -152,7 +168,7 @@ function parseOutput(output) {
   let analysis;
   try { analysis = JSON.parse(texts[0]); } catch { throw new OpenAIAdapterError('OPENAI_OUTPUT_INVALID'); }
   if (!object(analysis)) throw new OpenAIAdapterError('OPENAI_OUTPUT_INVALID');
-  return { analysis, incomplete };
+  return { analysis, incomplete, sources: [...sources] };
 }
 
 function safeUsage(usage) {
@@ -161,7 +177,7 @@ function safeUsage(usage) {
   return { inputTokens: usage.input_tokens, outputTokens: usage.output_tokens, totalTokens: usage.total_tokens };
 }
 
-function parseResponse(body, configuredModel, secret, schema) {
+function parseResponse(body, configuredModel, secret, schema, webSearch) {
   if (!object(body)) throw new OpenAIAdapterError('OPENAI_RESPONSE_INVALID');
   const value = body.model ?? configuredModel;
   const model = typeof value === 'string' && MODEL.test(value) && !value.includes(secret) ? value : null;
@@ -169,7 +185,7 @@ function parseResponse(body, configuredModel, secret, schema) {
     incompleteReason: allowed(body.incomplete_details?.reason, incompleteReasons, secret), ...providerMetadata(body.error, secret) };
   let output;
   let outputError;
-  try { output = parseOutput(body.output); } catch (error) { outputError = error; }
+  try { output = parseOutput(body.output, webSearch); } catch (error) { outputError = error; }
   let code = null;
   if (['incomplete', 'in_progress', 'queued'].includes(body.status)) code = 'OPENAI_RESPONSE_INCOMPLETE';
   else if (body.status !== 'completed') code = 'OPENAI_RESPONSE_FAILED';
@@ -188,7 +204,8 @@ function parseResponse(body, configuredModel, secret, schema) {
     }
     throw error;
   }
-  return { analysis: output.analysis, responseId: metadata.responseId, model, usage: metadata.usage };
+  return { analysis: output.analysis, ...(webSearch ? { sources: output.sources } : {}),
+    responseId: metadata.responseId, model, usage: metadata.usage };
 }
 
 function rateMetadata(response) {
@@ -222,14 +239,16 @@ export function createOpenAIAdapter({ apiKey, model, fetchImpl = globalThis.fetc
     || !boundedInteger(maxOutputTokens, 1, 128_000)
     || (reasoningEffort !== undefined && !reasoningEfforts.has(reasoningEffort))) throw new OpenAIAdapterError('OPENAI_CONFIG_INVALID');
   return Object.freeze({
-    async analyze({ input, schema, requestId = randomUUID(), signal } = {}) {
+    async analyze({ input, schema, requestId = randomUUID(), signal, webSearch = false } = {}) {
       if (typeof apiKey !== 'string' || !apiKey.trim()) throw new OpenAIAdapterError('OPENAI_KEY_REQUIRED');
       if (apiKey !== apiKey.trim() || !/^[\x21-\x7e]{1,4096}$/.test(apiKey)) throw new OpenAIAdapterError('OPENAI_KEY_INVALID');
       if (typeof model !== 'string' || !MODEL.test(model)) throw new OpenAIAdapterError('OPENAI_MODEL_REQUIRED');
       if (!safeId(requestId, apiKey) || !validateInput(input, schema)) throw new OpenAIAdapterError('OPENAI_INPUT_INVALID');
       let payload;
       try {
-        payload = JSON.stringify({ model, input, store: false, background: false, tools: [],
+        payload = JSON.stringify({ model, input, store: false, background: false,
+          ...(webSearch ? { tools: [{ type: 'web_search' }], tool_choice: 'required',
+            include: ['web_search_call.action.sources'] } : { tools: [] }),
           ...(reasoningEffort === undefined ? {} : { reasoning: { effort: reasoningEffort } }),
           max_output_tokens: maxOutputTokens, text: { format: { type: 'json_schema', name: 'wfc_document_analysis', strict: true, schema } } });
       } catch { throw new OpenAIAdapterError('OPENAI_INPUT_INVALID'); }
@@ -261,7 +280,7 @@ export function createOpenAIAdapter({ apiKey, model, fetchImpl = globalThis.fetc
           if (response.status >= 200 && response.status < 300) {
             const body = await readBounded(response, maxResponseBytes, combined);
             inFlight = false;
-            return { ...parseResponse(body, model, apiKey, schema), requestId, providerRequestId, attempts };
+            return { ...parseResponse(body, model, apiKey, schema, webSearch), requestId, providerRequestId, attempts };
           }
           inFlight = false;
           let errorBody;

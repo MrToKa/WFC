@@ -1,3 +1,5 @@
+import { researchCableTypes } from './cable-research.mjs';
+
 const materialFields = {
   type: 'string',
   purpose: 'string',
@@ -20,6 +22,8 @@ export async function answerPageRequest(adapter, { prompt, page, catalog }) {
       (catalog !== undefined && (typeof catalog !== 'string' || catalog.length > 100))) {
     throw Error('Invalid page assistant request');
   }
+
+  if (page === '/materials' && catalog === 'cable-types') return researchCableTypes(adapter, prompt);
 
   const properties = Object.fromEntries(Object.entries(materialFields).map(([key, type]) => [
     key, { type: key === 'type' ? type : [type, 'null'] },

@@ -786,6 +786,10 @@ export const Materials = () => {
             void catalogHook.reloadCableInstallationMaterials({ showSpinner: false });
             void refreshStepStatus();
           },
+        } : selectedTab === 'cableTypes' && isAdmin ? {
+          endpoint: 'cable-types',
+          label: 'Cable types',
+          onCreated: () => { void cableTypesHook.reloadCableTypes({ showSpinner: false }); },
         } : undefined}
       />
 
