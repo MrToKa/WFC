@@ -10,7 +10,7 @@ const mock = vi.hoisted(() => ({ query: vi.fn(), remove: vi.fn(), upload: vi.fn(
 vi.mock('../middleware.js', () => ({
   requireProjectEdit: (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
-vi.mock('../db.js', () => ({ pool: {} }));
+vi.mock('../db.js', () => ({ pool: { query: async () => ({ rows: [{}] }) } }));
 vi.mock('../pathfinder/transactions.js', () => ({
   transaction: (_pool: unknown, save: (client: unknown) => unknown) => save({ query: mock.query }),
 }));

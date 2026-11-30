@@ -1,3 +1,4 @@
+import { openAccountKey } from './lib/account-key.mjs';
 import { answerPageRequest } from './lib/page-request.mjs';
 import { createServer } from 'node:http';
 import { createHash, timingSafeEqual } from 'node:crypto';
@@ -12,7 +13,7 @@ import {decisionPrompt, decisionReceipt, decisionsRequest, verifyDecisions} from
 const maxDocumentBytes = 50 * 1024 * 1024;
 const maxRequestBytes = 4 * Math.ceil(maxDocumentBytes / 3) + 1024 * 1024;
 
-export function createProjectWorker({ secret, adapter, db, maxPages = 60, ceilingUsd = 10 }) {
+export function createProjectWorker({ secret, resolveAdapter = personalAdapter, db, maxPages = 60, ceilingUsd = 10 }) {
   if (secret.length < 32)
     throw Error('Configure a private assistant service token of at least 32 characters');
   db.exec(
@@ -72,7 +73,9 @@ export function createProjectWorker({ secret, adapter, db, maxPages = 60, ceilin
       res.end(JSON.stringify(body));
     };
     if (req.url === '/health' && req.method === 'GET') return reply(200, { status: 'ok' });
-    if (!['/analyze', '/answer', '/model-decisions', '/page-request'].includes(req.url) || req.method !== 'POST')
+    const personal = req.url?.startsWith('/account/');
+    const route = personal ? req.url.slice('/account'.length) : null;
+    if (!['/analyze', '/answer', '/model-decisions', '/page-request'].includes(route) || req.method !== 'POST')
       return reply(404, { error: 'Not found' });
     if (!timingSafeEqual(digest(req.headers.authorization || ''), digest('Bearer ' + secret)))
       return reply(403, { error: 'Forbidden' });
@@ -80,21 +83,28 @@ export function createProjectWorker({ secret, adapter, db, maxPages = 60, ceilin
     busy = true;
     let directory;
     let scopePrefix;
+    let reservedId;
     try {
+      let adapter;
+      try {
+        adapter = await resolveAdapter(req.headers, secret);
+      } catch {
+        return reply(403, { error: 'Personal API key unavailable.' });
+      }
       const chunks = [];
       let bytes = 0;
       for await (const chunk of req) {
         bytes += chunk.length;
-        const limit = req.url === '/page-request' ? 64 * 1024 : req.url === '/model-decisions' ? 48 * 1024 : req.url === '/answer' ? 128 * 1024 : maxRequestBytes;
+        const limit = route === '/page-request' ? 64 * 1024 : route === '/model-decisions' ? 48 * 1024 : route === '/answer' ? 128 * 1024 : maxRequestBytes;
         if (bytes > limit)
           throw Error('Assistant request exceeds the size limit.');
         chunks.push(chunk);
       }
       const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-      if (req.url === '/page-request') {
+      if (route === '/page-request') {
         return reply(200, await answerPageRequest(adapter, body));
       }
-      if (req.url === '/model-decisions') {
+      if (route === '/model-decisions') {
         const request = decisionsRequest(body);
         scopePrefix = request.project + '/' + request.job + '/';
         const id = scopePrefix + decisionReceipt(request);
@@ -111,6 +121,7 @@ export function createProjectWorker({ secret, adapter, db, maxPages = 60, ceilin
             const reservedUsd = Math.max(0.35, (5 * (Buffer.byteLength(JSON.stringify(prompt)) + 1024) + 7.5 * 8000) / 1e6);
             if (usage.estimatedUsd + reservedUsd > ceilingUsd) throw Error('Job spending limit reached');
             db.prepare('INSERT INTO attempts VALUES (?,NULL)').run(id);
+            reservedId = id;
           }
           db.exec('COMMIT');
         } catch (error) {
@@ -150,7 +161,7 @@ export function createProjectWorker({ secret, adapter, db, maxPages = 60, ceilin
       }
       const { project, job, key, ext, data, rules, instructions, name, previousInstructions, previousFindings, previousResultSummary, earlierInstructions, context } = body;
       scopePrefix = project + '/' + job + '/';
-      if (req.url === '/answer') {
+      if (route === '/answer') {
         const id = scopePrefix + 'answer';
         const prior = db.prepare('SELECT result FROM attempts WHERE id=?').get(id);
         if (prior) {
@@ -161,6 +172,7 @@ export function createProjectWorker({ secret, adapter, db, maxPages = 60, ceilin
         const priorUsage=readUsage(scopePrefix);
         if (priorUsage.unconfirmed || priorUsage.estimatedUsd + 0.75 > ceilingUsd) throw Error('Job spending limit reached');
         db.prepare('INSERT INTO attempts VALUES (?,NULL)').run(id);
+        reservedId = id;
         const response = await adapter.analyze({
           schema: {
             type: 'object', additionalProperties: false, required: ['answer'],
@@ -217,6 +229,7 @@ export function createProjectWorker({ secret, adapter, db, maxPages = 60, ceilin
         if (page.imageDataUrl)
           content.push({ type: 'input_image', image_url: page.imageDataUrl, detail: 'high' });
         db.prepare('INSERT INTO attempts VALUES (?,NULL)').run(id);
+        reservedId = id;
         const result = await adapter.analyze({
           schema: previousInstructions !== undefined ? {
             ...schema,
@@ -265,6 +278,9 @@ export function createProjectWorker({ secret, adapter, db, maxPages = 60, ceilin
       }
       reply(200, { pages, usage: readUsage(scopePrefix) });
     } catch (e) {
+      if (e instanceof AccountKeyUnavailable && reservedId) {
+        db.prepare('DELETE FROM attempts WHERE id=? AND result IS NULL').run(reservedId);
+      }
       const usage = readUsage(scopePrefix);
       reply(422, { error: String(e.code || e.message || 'Analysis failed').slice(0, 240), usage });
     } finally {
@@ -273,20 +289,37 @@ export function createProjectWorker({ secret, adapter, db, maxPages = 60, ceilin
     }
   });
 }
+class AccountKeyUnavailable extends Error {}
+
+async function personalAdapter(headers, serviceToken) {
+  const owner = headers['x-wfc-key-owner'];
+  const sealed = headers['x-wfc-sealed-key'];
+  if (typeof owner !== 'string' || typeof sealed !== 'string' || !sealed) throw Error();
+  const envelope = Buffer.from(sealed, 'base64');
+  const apiKey = await openAccountKey(owner, envelope);
+  const provider = createOpenAIAdapter({ apiKey, model: 'gpt-6.1-terra', maxAttempts: 1,
+    maxOutputTokens: 8000, timeoutMs: 180000 });
+  const check = new URL('/internal/assistant/check-key', process.env.WFC_ASSISTANT_API_URL || 'http://api:4000');
+  const fingerprint = createHash('sha256').update(envelope).digest('hex');
+  return {
+    async analyze(input) {
+      // Each page has its own paid call. Recheck before sending even in a running document job.
+      const permitted = await fetch(check, {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10000),
+        headers: { Authorization: 'Bearer ' + serviceToken, 'X-WFC-Key-Owner': owner, 'X-WFC-Key-Fingerprint': fingerprint },
+      }).catch(() => null);
+      if (permitted?.status !== 204) throw new AccountKeyUnavailable('Personal API key removed, replaced, or unavailable.');
+      return provider.analyze(input);
+    },
+  };
+}
+
 import { pathToFileURL } from 'node:url';
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const secret = (await readFile('/run/secrets/assistant-token', 'utf8')).trim();
-  const adapter = createOpenAIAdapter({
-    apiKey: (await readFile('/run/secrets/openai-api-key', 'utf8')).trim(),
-    model: 'gpt-6.1-terra',
-    maxAttempts: 1,
-    maxOutputTokens: 8000,
-    timeoutMs: 180000,
-  });
   const db = new DatabaseSync('/var/lib/wfc-ai/cache/project-jobs.sqlite');
   createProjectWorker({
     secret,
-    adapter,
     db,
     maxPages: Number(process.env.WFC_AI_MAX_PAGES || 60),
     ceilingUsd: Number(process.env.WFC_AI_JOB_USD || 10),

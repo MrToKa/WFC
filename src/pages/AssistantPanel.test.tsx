@@ -4,6 +4,8 @@ import { AssistantPanel } from './AssistantPanel';
 vi.mock('@/context/AuthContext', () => ({
   useAuth: () => ({ user: { id: 'engineer', role: 'engineer' }, token: 'session' }),
 }));
+const key = vi.hoisted(() => vi.fn().mockResolvedValue(true));
+vi.mock('@/api/accountApiKey', () => ({ accountKeyStatus: key }));
 vi.mock('./Assistant', () => ({ AssistantWorkspace: () => <textarea aria-label="draft" /> }));
 it('loads on demand and preserves a draft when collapsed and reopened', async () => {
   render(<AssistantPanel projectId="project" writable />);
@@ -43,4 +45,10 @@ it('sends a page request without a project selector', async () => {
   } finally {
     fetchMock.mockRestore();
   }
+});
+it('directs an account without a personal key to its settings and hides the composer', async () => {
+  key.mockResolvedValueOnce(false);
+  render(<AssistantPanel page="/materials" initiallyOpen />);
+  expect(await screen.findByRole('link', { name: 'Account overview' })).toHaveAttribute('href', '/account');
+  expect(screen.queryByRole('textbox')).toBeNull();
 });

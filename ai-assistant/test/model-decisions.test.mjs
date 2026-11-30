@@ -39,7 +39,7 @@ async function harness(t, response, ceilingUsd = 10) {
     secret,
     ceilingUsd,
     db,
-    adapter: {
+    resolveAdapter: () => ({
       async analyze(prompt) {
         calls.push(prompt);
         const result = response(prompt);
@@ -48,7 +48,7 @@ async function harness(t, response, ceilingUsd = 10) {
           usage: { inputTokens: 4000, outputTokens: 100, totalTokens: 4100 },
         };
       },
-    },
+    }),
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -60,7 +60,7 @@ async function harness(t, response, ceilingUsd = 10) {
   return {
     calls,
     send: async (body, token = secret, url = '/model-decisions') =>
-      fetch('http://127.0.0.1:' + server.address().port + url, {
+      fetch('http://127.0.0.1:' + server.address().port + '/account' + url, {
         method: 'POST',
         headers: { authorization: 'Bearer ' + token },
         body: JSON.stringify(body),

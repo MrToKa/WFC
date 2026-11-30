@@ -18,6 +18,8 @@ import { materialComponentsRouter, materialTrayCadRouter } from './materialCad/r
 import { cadDesignEnabled } from './cadDesign/configuration.js';
 import { projectsRouter } from './routes/projectsRoutes.js';
 import { templateFilesRouter } from './routes/templateFilesRoutes.js';
+import { checkAssistantKey } from './assistant/keyLease.js';
+import { accountApiKeyRouter } from './routes/accountApiKey.js';
 import { userRouter } from './routes/userRoutes.js';
 import { authenticate, requireAdmin, requireCatalogAccess } from './middleware.js';
 import { createViewerSessionRouter } from './routes/viewerSessionRoutes.js';
@@ -130,6 +132,8 @@ export const createApp = (): Express => {
     },
     pathFinderBodyLimit(16 * 1024 * 1024), express.json({ limit: '16mb' }),
   );
+  app.post('/internal/assistant/check-key', checkAssistantKey);
+  app.use('/api/users/me/openai-key', accountApiKeyRouter);
   app.use(express.json());
 
   app.get('/health', (_req: Request, res: Response) => {

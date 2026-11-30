@@ -14,6 +14,7 @@ import {
 import { useNavigate } from 'react-router-dom';
 import { ApiError } from '@/api/client';
 import { useAuth } from '@/context/AuthContext';
+import { AccountApiKey } from './AccountApiKey';
 import { parseFormErrors } from './formErrors';
 
 const useStyles = makeStyles({
@@ -89,7 +90,7 @@ const formatDateTime = (value: string): string =>
 export const Account = () => {
   const styles = useStyles();
   const navigate = useNavigate();
-  const { user, updateProfile, deleteAccount } = useAuth();
+  const { user, token, updateProfile, deleteAccount } = useAuth();
 
   const [values, setValues] = useState<FormState>({
     email: user?.email ?? '',
@@ -312,6 +313,8 @@ export const Account = () => {
           </Button>
         </div>
       </form>
+
+      {token && <AccountApiKey key={user.id} token={token} className={styles.form} />}
 
       <div className={styles.section} aria-label="Danger zone">
         <Title3 as="h4">Danger zone</Title3>

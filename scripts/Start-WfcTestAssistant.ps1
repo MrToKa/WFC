@@ -3,12 +3,18 @@ param([string]$TestRoot = 'D:\WFC-Test', [switch]$AppOnly)
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $secretDir = Join-Path $env:LOCALAPPDATA 'WFC-AI\Secrets'
-if (-not $env:WFC_OPENAI_KEY_FILE) { $env:WFC_OPENAI_KEY_FILE = Join-Path $secretDir 'openai-api-key' }
-if (-not (Test-Path -LiteralPath $env:WFC_OPENAI_KEY_FILE -PathType Leaf)) { throw 'Configure the project API key using Set-WfcOpenAIKey.ps1.' }
+if (-not $env:WFC_ACCOUNT_KEY_FILE) {
+  $env:WFC_ACCOUNT_KEY_FILE = & (Join-Path $repo 'scripts/Initialize-WfcAccountKey.ps1')
+}
 $env:WFC_ASSISTANT_SOURCE = $repo.Replace('\','/')
 $env:WFC_ASSISTANT_IMAGE_TAG = (git -C $repo rev-parse --short HEAD).Trim()
 if ($LASTEXITCODE -ne 0) { throw 'Cannot identify the WFC build revision.' }
-$env:WFC_ASSISTANT_TOKEN_FILE = Join-Path (Split-Path $env:WFC_OPENAI_KEY_FILE) 'assistant-service-token'
+if (-not $env:WFC_ASSISTANT_TOKEN_FILE) {
+  $env:WFC_ASSISTANT_TOKEN_FILE = Join-Path $secretDir 'assistant-service-token'
+  if (!(Test-Path -LiteralPath $env:WFC_ASSISTANT_TOKEN_FILE)) {
+    $env:WFC_ASSISTANT_TOKEN_FILE = Join-Path (Split-Path $env:WFC_ACCOUNT_KEY_FILE) 'assistant-service-token'
+  }
+}
 if (-not (Test-Path -LiteralPath $env:WFC_ASSISTANT_TOKEN_FILE)) {
   if ($AppOnly) { throw 'Cannot update only the app: the existing assistant service token file is missing.' }
   $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
@@ -27,7 +33,7 @@ if (-not $files -or -not ($files | Where-Object { (Split-Path $_ -Leaf) -eq 'com
 $compose = @('compose','--project-name','wfc-test-app','--project-directory',$TestRoot)
 foreach ($file in $files) {
   $file = $file.Trim()
-  if ((Split-Path $file -Leaf) -in @('compose.project-assistant.test.yml','compose.github-main-20261117.yml','compose.github-main-20261117.rollback.yml')) { continue }
+  if ((Split-Path $file -Leaf) -in @('compose.project-assistant.test.yml','compose.account-key.api.yml','compose.github-main-20261117.yml','compose.github-main-20261117.rollback.yml')) { continue }
   if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Current deployment file missing: $file" }
   if ((Split-Path $file -Leaf) -in @('compose.deploy.yml','compose.rollback.yml') -and
       (Select-String -LiteralPath $file -Pattern 'environment:\s*!override.*WFC_AI_BASELINE_' -Quiet)) { continue }

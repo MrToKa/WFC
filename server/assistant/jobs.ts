@@ -15,7 +15,7 @@ import {
 import { readPreparedNamedEndpointMatches } from '../pathfinder/automaticEndpointCandidates.js';
 import { normalizeLocation } from '../pathfinder/matching.js';
 import { transaction } from '../pathfinder/transactions.js';
-import { analyzeDocument } from './workerTransport.js';
+import { analyzeForAccount, keyRequired } from './accountTransport.js';
 import {
   findingSchema,
   type AssistantFile,
@@ -75,6 +75,7 @@ const meteredUsage = z.object({
 
 async function answerFromResults(
   c: PoolClient,
+  owner: string,
   project: string,
   job: string,
   previous: string,
@@ -155,7 +156,7 @@ async function answerFromResults(
     })),
   };
   const secret = (await readFile('/run/secrets/assistant-token', 'utf8')).trim();
-  const response = await analyzeDocument(
+  const response = await analyzeForAccount(owner,
     new URL('/answer', process.env.WFC_ASSISTANT_URL),
     secret,
     {
@@ -430,6 +431,8 @@ export function startAssistantJobs() {
         [job.author, job.project_id],
       );
       if (!allowed.rowCount) throw Error('Project permission revoked');
+      const key = await c.query('SELECT 1 FROM account_openai_keys WHERE user_id = $1', [job.author]);
+      if (!key.rowCount) throw Error(keyRequired);
       const grant = job.workflow_grant
         ? z
             .object({
@@ -454,7 +457,7 @@ export function startAssistantJobs() {
       if (job.status !== 'review')
         await c.query("UPDATE assistant_jobs SET status='running' WHERE id=$1", [job.id]);
       if (job.follow_up_mode === 'results') {
-        await answerFromResults(c, job.project_id, job.id, job.previous_job_id, job.instructions);
+        await answerFromResults(c, job.author, job.project_id, job.id, job.previous_job_id, job.instructions);
         return;
       }
       const files = job.files as AssistantFile[];
@@ -500,7 +503,7 @@ export function startAssistantJobs() {
               )
             ).rows.map(({ instructions }) => instructions.slice(0, 2000))
           : undefined;
-        const { status, result } = await analyzeDocument(
+        const { status, result } = await analyzeForAccount(job.author,
           new URL('/analyze', process.env.WFC_ASSISTANT_URL),
           secret,
           {

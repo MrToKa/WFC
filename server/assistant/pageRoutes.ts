@@ -2,11 +2,12 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { authenticate, loadCurrentUserRole } from '../middleware.js';
 import { PathFinderError } from '../pathfinder/errors.js';
+import { requireAssistantKey } from './accountTransport.js';
 import { pagePrompt, requestPageAssistant } from './pageRequest.js';
 
 export const pageAssistantRouter = Router();
 
-pageAssistantRouter.post('/page', authenticate, loadCurrentUserRole, async (req, res) => {
+pageAssistantRouter.post('/page', authenticate, loadCurrentUserRole, requireAssistantKey, async (req, res) => {
   const parsed = z.object({
     prompt: pagePrompt,
     page: z.string().regex(/^[/a-zA-Z0-9-]+$/).max(100),
@@ -16,7 +17,7 @@ pageAssistantRouter.post('/page', authenticate, loadCurrentUserRole, async (req,
     return;
   }
   try {
-    const { answer } = await requestPageAssistant(parsed.data.prompt, parsed.data.page);
+    const { answer } = await requestPageAssistant(req.userId!, parsed.data.prompt, parsed.data.page);
     res.set('Cache-Control', 'no-store').json({ answer });
   } catch (error) {
     if (!(error instanceof PathFinderError)) throw error;

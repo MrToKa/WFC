@@ -6,6 +6,7 @@ import { PathFinderError } from '../pathfinder/errors.js';
 import { withMaterialTransaction } from '../services/materialAuditPool.js';
 import { materialIdentityConflict, isMaterialIdentityConflict } from '../utils/materialIdentity.js';
 import { createMaterialTrayInstallationMaterialSchema } from '../validators.js';
+import { requireAssistantKey } from './accountTransport.js';
 import { pagePrompt, requestPageAssistant } from './pageRequest.js';
 
 type MaterialInput = z.infer<typeof createMaterialTrayInstallationMaterialSchema>;
@@ -26,7 +27,7 @@ export function registerMaterialAssistant(
   catalog: string,
   insert: (client: PoolClient, data: MaterialInput) => Promise<unknown>,
 ) {
-  router.post('/assistant', authenticate, requireAdmin, async (req, res) => {
+  router.post('/assistant', authenticate, requireAdmin, requireAssistantKey, async (req, res) => {
     const parsed = requestSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Invalid assistant request.' });
@@ -34,7 +35,7 @@ export function registerMaterialAssistant(
     }
 
     try {
-      const output = await requestPageAssistant(parsed.data.prompt, '/materials', catalog);
+      const output = await requestPageAssistant(req.userId!, parsed.data.prompt, '/materials', catalog);
       const batch = materialBatch(parsed.data.prompt).safeParse(output.materials);
       if (!batch.success) {
         const issue = batch.error.issues[0];

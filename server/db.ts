@@ -32,6 +32,13 @@ export async function initializeDatabase(): Promise<void> {
   `);
 
   await pool.query(`
+    CREATE TABLE IF NOT EXISTS account_openai_keys (
+      user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      sealed_key BYTEA NOT NULL
+    );
+  `);
+
+  await pool.query(`
     ALTER TABLE users
     ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT FALSE;
   `);

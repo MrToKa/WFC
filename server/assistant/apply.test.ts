@@ -94,6 +94,7 @@ afterAll(
 );
 beforeEach(() => {
   vi.clearAllMocks();
+  seams.preflight.mockResolvedValue({ rows: [{}] });
   receipt = {};
   admin = true;
   seams.checkModel.mockResolvedValue(scope);
@@ -305,7 +306,7 @@ it('records the provider decision and requires agreement with the local object o
   expect((await recheck(true)).status).toBe(422);
   expect((await individual()).status).toBe(409);
   expect(await (await recheck(false)).json()).toMatchObject({ review: 1, assigned: 0 });
-  seams.provider.mockImplementation(async (_pid, _job, _scope, candidates) => {
+  seams.provider.mockImplementation(async (_owner, _pid, _job, _scope, candidates) => {
     expect((await individual()).status).toBe(409);
     return { decisions: new Map([[candidates[0].id, { objectId: 24, reason: 'Conflicting candidate' }]]), requestUsage: { tokens: 612, estimatedUsd: 0.0033 } };
   });
@@ -314,7 +315,7 @@ it('records the provider decision and requires agreement with the local object o
   expect(await (await recheck(false)).json()).toMatchObject({ review: 1, assigned: 0 });
   expect(seams.bind).not.toHaveBeenCalled();
   seams.provider.mockImplementation(
-    async (_pid, _job, _scope, candidates) =>
+    async (_owner, _pid, _job, _scope, candidates) =>
       ({ decisions: new Map([[candidates[0].id, { objectId: 31, reason: 'Confirmed visible instrument' }]]), requestUsage: { tokens: 612, estimatedUsd: 0.0033 } }),
   );
   seams.bind.mockRejectedValueOnce(

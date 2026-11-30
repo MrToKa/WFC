@@ -18,7 +18,7 @@ test('separate project instructions, replay, scope and unknown outcomes', async 
       };
     },
   };
-  const server = createProjectWorker({ secret, adapter, db, maxPages: 2 });
+  const server = createProjectWorker({ secret, resolveAdapter: () => adapter, db, maxPages: 2 });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(
@@ -42,7 +42,7 @@ test('separate project instructions, replay, scope and unknown outcomes', async 
     instructions: 'Check pump',
   };
   const send = async (patch = {}, token = secret) =>
-    fetch('http://127.0.0.1:' + server.address().port + '/analyze', {
+    fetch('http://127.0.0.1:' + server.address().port + '/account/analyze', {
       method: 'POST',
       headers: { authorization: 'Bearer ' + token },
       body: JSON.stringify({ ...body, ...patch }),
@@ -73,7 +73,7 @@ test('separate project instructions, replay, scope and unknown outcomes', async 
   assert.match(followUp, /Check all equipment/);
   assert.match(followUp, /Cabinet-1/);
   assert.doesNotMatch(followUp, /Other-page/);
-  const ask = () => fetch('http://127.0.0.1:' + server.address().port + '/answer', {
+  const ask = () => fetch('http://127.0.0.1:' + server.address().port + '/account/answer', {
     method: 'POST',
     headers: { authorization: 'Bearer ' + secret },
     body: JSON.stringify({ project: 'A', job: 'question', instructions: 'Why manual review?',

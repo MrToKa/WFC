@@ -1,0 +1,14 @@
+# Restore overlay for older Compose files with the service name api.
+services:
+  api:
+    environment:
+      WFC_ACCOUNT_KEY_FILE: /run/secrets/wfc-account-key
+    secrets: [wfc-account-key]
+  project-assistant:
+    environment:
+      WFC_ACCOUNT_KEY_FILE: /run/secrets/wfc-account-key
+      WFC_ASSISTANT_API_URL: http://api:4000
+    secrets: !override [assistant-token, wfc-account-key]
+secrets:
+  wfc-account-key:
+    file: ${WFC_ACCOUNT_KEY_FILE:?Set the path to the private account encryption key}

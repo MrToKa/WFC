@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   insert: vi.fn(),
 }));
 
+vi.mock('../db.js', () => ({ pool: { query: async () => ({ rows: [{}] }) } }));
 vi.mock('../middleware.js', () => ({
   authenticate: (req: express.Request, _res: express.Response, next: express.NextFunction) => {
     req.userId = 'catalog-admin';
@@ -60,7 +61,7 @@ describe('material assistant', () => {
     const response = await send();
     expect(response.status).toBe(201);
     expect(await response.json()).toMatchObject({ created: 1 });
-    expect(mocks.ask).toHaveBeenCalledWith('Add A2 washer, part 123', '/materials', 'Instrument installation material');
+    expect(mocks.ask).toHaveBeenCalledWith('catalog-admin', 'Add A2 washer, part 123', '/materials', 'Instrument installation material');
     expect(mocks.insert).toHaveBeenCalledWith(expect.anything(), { type: 'A2 washer', partNo: '123' });
   });
 

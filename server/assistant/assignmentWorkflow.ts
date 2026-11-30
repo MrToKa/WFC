@@ -393,6 +393,7 @@ export async function runLocalAssignment(
       );
     await assertCurrentAuthority();
     const reviewResult = await requestModelDecisions(
+      who.userId,
       pid,
       jobId,
       currentScope,

@@ -5,6 +5,7 @@ import {
   AccordionHeader,
   Spinner,
 } from '@fluentui/react-components';
+import { AssistantKeyGate } from './AssistantKeyGate';
 import { PageAssistant, type AssistantCatalog } from './PageAssistant';
 import { useAuth } from '@/context/AuthContext';
 import { canReadCatalogs } from '@/utils/permissions';
@@ -50,24 +51,26 @@ export function AssistantPanel({
         <AccordionHeader button={{ "aria-controls": "project-assistant-chat" }}>Assistant</AccordionHeader>
         <div id="project-assistant-chat" hidden={chat !== 'open'}>
           {chat !== 'initial' && (
-            <Suspense fallback={<Spinner size="small" label="Зареждане на разговора" />}>
-              {projectId ? (
-                <Workspace
-                  key={JSON.stringify([projectId, user.id, token])}
-                  projectId={projectId}
-                  token={token}
-                  writable={writable}
-                  admin={Boolean(user.isAdmin)}
-                />
-              ) : (
-                <PageAssistant
-                  key={JSON.stringify([user.id, token, page, catalog?.endpoint])}
-                  token={token}
-                  page={page}
-                  catalog={user.isAdmin ? catalog : undefined}
-                />
-              )}
-            </Suspense>
+            <AssistantKeyGate key={JSON.stringify([user.id, token])} token={token}>
+              <Suspense fallback={<Spinner size="small" label="Зареждане на разговора" />}>
+                {projectId ? (
+                  <Workspace
+                    key={JSON.stringify([projectId, user.id, token])}
+                    projectId={projectId}
+                    token={token}
+                    writable={writable}
+                    admin={Boolean(user.isAdmin)}
+                  />
+                ) : (
+                  <PageAssistant
+                    key={JSON.stringify([user.id, token, page, catalog?.endpoint])}
+                    token={token}
+                    page={page}
+                    catalog={user.isAdmin ? catalog : undefined}
+                  />
+                )}
+              </Suspense>
+            </AssistantKeyGate>
           )}
         </div>
       </AccordionItem>

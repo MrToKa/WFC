@@ -17,7 +17,19 @@ Use the actual paths for the files you give the agent. Preparation prints the co
 
 The snapshot script runs under the local Docker operator's existing access to the GVL244 test backend on port 5181. The database enforces a repeatable-read, read-only transaction. The snapshot contains the actual From/To rows, registry, binding status and current model context. The CLI verifies the project's ID and the full inventory before accepting it. Refresh this snapshot when WFC changes. The separate optional `compose.ai.wfc-read.yml` overlay supports the bounded WFC HTTP read client using a current user's token file; it does not confer future binding permissions.
 
-## Stage 2 and the project key
+## Personal OpenAI keys in Account overview
+
+Serve the account page and API over HTTPS or loopback. Each signed-in user can save, replace or delete their personal key in **Account overview → Assistant API key**. New Assistant calls use the caller's saved key, including background work for that account. Users without a personal key cannot use Assistant. Removing a key deletes the live WFC copy. In-flight requests can finish. Revoke the key at OpenAI if it must stop working everywhere.
+
+Rebuild the API, web and project-assistant images together. The test Assistant launcher provisions the encryption secret. For other Windows deployments run the following once per deployment host and reuse the same file for subsequent updates.
+
+```powershell
+$env:WFC_ACCOUNT_KEY_FILE = & .\scripts\Initialize-WfcAccountKey.ps1
+```
+
+The project Assistant Compose files mount the encryption key read-only in the API and worker. For an existing restored stack using a separate Compose definition, add `-f compose.account-key.api.yml` and rebuild the API, web and worker from this revision. For non-Docker services configure `WFC_ACCOUNT_KEY_FILE` in both processes. The file contains a base64-encoded random 32-byte key. Keep a protected recovery copy separate from database backups. Restore the original key when restoring the database. Replacing it requires re-entering personal keys.
+
+## Stage 2 and the standalone CLI key
 
 Create an OpenAI project API key in the platform and enter it locally in the masked prompt. The setup script stores it in a Windows file accessible to the current account. The analysis wrapper mounts it as a Docker secret for that one job. Calling the setup script alone makes no request.
 

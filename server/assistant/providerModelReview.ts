@@ -8,7 +8,7 @@ import type { EndpointCurrentScope } from '../../shared/pathfinderEndpointBindin
 import { pool } from '../db.js';
 import { PathFinderError } from '../pathfinder/errors.js';
 import { endpointBindingHash } from '../pathfinder/endpointBindingRepository.js';
-import { analyzeDocument } from './workerTransport.js';
+import { analyzeForAccount } from './accountTransport.js';
 
 type Decision = { objectId: number | null; reason: string };
 type Candidate = {
@@ -47,6 +47,7 @@ const receipt = z.object({
 const upper = (value: string) => value.normalize('NFC').trim().toUpperCase();
 
 export async function requestModelDecisions(
+  owner: string,
   pid: string,
   jobId: string,
   scope: EndpointCurrentScope,
@@ -161,7 +162,7 @@ export async function requestModelDecisions(
   items.sort((a, b) => a.id.localeCompare(b.id));
   async function review(batch: Item[]) {
     await assertCurrentAuthority?.();
-    const { status, result } = await analyzeDocument(endpoint, secret, envelope(batch));
+    const { status, result } = await analyzeForAccount(owner, endpoint, secret, envelope(batch));
     if (status !== 200) {
       const failure = z.object({ error: z.string().max(240) }).safeParse(result);
       throw new PathFinderError(

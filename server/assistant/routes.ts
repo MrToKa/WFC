@@ -18,11 +18,13 @@ import {
 import { getObjectStream, getProjectBucket } from '../services/objectStorageService.js';
 
 import { applySavedProposal, runLocalAssignment } from './assignmentWorkflow.js';
+import { requireAssistantKey } from './accountTransport.js';
 import { requireProjectEdit } from '../middleware.js';
 export const assistantRouter = Router({ mergeParams: true });
 assistantRouter.use((req, res, next) =>
   req.method === 'GET' || req.method === 'HEAD' ? next() : requireProjectEdit(req, res, next),
 );
+assistantRouter.use(requireAssistantKey);
 const conflict = (message: string): never => {
   throw new PathFinderError('ASSISTANT_CONFLICT', 409, message);
 };

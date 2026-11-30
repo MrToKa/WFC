@@ -17,7 +17,7 @@ vi.mock('../pathfinder/endpointBindingRepository.js', () => ({
   endpointBindingTransaction: seams.auth,
 }));
 vi.mock('./assignmentWorkflow.js', () => ({ runLocalAssignment: seams.model }));
-vi.mock('./workerTransport.js', () => ({ analyzeDocument: seams.document }));
+vi.mock('./accountTransport.js', () => ({ analyzeForAccount: seams.document, keyRequired: 'Key required' }));
 vi.mock('../services/objectStorageService.js', () => ({
   getObjectStream: async () => Readable.from('PDF'),
   getProjectBucket: () => 'project',
@@ -60,6 +60,7 @@ it('follows an opted-in upload from document observations through verified model
     seams.query.mockImplementation(async (sql: string, args: unknown[]) => {
       if (sql.includes('pg_try_advisory_lock')) return { rows: [{ ok: true }] };
       if (sql.startsWith('SELECT * FROM assistant_jobs')) return { rows: [job] };
+      if (sql.includes('FROM account_openai_keys')) return { rowCount: 1 };
       if (sql.includes('FROM users u')) return { rowCount: 1 };
       if (sql.includes('observations=observations')) {
         saved.push(...JSON.parse(String(args[1])));
@@ -105,6 +106,7 @@ it('follows an opted-in upload from document observations through verified model
     tick();
     await vi.waitFor(() => expect(seams.release).toHaveBeenCalledTimes(2));
     expect(seams.document).toHaveBeenCalledTimes(1);
+    expect(seams.document.mock.calls[0][0]).toBe(job.author);
     expect(seams.model).toHaveBeenCalledWith(
       job.project_id,
       job.id,
