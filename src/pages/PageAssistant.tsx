@@ -45,7 +45,7 @@ export function PageAssistant({ token, page, catalog }: {
 
   return (
     <form onSubmit={submit}>
-      <Field label="Message to AI Assistant"
+      <Field label="Message to Assistant"
         hint={catalog ? `Requests to add items are saved directly to ${catalog.label}.` : undefined}>
         <Textarea value={prompt} onChange={(_, data) => setPrompt(data.value)} maxLength={12000} disabled={busy} />
       </Field>

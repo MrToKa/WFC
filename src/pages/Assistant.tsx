@@ -459,13 +459,13 @@ export function AssistantWorkspace({ projectId, token, admin, writable }: Props)
           <span>Активен 3D модел · {state?.modelVersionId ?? 'Няма избрана версия'}</span>
           <div><Button disabled={busy} onClick={startNewChat}>Нов чат</Button></div>
           {thread.length > 0 && (
-            <section aria-label="Разговор с AI Assistant" style={{ display: 'grid', gap: 12 }}>
-              <Subtitle2>Разговор с AI Assistant</Subtitle2>
+            <section aria-label="Разговор с Assistant" style={{ display: 'grid', gap: 12 }}>
+              <Subtitle2>Разговор с Assistant</Subtitle2>
               {thread.map((job) => (
                 <article key={job.id} style={{ borderInlineStart: '2px solid GrayText', paddingInline: 12 }}>
                   <strong>Ти</strong>
                   <p style={{ whiteSpace: 'pre-wrap' }}>{job.instructions || 'Анализирай избраните документи.'}</p>
-                  <strong>AI Assistant</strong>
+                  <strong>Assistant</strong>
                   <p>{jobStage(job)}</p>
                   <JobAnswers job={job} />
                   {!isActiveJob(job) && <JobReport job={job} />}

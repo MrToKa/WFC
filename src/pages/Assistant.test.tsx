@@ -75,7 +75,7 @@ describe('assistant task form', () => {
     expect(previous).toHaveValue('');
     fireEvent.click(screen.getAllByRole('button', { name: 'Продължи разговора' })[0]);
     const start = screen.getByRole('button', { name: 'Изпрати съобщение' });
-    expect(screen.getByRole('region', { name: 'Разговор с AI Assistant' })).toHaveTextContent('Check the pump');
+    expect(screen.getByRole('region', { name: 'Разговор с Assistant' })).toHaveTextContent('Check the pump');
     expect(screen.getByLabelText('Допълнителни указания за тази задача')).toHaveFocus();
     expect(previous).toHaveValue(latest.id);
     expect(start).toBeDisabled();
@@ -92,7 +92,7 @@ describe('assistant task form', () => {
     if (attach) {
       attachFiles('new.pdf');
       expect(previous).toHaveValue(older.id);
-      expect(screen.getByRole('region', { name: 'Разговор с AI Assistant' })).toHaveTextContent('Check the electrical cabinet');
+      expect(screen.getByRole('region', { name: 'Разговор с Assistant' })).toHaveTextContent('Check the electrical cabinet');
       fireEvent.click(screen.getByRole('button', { name: 'Изпрати с документи' }));
     } else {
       fireEvent.click(start);
@@ -119,7 +119,7 @@ describe('assistant task form', () => {
     expect(previous).toHaveValue('');
     expect(screen.getByRole('button', { name: 'Стартирай задача' })).toBeDisabled();
     fireEvent.change(previous, { target: { value: oldJob.id } });
-    expect(screen.getByRole('region', { name: 'Разговор с AI Assistant' })).toHaveTextContent('Old analysis');
+    expect(screen.getByRole('region', { name: 'Разговор с Assistant' })).toHaveTextContent('Old analysis');
     fireEvent.change(composer, { target: { value: 'Unsent follow-up' } });
     fireEvent.click(screen.getByRole('checkbox', { name: 'Провери документите отново' }));
     attachFiles('old-draft.pdf');
@@ -129,7 +129,7 @@ describe('assistant task form', () => {
     expect(composer).toHaveFocus();
     expect(previous).toHaveValue('');
     expect(within(previous).getByRole('option', { name: /Old analysis/ })).toBeInTheDocument();
-    expect(screen.queryByRole('region', { name: 'Разговор с AI Assistant' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Разговор с Assistant' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Премахни old-draft.pdf' })).toBeNull();
 
     fireEvent.change(composer, { target: { value: 'New analysis' } });

@@ -47,7 +47,7 @@ export function AssistantPanel({
       }}
     >
       <AccordionItem value="chat" className={styles.panel}>
-        <AccordionHeader button={{ "aria-controls": "project-assistant-chat" }}>AI Assistant</AccordionHeader>
+        <AccordionHeader button={{ "aria-controls": "project-assistant-chat" }}>Assistant</AccordionHeader>
         <div id="project-assistant-chat" hidden={chat !== 'open'}>
           {chat !== 'initial' && (
             <Suspense fallback={<Spinner size="small" label="Зареждане на разговора" />}>

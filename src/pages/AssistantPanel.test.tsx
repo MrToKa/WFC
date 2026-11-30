@@ -7,7 +7,7 @@ vi.mock('@/context/AuthContext', () => ({
 vi.mock('./Assistant', () => ({ AssistantWorkspace: () => <textarea aria-label="draft" /> }));
 it('loads on demand and preserves a draft when collapsed and reopened', async () => {
   render(<AssistantPanel projectId="project" writable />);
-  const button = screen.getByRole('button', { name: 'AI Assistant' });
+  const button = screen.getByRole('button', { name: 'Assistant' });
   expect(button).toHaveAttribute('aria-expanded', 'false');
   expect(screen.queryByLabelText('draft')).toBeNull();
   fireEvent.click(button);
@@ -29,7 +29,7 @@ it('sends a page request without a project selector', async () => {
   try {
     render(<AssistantPanel page="/materials" initiallyOpen />);
     expect(screen.queryByText('Choose a project')).toBeNull();
-    const field = await screen.findByRole('textbox', { name: 'Message to AI Assistant' });
+    const field = await screen.findByRole('textbox', { name: 'Message to Assistant' });
     fireEvent.change(field, { target: { value: 'Explain ordering units' } });
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     expect(await screen.findByText('Catalog information')).toBeVisible();
