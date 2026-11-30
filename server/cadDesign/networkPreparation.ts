@@ -15,6 +15,7 @@ import { markRecalculationDirty } from '../pathfinder/recalculationSchema.js';
 import { preparationAggregateSchema } from '../../shared/pathfinderPreparation.js';
 import { GEOMETRY_TRACE_DERIVATION, geometryTraceManifestSchema } from '../../shared/pathfinderGeometryTrace.js';
 import { cadOverlayPayloadSchema } from '../../shared/pathfinderCadOverlay.js';
+import { getStraightSource } from '../../shared/cadStraightSources.js';
 import { canonicalPurposeJson, normalizeCatalogKey } from '../../shared/pathfinderPurposePolicy.js';
 import { groupInputs, resolveCadRouteMaterial, cadRouteSegments, PublicationError } from './routePublication.js';
 import { cadTrayProjection, compatibleCadTrayExport } from './routeTrayExports.js';
@@ -38,6 +39,7 @@ const sourceInstance = (row: PublicationInstance) => ({
   partNumber:row.part_number,materialTrayId:row.material_tray_id ?? null,materialTrayType:row.material_tray_type ?? null,
   widthMm:row.material_width_mm ?? null,heightMm:row.material_height_mm ?? null,originalFilename:row.original_filename,
   sourceSha256:row.source_sha256,componentKind:row.component_kind,lengthMm:row.cut_length_mm,
+  ...(row.component_kind==='straight'&&!getStraightSource(row.original_filename,row.source_sha256)&&row.mesh_metadata?{meshMetadata:row.mesh_metadata}:{}),
   positionMm:[row.x_mm,row.y_mm,row.z_mm],rotation:[row.qx,row.qy,row.qz,row.qw],
 });
 

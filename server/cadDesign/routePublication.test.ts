@@ -60,6 +60,20 @@ describe('route topology after section reassignment',()=>{
   });
 });
 describe('server-derived publishable CAD chains',()=>{
+  it('derives generic HYXAL cuts and nominal routing dimensions from the pinned catalogue metadata',()=>{
+    const generic:PublicationInstance={...straight,original_filename:'RMTA30_HYXAL_6000mm.step',source_sha256:'a'.repeat(64),
+      part_number:'RMTA30',material_tray_id:'tray',material_tray_type:'RMTA30',material_width_mm:300,material_height_mm:150,
+      mesh_metadata:{units:'mm',boundsMm:{min:[-172,0,0],max:[172,150,6000]}},cut_length_mm:2450};
+    const chain=buildCadChain([generic],[]);
+    expect(chain.points).toEqual([[0,.075,0],[0,.075,2.45]]);
+    expect(chain.lengthMetres).toBe(2.45);
+    expect(routePort(generic,'end')).toMatchObject({pointMetres:[0,.075,2.45],widthMetres:.3,heightMetres:.15});
+    expect(resolveCadRouteMaterial([generic])).toEqual({trayType:'RMTA30',widthMm:300,heightMm:150});
+    const stock={...generic,cut_length_mm:null,mesh_metadata:{units:'mm',boundsMm:{min:[-172,0,0],max:[172,150,9000]}}};
+    expect(buildCadChain([stock],[]).lengthMetres).toBe(9);
+    expect(()=>buildCadChain([{...generic,mesh_metadata:{units:'mm',boundsMm:{min:[-172,0,1],max:[172,150,6000]}}}],[])).toThrow();
+    expect(()=>buildCadChain([{...generic,component_kind:'bend'}],[])).toThrow();
+  });
   it.each(FITTING_SOURCES)('admits the source-derived routing geometry: $filename',source=>{
     const fitting={...straight,original_filename:source.filename,source_sha256:source.sha256,cut_length_mm:null};
     const result=buildCadChain([fitting],[]);

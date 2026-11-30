@@ -56,9 +56,14 @@ describe('private application CAD converter length contracts', () => {
     await convertStepToMesh(Buffer.from('original STEP'));
     expect(fetchMock.mock.calls[0][1].headers).not.toHaveProperty('X-WFC-Cut-Length-Mm');
   });
-  it.each([0, -1, 6001, NaN, Infinity])('rejects invalid cut %s before network access', async lengthMm => {
+  it.each([0, -1, 1e9+1, NaN, Infinity])('rejects invalid cut %s before network access', async lengthMm => {
     await expect(convertStepToMesh(Buffer.from('original STEP'),{ lengthMm })).rejects.toThrow('Cut length');
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+  it('passes lengths above 6000 mm to the kernel for measured stock validation', async () => {
+    fetchMock.mockResolvedValue(meshResponse());
+    await convertStepToMesh(Buffer.from('long stock STEP'), {lengthMm: 7500});
+    expect(fetchMock.mock.calls[0][1].headers['X-WFC-Cut-Length-Mm']).toBe('7500');
   });
   it('exports independent cut parameters per instance of the same pinned source', async () => {
     const source = Buffer.from('original STEP');

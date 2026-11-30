@@ -4,7 +4,8 @@ import { csvCell } from './stepFileValidation.js';
 import { cadPocPortSeeds } from './pocPortSeed.js';
 import { connectorAlignmentIsValid, type RigidTransform } from '../../shared/cadTransforms.js';
 import { MATE_OPPOSING_FACE } from '../../shared/cadPocPorts.js';
-import { getInstanceCadPorts, normalizeCutLengthMm, supportsStraightCut } from '../../shared/cadLengths.js';
+import { getInstanceCadPorts, normalizeCutLengthMm, resolveStraightCutSource, supportsStraightCut } from '../../shared/cadLengths.js';
+import { getStraightSource } from '../../shared/cadStraightSources.js';
 import { convertStepToMesh } from './converter.js';
 import { readBoundedSource } from './stepAssemblyClient.js';
 import { Router, type NextFunction, type Request, type Response } from 'express';
@@ -57,12 +58,12 @@ const designInput = z.object({
 const instanceInput = z.object({
   catalogItemId: uuid,
   transform,
-  lengthMm: z.number().finite().min(1).max(6000).nullable().optional(),
+  lengthMm: z.number().finite().min(1).max(1e9).nullable().optional(),
 }).strict();
 const updateInput = z.object({
   expectedRevision: z.number().int().positive(),
   transform,
-  lengthMm: z.number().finite().min(1).max(6000).nullable().optional(),
+  lengthMm: z.number().finite().min(1).max(1e9).nullable().optional(),
 }).strict();
 const deleteInput = z.object({ expectedRevision: z.number().int().positive().max(Number.MAX_SAFE_INTEGER) }).strict();
 
@@ -115,9 +116,9 @@ cadDesignRouter.post('/catalog', requireProjectEdit, safe(async (req: CadRequest
   try {
     await client.query('BEGIN');
     const asset = await client.query<{
-      original_filename: string; source_sha256: string;
+      original_filename: string; source_sha256: string; component_kind?: string; mesh_metadata?: unknown;
     }>(
-      `SELECT a.original_filename,a.source_sha256
+      `SELECT a.original_filename,a.source_sha256,c.component_kind,a.mesh_metadata
          FROM material_component_cad_assets a
          JOIN material_components c ON c.id=a.component_id
          JOIN material_product_families f ON f.id=c.family_id
@@ -145,8 +146,8 @@ cadDesignRouter.post('/catalog', requireProjectEdit, safe(async (req: CadRequest
       [id, projectId, assetId, req.userId ?? null],
     );
     if (inserted.rows[0]) {
-      // Unknown parts remain placeable, but receive no fabricated connector frames.
-      for (const port of cadPocPortSeeds(asset.rows[0].original_filename, asset.rows[0].source_sha256)) {
+      // Classified straights receive measured end-face anchors; fittings use verified frames.
+      for (const port of cadPocPortSeeds(asset.rows[0].original_filename, asset.rows[0].source_sha256, { componentKind: asset.rows[0].component_kind, meshMetadata: asset.rows[0].mesh_metadata })) {
         await client.query(
           `INSERT INTO cad_catalog_ports
              (id,project_id,catalog_item_id,name,port_type,local_transform)
@@ -239,7 +240,7 @@ cadDesignRouter.get('/designs/:designId/instances', safe(async (req: CadRequest,
   }
   const result = await pool.query<{
     id:string;originalFilename:string;sourceSha256:string;manufacturer:string;partNumber:string;lengthMm:number|null;
-    materialAssetId:string|null;cadRevision:number|null;componentKind:string|null;
+    materialAssetId:string|null;cadRevision:number|null;componentKind:string|null;meshMetadata:unknown;
     _widthMm:number|null;_heightMm:number|null;_routeId:string|null;_routeName:string|null;_routePurpose:string|null;
     revisionDraftId:string|null;_createdAt:string;_position:string;
   }>(
@@ -249,7 +250,7 @@ cadDesignRouter.get('/designs/:designId/instances', safe(async (req: CadRequest,
             i.qx, i.qy, i.qz, i.qw, i.cut_length_mm AS "lengthMm",
             c.original_filename AS "originalFilename",c.source_sha256 AS "sourceSha256",
             c.manufacturer, c.part_number AS "partNumber", c.family,
-            c.conversion_status AS "conversionStatus",
+            c.conversion_status AS "conversionStatus",c.mesh_metadata AS "meshMetadata",
             c.material_component_cad_asset_id AS "materialAssetId",
             a.revision AS "cadRevision", a.component_id AS "componentId",p.component_kind AS "componentKind",
             COALESCE(p.width_mm,t.width_mm) AS "_widthMm",COALESCE(p.height_mm,t.height_mm) AS "_heightMm",
@@ -277,7 +278,7 @@ cadDesignRouter.get('/designs/:designId/instances', safe(async (req: CadRequest,
   res.setHeader('Cache-Control', 'private, no-store');
   res.json({ instances: result.rows.map(({_widthMm,_heightMm,_routeId,_routeName,_routePurpose,_createdAt:_created,_position:_rank,...row})=>({
     ...row,...cadSectionProperties({id:row.id,component_kind:row.componentKind,original_filename:row.originalFilename,source_sha256:row.sourceSha256,
-      cut_length_mm:row.lengthMm,width_mm:_widthMm,height_mm:_heightMm,part_number:row.partNumber,manufacturer:row.manufacturer,
+      cut_length_mm:row.lengthMm,mesh_metadata:row.meshMetadata,width_mm:_widthMm,height_mm:_heightMm,part_number:row.partNumber,manufacturer:row.manufacturer,
       material_asset_id:row.materialAssetId,cad_revision:row.cadRevision},
     _routeId&&_routeName?{id:_routeId,name:_routeName,purpose:_routePurpose}:null),
   })) });
@@ -290,8 +291,8 @@ cadDesignRouter.get('/designs/:designId/instances/:instanceId/mesh', safe(async 
     failure(res, 400, 'INVALID_INSTANCE_ID'); return;
   }
   const result = await pool.query<{ cut_length_mm: number | null; original_filename: string; source_sha256: string;
-    source_object_key: string; mesh_object_key: string; component_kind: string }>(
-    `SELECT i.cut_length_mm,c.original_filename,c.source_sha256,c.source_object_key,c.mesh_object_key,p.component_kind
+    source_object_key: string; mesh_object_key: string; component_kind: string; mesh_metadata?: unknown }>(
+    `SELECT i.cut_length_mm,c.original_filename,c.source_sha256,c.source_object_key,c.mesh_object_key,p.component_kind,c.mesh_metadata
        FROM cad_design_instances i
        JOIN cad_catalog_items c ON c.project_id=i.project_id AND c.id=i.catalog_item_id
        JOIN material_component_cad_assets a ON a.id=c.material_component_cad_asset_id
@@ -308,7 +309,7 @@ cadDesignRouter.get('/designs/:designId/instances/:instanceId/mesh', safe(async 
     const stream = await getObjectStream(getProjectBucket(),row.mesh_object_key);
     stream.on('error', () => res.destroy()); stream.pipe(res); return;
   }
-  if (row.component_kind !== 'straight' || !supportsStraightCut(row.original_filename,row.source_sha256)) {
+  if (row.component_kind !== 'straight' || !supportsStraightCut(row.original_filename,row.source_sha256,{componentKind:row.component_kind,meshMetadata:row.mesh_metadata})) {
     failure(res, 422, 'CUT_LENGTH_UNSUPPORTED'); return;
   }
   const source = await readBoundedSource(row.source_object_key);
@@ -324,17 +325,23 @@ cadDesignRouter.post('/designs/:designId/instances', requireProjectEdit, safe(as
   if (!parsed.success) { failure(res, 400, 'INVALID_INSTANCE'); return; }
   const { projectId, designId } = req.params;
   const { catalogItemId, transform: t } = parsed.data;
-  const lengthMm = normalizeCutLengthMm(parsed.data.lengthMm);
+  let lengthMm: number | null = null;
   if (parsed.data.lengthMm != null) {
-    const source = await pool.query<{ original_filename: string; source_sha256: string; component_kind: string }>(
-      `SELECT c.original_filename,c.source_sha256,p.component_kind FROM cad_catalog_items c
+    const source = await pool.query<{ original_filename: string; source_sha256: string; component_kind: string; mesh_metadata?: unknown; source_object_key: string }>(
+      `SELECT c.original_filename,c.source_sha256,p.component_kind,c.mesh_metadata,c.source_object_key FROM cad_catalog_items c
          JOIN material_component_cad_assets a ON a.id=c.material_component_cad_asset_id
          JOIN material_components p ON p.id=a.component_id WHERE c.project_id=$1 AND c.id=$2`,
       [projectId,catalogItemId],
     );
     const part = source.rows[0];
-    if (!part || part.component_kind !== 'straight' || !supportsStraightCut(part.original_filename,part.source_sha256)) {
-      failure(res, 422, 'CUT_LENGTH_UNSUPPORTED'); return;
+    const stock = part && resolveStraightCutSource(part.original_filename,part.source_sha256,{componentKind:part.component_kind,meshMetadata:part.mesh_metadata});
+    if (!stock) { failure(res, 422, 'CUT_LENGTH_UNSUPPORTED'); return; }
+    try { lengthMm = normalizeCutLengthMm(parsed.data.lengthMm,stock.lengthMm); }
+    catch { failure(res, 400, 'INVALID_CUT_LENGTH'); return; }
+    // Validate an unknown manufacturer's actual B-Rep before persisting a cut.
+    if (lengthMm != null && !getStraightSource(part.original_filename,part.source_sha256)) {
+      try { await convertStepToMesh(await readBoundedSource(part.source_object_key),{lengthMm}); }
+      catch { failure(res, 422, 'CUT_GEOMETRY_INVALID'); return; }
     }
   }
   const id = randomUUID();
@@ -367,18 +374,24 @@ cadDesignRouter.patch('/designs/:designId/instances/:instanceId', requireProject
   if (!parsed.success) { failure(res, 400, 'INVALID_INSTANCE'); return; }
   const t = parsed.data.transform;
   const hasLength = Object.hasOwn(parsed.data,'lengthMm');
-  const lengthMm = normalizeCutLengthMm(parsed.data.lengthMm);
+  let lengthMm: number | null = null;
   if (parsed.data.lengthMm != null) {
-    const source = await pool.query<{ original_filename: string; source_sha256: string; component_kind: string }>(
-      `SELECT c.original_filename,c.source_sha256,p.component_kind FROM cad_design_instances i
+    const source = await pool.query<{ original_filename: string; source_sha256: string; component_kind: string; mesh_metadata?: unknown; source_object_key: string }>(
+      `SELECT c.original_filename,c.source_sha256,p.component_kind,c.mesh_metadata,c.source_object_key FROM cad_design_instances i
          JOIN cad_catalog_items c ON c.project_id=i.project_id AND c.id=i.catalog_item_id
          JOIN material_component_cad_assets a ON a.id=c.material_component_cad_asset_id
          JOIN material_components p ON p.id=a.component_id WHERE i.project_id=$1 AND i.design_id=$2 AND i.id=$3`,
       [req.params.projectId,req.params.designId,req.params.instanceId],
     );
     const part = source.rows[0];
-    if (!part || part.component_kind !== 'straight' || !supportsStraightCut(part.original_filename,part.source_sha256)) {
-      failure(res, 422, 'CUT_LENGTH_UNSUPPORTED'); return;
+    const stock = part && resolveStraightCutSource(part.original_filename,part.source_sha256,{componentKind:part.component_kind,meshMetadata:part.mesh_metadata});
+    if (!stock) { failure(res, 422, 'CUT_LENGTH_UNSUPPORTED'); return; }
+    try { lengthMm = normalizeCutLengthMm(parsed.data.lengthMm,stock.lengthMm); }
+    catch { failure(res, 400, 'INVALID_CUT_LENGTH'); return; }
+    // Validate an unknown manufacturer's actual B-Rep before persisting a cut.
+    if (lengthMm != null && !getStraightSource(part.original_filename,part.source_sha256)) {
+      try { await convertStepToMesh(await readBoundedSource(part.source_object_key),{lengthMm}); }
+      catch { failure(res, 422, 'CUT_GEOMETRY_INVALID'); return; }
     }
   }
   const result = await pool.query(
@@ -515,7 +528,7 @@ type PortRow = {
   qx: number; qy: number; qz: number; qw: number;
   port_id: string; port_type: string; local_transform: unknown;
   port_name: string; cut_length_mm: number | null;
-  original_filename: string; source_sha256: string;
+  original_filename: string; source_sha256: string; component_kind?: string; mesh_metadata?: unknown;
 };
 
 const connectionInput = z.object({
@@ -536,7 +549,7 @@ function worldTransform(row: PortRow): RigidTransform {
 
 function physicallySnapped(source: PortRow, target: PortRow): boolean {
   const local = (row: PortRow) => row.cut_length_mm == null ? row.local_transform :
-    getInstanceCadPorts(row.original_filename,row.source_sha256,row.cut_length_mm).find(port => port.id === row.port_name)?.local;
+    getInstanceCadPorts(row.original_filename,row.source_sha256,row.cut_length_mm,{componentKind:row.component_kind,meshMetadata:row.mesh_metadata}).find(port => port.id === row.port_name)?.local;
   const sourceLocal = localRigid.safeParse(local(source));
   const targetLocal = localRigid.safeParse(local(target));
   if (!sourceLocal.success || !targetLocal.success) return false;
@@ -613,9 +626,11 @@ cadDesignRouter.post('/designs/:designId/connections', requireProjectEdit, safe(
         `SELECT i.id AS instance_id, i.catalog_item_id,
                 i.x_mm, i.y_mm, i.z_mm, i.qx, i.qy, i.qz, i.qw,
                 p.id AS port_id, p.name AS port_name, p.port_type, p.local_transform,
-                i.cut_length_mm, c.original_filename, c.source_sha256
+                i.cut_length_mm, c.original_filename, c.source_sha256,c.mesh_metadata,component.component_kind
            FROM cad_design_instances i
            JOIN cad_catalog_items c ON c.project_id=i.project_id AND c.id=i.catalog_item_id
+           LEFT JOIN material_component_cad_assets asset ON asset.id=c.material_component_cad_asset_id
+           LEFT JOIN material_components component ON component.id=asset.component_id
            JOIN cad_catalog_ports p ON p.project_id=i.project_id
              AND p.catalog_item_id=i.catalog_item_id AND p.name=$4
           WHERE i.project_id=$1 AND i.design_id=$2 AND i.id=$3 FOR UPDATE OF i`,

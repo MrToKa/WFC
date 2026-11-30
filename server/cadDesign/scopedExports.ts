@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Pool } from 'pg';
 import { z } from 'zod';
-import { supportsStraightCut } from '../../shared/cadLengths.js';
+import { resolveStraightCutSource } from '../../shared/cadLengths.js';
 import { getAalborgPocPorts } from '../../shared/cadPocPorts.js';
 import { MAX_STEP_ASSEMBLY_PARTS } from '../../shared/cadExportLimits.js';
 
@@ -19,6 +19,7 @@ export type CadExportPart={
   manufacturer:string;part_number:string;family:string;original_filename:string;source_sha256:string;source_object_key:string;
   material_asset_id:string|null;cad_revision:number|null;component_kind:string|null;cut_length_mm:number|null;
   width_mm?:number|null;height_mm?:number|null;
+  mesh_metadata?:unknown;
   x_mm:number;y_mm:number;z_mm:number;qx:number;qy:number;qz:number;qw:number;
 };
 export type CadExportRoute={id:string;name:string;revision:number;purpose:string|null};
@@ -65,7 +66,7 @@ export async function readCadExportSnapshot(pool:Pick<Pool,'connect'>,projectId:
     if(ids.length>10000)throw new CadExportError('CAD_EXPORT_INSTANCE_LIMIT',413);
     if(maxParts!==undefined&&ids.length>maxParts)throw new CadExportError('CAD_EXPORT_PART_LIMIT',413,`STEP assembly export supports at most ${MAX_STEP_ASSEMBLY_PARTS} selected components.`);
     const parts=(await client.query<CadExportPart>(`SELECT i.id,i.revision,i.catalog_item_id,c.id AS catalog_id,
-      c.manufacturer,c.part_number,c.family,c.original_filename,c.source_sha256,c.source_object_key,
+      c.manufacturer,c.part_number,c.family,c.original_filename,c.source_sha256,c.source_object_key,c.mesh_metadata,
       c.material_component_cad_asset_id AS material_asset_id,a.revision AS cad_revision,p.component_kind,
       COALESCE(p.width_mm,t.width_mm) AS width_mm,COALESCE(p.height_mm,t.height_mm) AS height_mm,
       i.cut_length_mm,i.x_mm,i.y_mm,i.z_mm,i.qx,i.qy,i.qz,i.qw
@@ -98,14 +99,15 @@ export function cadAssemblyParts(snapshot:CadExportSnapshot) {
   return snapshot.parts.map(part=>({...part,...cadSectionProperties(part,routes.get(membership.get(part.id)??''))}));
 }
 type CadSectionSource=Pick<CadExportPart,'id'|'component_kind'|'original_filename'|'source_sha256'|'cut_length_mm'|'width_mm'|'height_mm'|
-  'part_number'|'manufacturer'|'material_asset_id'|'cad_revision'>;
+  'part_number'|'manufacturer'|'material_asset_id'|'cad_revision'|'mesh_metadata'>;
 
 /** Shared by STEP delivery and the native viewer; dimensions stay in catalogue-local axes. */
 export function cadSectionProperties(part:CadSectionSource,group?:Pick<CadExportRoute,'id'|'name'|'purpose'>|null) {
   const dimension=(value:number|null|undefined)=>typeof value==='number'&&Number.isFinite(value)&&value>0?value:null;
   const route:CadSectionRoute={id:group?.id??null,name:group?.name??'Unassigned components',purpose:group?.purpose??null};
   let actualLengthMm:number|null=null;
-  if(part.component_kind==='straight'&&supportsStraightCut(part.original_filename,part.source_sha256))actualLengthMm=dimension(part.cut_length_mm??6000);
+  const straight=resolveStraightCutSource(part.original_filename,part.source_sha256,{componentKind:part.component_kind,meshMetadata:part.mesh_metadata});
+  if(part.component_kind==='straight'&&straight)actualLengthMm=dimension(part.cut_length_mm??straight.lengthMm);
   else if(part.component_kind==='bend'&&part.cut_length_mm==null&&getAalborgPocPorts(part.original_filename,part.source_sha256).length&&
     part.original_filename.trim().toUpperCase()==='NDX_KLBK_60-303_MED_214.STEP')actualLengthMm=290+650*Math.PI/2;
   const metadata:CadSectionMetadata={instanceId:part.id,name:`${route.name} / ${part.id}`,actualLengthMm,
@@ -129,7 +131,8 @@ export function cadExportFilename(snapshot:CadExportSnapshot,format:'step'|'csv'
 export function cadMaterialRows(parts:CadExportPart[]) {
   const groups=new Map<string,{part:CadExportPart;quantity:number;lengthMm:number|null}>();
   for(const part of parts){
-    const lengthMm=part.component_kind==='straight'&&supportsStraightCut(part.original_filename,part.source_sha256)?part.cut_length_mm??6000:null;
+    const straight=resolveStraightCutSource(part.original_filename,part.source_sha256,{componentKind:part.component_kind,meshMetadata:part.mesh_metadata});
+    const lengthMm=part.component_kind==='straight'&&straight?part.cut_length_mm??straight.lengthMm:null;
     const key=JSON.stringify([part.catalog_item_id,part.material_asset_id,lengthMm]);
     const group=groups.get(key);if(group)group.quantity++;else groups.set(key,{part,quantity:1,lengthMm});
   }

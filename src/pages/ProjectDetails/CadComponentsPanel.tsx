@@ -16,6 +16,7 @@ type CatalogueItem = {
   materialAssetId: string | null;
   cadRevision: number | null;
   componentKind?: string;
+  meshMetadata?: unknown;
 };
 type Props = {
   projectId: string | null;

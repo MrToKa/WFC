@@ -109,6 +109,16 @@ const localPorts = getInstanceCadPorts(
 );
 
 describe('whole-route rigid alignment geometry', () => {
+  it('aligns a generic 150 mm high straight using its actual nominal profile', () => {
+    const generic:PublicationInstance={...first,original_filename:'RMTA30_HYXAL_6000mm.step',source_sha256:'a'.repeat(64),
+      material_width_mm:300,material_height_mm:150,
+      mesh_metadata:{units:'mm',boundsMm:{min:[-172,0,0],max:[172,150,6000]}}};
+    const before=structuredClone(generic);
+    const [moved]=computeCadRouteAlignment([generic],{instanceId:generic.id,portName:'start'},{...target,heightMetres:.15});
+    expect(moved.id).toBe(generic.id);
+    expect(generic).toEqual(before);
+    expect(()=>computeCadRouteAlignment([generic],{instanceId:generic.id,portName:'start'},target)).toThrow('profiles must match');
+  });
   it('accepts a tee branch attachment and aligns its measured frame without changing the source', () => {
     const tee = { ...first, component_kind: 'tee', cut_length_mm: null,
       original_filename: 'NDX_KLT_60-303_MED_214.step',

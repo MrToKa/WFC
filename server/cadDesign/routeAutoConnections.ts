@@ -8,7 +8,7 @@ import { MATE_OPPOSING_FACE, type PocPort } from '../../shared/cadPocPorts.js';
 import { connectorAlignmentIsValid, type RigidTransform } from '../../shared/cadTransforms.js';
 import {
   buildCadChain, groupRawInputs, networkOptions, publicationTransaction, PublicationError,
-  routePort, validateCadAttachment, MAX_CAD_TRANSITION_GAP_MM, type PublicationConnection, type PublicationInstance, type PublicationTransition,
+  routePort, publicationCutContext, validateCadAttachment, MAX_CAD_TRANSITION_GAP_MM, type PublicationConnection, type PublicationInstance, type PublicationTransition,
 } from './routePublication.js';
 
 export const cadRouteAutoConnectionsRouter=Router({mergeParams:true});
@@ -29,7 +29,7 @@ export function inferCadConnections(instances:PublicationInstance[],existing:Con
   const rows=new Map(instances.map(row=>[row.id,row]));
   if(rows.size!==instances.length)fail('CAD_ROUTE_INVALID_MEMBERS','The route contains duplicate component identities.');
   const ports=instances.flatMap(row=>{
-    const available=getInstanceCadPorts(row.original_filename,row.source_sha256,row.cut_length_mm);
+    const available=getInstanceCadPorts(row.original_filename,row.source_sha256,row.cut_length_mm,publicationCutContext(row));
     if(!available.length)fail('CAD_ROUTE_UNSUPPORTED_GEOMETRY','Automatic connection requires verified straight or fitting source geometry.');
     return available.map(port=>({row,portName:port.id,frame:routePort(row,port.id),local:port.local}));
   });

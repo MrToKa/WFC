@@ -97,8 +97,8 @@ def check_cut_stock(work):
     assert abs(max(s.BoundingBox().zmax for s in exported) - 3500) < 0.001
     assert abs(min(s.BoundingBox().zmin for s in exported) - 2000) < 0.001
     assert abs(sum(s.Volume() for s in exported) - sum(s.Volume() for s in cut)) < 0.001
-    # Calling a cut on the arbitrary box fixture is not permitted even though
-    # it is a valid STEP; the upstream API additionally pins the approved SHA.
+    # A centered box does not meet the local Z=0 stock contract. Classification
+    # as a straight component is additionally enforced by the application API.
     box = cq.Workplane("XY").box(10, 10, 20).solids().vals()
     try:
         cut_straight_solids(box, 10)
@@ -108,6 +108,36 @@ def check_cut_stock(work):
         raise AssertionError("Unknown source envelope accepted for cutting")
     return {"cutLengthMm": 1500, "originalLengthMm": 6000,
             "rungPitchPreserved": True, "cutSolids": len(exported), "httpCutChecks": 6}
+
+
+def check_generic_stock(work):
+    for stock in (3000, 8000):
+        shape = cq.Workplane("XY").box(344, 150, stock, centered=(True, False, False))
+        path = os.path.join(work, f"generic-{stock}.step")
+        cq.exporters.export(shape, path)
+        solids = cq.importers.importStep(path).solids().vals()
+        for length in (1, 125, stock - 0.5, stock):
+            result = cut_straight_solids(solids, length)
+            assert all(s.isValid() and s.Volume() > 0 for s in result)
+            assert abs(max(s.BoundingBox().zmax for s in result) - length) < 0.001
+            assert abs(sum(s.Volume() for s in result) - 344 * 150 * length) < 0.01
+        try:
+            cut_straight_solids(solids, stock + 1)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Cut beyond measured stock accepted")
+        with open(path, "rb") as stream:
+            encoded = base64.b64encode(stream.read()).decode("ascii")
+        length = stock - 100
+        output = assemble_step({"parts": [{"name": "generic", "stepBase64": encoded,
+            "positionMm": [0, 0, 100], "rotation": [0, 0, 0, 1], "cutLengthMm": length}]})
+        output_path = os.path.join(work, f"generic-assembly-{stock}.step")
+        with open(output_path, "wb") as stream:
+            stream.write(output)
+        reloaded = cq.importers.importStep(output_path).solids().vals()
+        assert abs(max(s.BoundingBox().zmax for s in reloaded) - stock) < 0.001
+    return {"stockLengthsMm": [3000, 8000], "cutsAndAssemblyReadback": "PASS"}
 
 
 def check_section_metadata(work, encoded, source_id):
@@ -306,12 +336,14 @@ def main():
         else:
             raise AssertionError("129 assembly parts were accepted")
         cut_report = check_cut_stock(work)
+        generic_report = check_generic_stock(work)
         metadata_report = check_section_metadata(work, encoded, source_id)
         print(json.dumps({
             "status": "PASS", "sourceSolids": 1,
             "meshTriangles": mesh["triangleCount"],
             "exportedSolids": len(solids), "bytes": len(result),
             "straightCut": cut_report,
+            "genericStraightCut": generic_report,
             "sectionMetadata": metadata_report,
             "assemblyPartLimit": {"accepted": 128, "rejected": 129,
                                   "readbackSolids": len(boundary_solids),

@@ -83,9 +83,47 @@ describe('proposed instance length API', () => {
     ]);
     expect(ports[0].profile).toBe(`${source.heightMm}x${source.widthMm}`);
   });
-  it.each([0, -1, 6001, '2500', {}])('rejects invalid length %j before database access', async length => {
+  it.each([0, -1, 1e9+1, '2500', {}])('rejects invalid length %j before database access', async length => {
     expect((await save(length)).status).toBe(400);
     expect(db.query).not.toHaveBeenCalled();
+  });
+  it.each([false,true])('cuts any classified straight source with measured stock (PATCH=%s)', async patch => {
+    const part={...knownPart,original_filename:'RMTA20_HYXAL_6000mm.step',source_sha256:'a'.repeat(64),
+      source_object_key:'hyxal/source.step',mesh_metadata:{units:'mm',boundsMm:{min:[-122,0,0],max:[122,150,6000]}}};
+    db.query.mockImplementation(async(sql:string)=>({rows:sql.includes('SELECT c.original_filename,c.source_sha256,p.component_kind')?[part]:[{id:instance,revision:2}]}));
+    assembly.readBoundedSource.mockResolvedValue(Buffer.from('HYXAL STEP'));
+    converter.convertStepToMesh.mockResolvedValue({bytes:Buffer.from('{}')});
+    expect((await save(2450,patch)).status).toBe(patch?200:201);
+    expect(assembly.readBoundedSource).toHaveBeenCalledWith('hyxal/source.step');
+    expect(converter.convertStepToMesh).toHaveBeenCalledWith(Buffer.from('HYXAL STEP'),{lengthMm:2450});
+    expect(db.query.mock.calls.at(-1)![1].at(-1)).toBe(2450);
+  });
+  it('uses actual stock length and rejects requests longer than it', async()=>{
+    const part={...knownPart,original_filename:'custom.step',source_sha256:'b'.repeat(64),source_object_key:'custom.step',
+      mesh_metadata:{units:'mm',boundsMm:{min:[-100,0,0],max:[100,100,9000]}}};
+    db.query.mockImplementation(async(sql:string)=>({rows:sql.includes('SELECT c.original_filename,c.source_sha256,p.component_kind')?[part]:[{id:instance,revision:2}]}));
+    converter.convertStepToMesh.mockResolvedValue({bytes:Buffer.from('{}')});
+    expect((await save(7000)).status).toBe(201);
+    expect((await save(9000,true)).status).toBe(200);
+    expect(db.query.mock.calls.at(-1)![1].at(-1)).toBeNull();
+    db.query.mockClear();
+    expect((await save(9001)).status).toBe(400);
+    expect(db.query).toHaveBeenCalledOnce();
+  });
+  it('rejects failed geometry before saving a generic cut',async()=>{
+    const part={...knownPart,original_filename:'bad.step',source_sha256:'c'.repeat(64),source_object_key:'bad.step',
+      mesh_metadata:{units:'mm',boundsMm:{min:[-100,0,0],max:[100,100,6000]}}};
+    db.query.mockResolvedValue({rows:[part]});
+    converter.convertStepToMesh.mockRejectedValue(new Error('Invalid B-Rep'));
+    const response=await save(2450);
+    expect(response.status).toBe(422);
+    expect(await response.json()).toEqual({code:'CUT_GEOMETRY_INVALID'});
+    expect(db.query).toHaveBeenCalledOnce();
+  });
+  it('rejects known stock overlength after source lookup',async()=>{
+    const response=await save(6001);
+    expect(response.status).toBe(400);
+    expect(db.query).toHaveBeenCalledOnce();
   });
   it('creates a cut using a scoped, verified Materials straight revision', async () => {
     expect((await save(2500)).status).toBe(201);
@@ -132,6 +170,17 @@ describe('proposed instance length API', () => {
     expect(assembly.readBoundedSource).toHaveBeenCalledWith('canonical/source.step');
     expect(converter.convertStepToMesh).toHaveBeenCalledWith(source, { lengthMm: 2500 });
     expect(storage.getObjectStream).not.toHaveBeenCalled();
+  });
+  it('reloads saved generic cuts using their pinned measured source',async()=>{
+    const part={...knownPart,original_filename:'RMTA40.step',source_sha256:'d'.repeat(64),source_object_key:'rmta40.step',
+      cut_length_mm:1250,mesh_metadata:{units:'mm',boundsMm:{min:[-222,0,0],max:[222,150,6000]}}};
+    db.query.mockResolvedValue({rows:[part]});
+    assembly.readBoundedSource.mockResolvedValue(Buffer.from('RMTA40 STEP'));
+    converter.convertStepToMesh.mockResolvedValue({bytes:Buffer.from('{"cut":1250}')});
+    const response=await fetch(`${base}/instances/${instance}/mesh`);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({cut:1250});
+    expect(converter.convertStepToMesh).toHaveBeenCalledWith(Buffer.from('RMTA40 STEP'),{lengthMm:1250});
   });
   it('streams the original mesh when no cut is saved', async () => {
     db.query.mockResolvedValue({ rows: [{ ...knownPart, cut_length_mm: null, mesh_object_key: 'canonical/mesh.json' }] });

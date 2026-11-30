@@ -27,7 +27,7 @@ import {
   orientAboutLocalPivot,
 } from '../../../shared/cadRotation';
 import { MATE_OPPOSING_FACE, type PocPort } from '@/viewer/pocConnectorCatalog';
-import { supportsStraightCut, getInstanceCadPorts } from '../../../shared/cadLengths';
+import { resolveStraightCutSource, getInstanceCadPorts } from '../../../shared/cadLengths';
 import type { ViewerController } from '@/viewer/ViewerController';
 import { CadRoutesPanel } from './CadRoutesPanel';
 import { ManualSectionPlacement } from './ManualSectionPlacement';
@@ -41,6 +41,7 @@ type CatalogueItem = {
   sourceSha256: string;
   conversionStatus: string;
   componentKind?: string;
+  meshMetadata?: unknown;
   materialAssetId?: string | null;
   cadRevision?: number | null;
 };
@@ -249,13 +250,15 @@ export function CadPlacementPanel({
   );
   const editing = instances.find((instance) => instance.id === editingId);
   const chosenPart = catalogue.find((item) => item.id === selectedId);
-  const canSetLength =
-    chosenPart?.componentKind === 'straight' &&
-    supportsStraightCut(chosenPart.originalFilename, chosenPart.sourceSha256);
+  const straightSource = chosenPart?.componentKind === 'straight'
+    ? resolveStraightCutSource(chosenPart.originalFilename, chosenPart.sourceSha256, chosenPart)
+    : undefined;
+  const canSetLength = Boolean(straightSource);
+  const stockLengthMm = straightSource?.lengthMm ?? 6000;
   const validLength =
-    Number.isFinite(Number(lengthMm)) && Number(lengthMm) >= 1 && Number(lengthMm) <= 6000;
+    Number.isFinite(Number(lengthMm)) && Number(lengthMm) >= 1 && Number(lengthMm) <= stockLengthMm;
   const selectedLength =
-    canSetLength && validLength && Number(lengthMm) !== 6000 ? Number(lengthMm) : null;
+    canSetLength && validLength && Number(lengthMm) !== stockLengthMm ? Number(lengthMm) : null;
   const editingConnected = Boolean(
     editing &&
       connections.some(
@@ -266,6 +269,7 @@ export function CadPlacementPanel({
     chosenPart?.originalFilename ?? '',
     chosenPart?.sourceSha256 ?? '',
     selectedLength,
+    chosenPart,
   );
   const startPivot = sourcePorts.find((port) => port.id === 'start')?.local.position;
   const endPivot = sourcePorts.find((port) => port.id === 'end')?.local.position;
@@ -282,10 +286,12 @@ export function CadPlacementPanel({
   const pivotPoint =
     rotationPivot === 'start' ? startPivot : rotationPivot === 'end' ? endPivot : centerPivot;
   const target = instances.find((instance) => instance.id === snapTarget);
+  const targetPart = catalogue.find((item) => item.id === target?.catalogItemId);
   const targetPorts = getInstanceCadPorts(
-    catalogue.find((item) => item.id === target?.catalogItemId)?.originalFilename ?? '',
-    catalogue.find((item) => item.id === target?.catalogItemId)?.sourceSha256 ?? '',
+    targetPart?.originalFilename ?? '',
+    targetPart?.sourceSha256 ?? '',
     target?.lengthMm ?? null,
+    targetPart,
   );
 
   const api = useCallback(
@@ -515,7 +521,9 @@ export function CadPlacementPanel({
     setEditingId(id);
     if (!instance) return;
     setSelectedId(instance.catalogItemId);
-    setLengthMm(String(instance.lengthMm ?? 6000));
+    const part = catalogue.find(item => item.id === instance.catalogItemId);
+    const originalLength = part ? resolveStraightCutSource(part.originalFilename, part.sourceSha256, part)?.lengthMm : undefined;
+    setLengthMm(String(instance.lengthMm ?? originalLength ?? 6000));
     setCoordinates({
       x: String(instance.xMm),
       y: String(instance.yMm),
@@ -660,7 +668,7 @@ export function CadPlacementPanel({
     event.preventDefault();
     if (busy || routeBusy || externalBusy) return;
     if (canSetLength && !validLength) {
-      setNotice('Enter a length from 1 to 6000 mm.');
+      setNotice(`Enter a length from 1 to ${stockLengthMm} mm.`);
       return;
     }
     const numeric = [
@@ -992,7 +1000,9 @@ export function CadPlacementPanel({
                 onChange={(e) => {
                   setSelectedId(e.target.value);
                   setEditingId('');
-                  setLengthMm('6000');
+                  const part = catalogue.find(item => item.id === e.target.value);
+                  const originalLength = part ? resolveStraightCutSource(part.originalFilename, part.sourceSha256, part)?.lengthMm : undefined;
+                  setLengthMm(String(originalLength ?? 6000));
                   setPendingSnap(null);
                   setCoordinates(empty);
                 }}
@@ -1204,20 +1214,20 @@ export function CadPlacementPanel({
             <Field
               label="Length (mm)"
               validationState={canSetLength && !validLength ? 'error' : 'none'}
-              validationMessage={canSetLength && !validLength ? 'Enter 1–6000 mm.' : undefined}
+              validationMessage={canSetLength && !validLength ? `Enter 1–${stockLengthMm} mm.` : undefined}
               hint={
                 editingConnected && canSetLength
                   ? 'Disconnect this component before changing its length.'
                   : canSetLength
-                    ? 'Original piece: 6000 mm. Shorter pieces are cut without stretching the profile or rungs.'
-                    : 'Choose a supported Niedax straight component to set a cut length. Fittings and unverified STEP files keep their original dimensions.'
+                    ? `Original piece: ${stockLengthMm} mm. Shorter pieces are cut without stretching the profile or rungs.`
+                    : 'Choose a straight component with measured STEP dimensions to set a cut length. Fittings keep their original dimensions.'
               }
             >
               <Input
                 aria-label="Length (mm)"
                 type="number"
                 min={1}
-                max={6000}
+                max={stockLengthMm}
                 step="any"
                 value={canSetLength ? lengthMm : ''}
                 disabled={busy || !canSetLength || editingConnected}

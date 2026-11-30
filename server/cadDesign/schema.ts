@@ -123,7 +123,7 @@ export async function initializeCadDesignSchema(pool: Pool): Promise<void> {
       qy DOUBLE PRECISION NOT NULL CHECK (qy BETWEEN -1 AND 1),
       qz DOUBLE PRECISION NOT NULL CHECK (qz BETWEEN -1 AND 1),
       qw DOUBLE PRECISION NOT NULL CHECK (qw BETWEEN -1 AND 1),
-      cut_length_mm DOUBLE PRECISION CHECK (cut_length_mm BETWEEN 1 AND 6000),
+      cut_length_mm DOUBLE PRECISION CHECK (cut_length_mm BETWEEN 1 AND 1000000000),
       revision INTEGER NOT NULL DEFAULT 1 CHECK (revision > 0),
       created_by UUID REFERENCES users(id) ON DELETE SET NULL,
       created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -138,7 +138,37 @@ export async function initializeCadDesignSchema(pool: Pool): Promise<void> {
     );
 
     ALTER TABLE cad_design_instances ADD COLUMN IF NOT EXISTS cut_length_mm
-      DOUBLE PRECISION CHECK (cut_length_mm BETWEEN 1 AND 6000);
+      DOUBLE PRECISION CHECK (cut_length_mm BETWEEN 1 AND 1000000000);
+
+    ALTER TABLE cad_design_instances DROP CONSTRAINT IF EXISTS cad_design_instances_cut_length_mm_check;
+    ALTER TABLE cad_design_instances ADD CONSTRAINT cad_design_instances_cut_length_mm_check
+      CHECK (cut_length_mm BETWEEN 1 AND 1000000000);
+
+    -- Conversion metadata belongs to the immutable pinned source. Invalid metadata
+    -- yields no cutting capability, including malformed JSON and nonfinite numbers.
+    CREATE OR REPLACE FUNCTION cad_straight_stock_length(metadata JSONB) RETURNS DOUBLE PRECISION
+    LANGUAGE plpgsql IMMUTABLE AS $cad$
+    DECLARE lo DOUBLE PRECISION[]; hi DOUBLE PRECISION[]; axis INTEGER;
+    BEGIN
+      IF metadata->>'units' IS DISTINCT FROM 'mm'
+        OR jsonb_typeof(metadata->'boundsMm'->'min') IS DISTINCT FROM 'array'
+        OR jsonb_typeof(metadata->'boundsMm'->'max') IS DISTINCT FROM 'array'
+        OR jsonb_array_length(metadata->'boundsMm'->'min')<>3
+        OR jsonb_array_length(metadata->'boundsMm'->'max')<>3 THEN RETURN NULL; END IF;
+      FOR axis IN 0..2 LOOP
+        IF jsonb_typeof(metadata->'boundsMm'->'min'->axis) IS DISTINCT FROM 'number'
+          OR jsonb_typeof(metadata->'boundsMm'->'max'->axis) IS DISTINCT FROM 'number' THEN RETURN NULL; END IF;
+        lo[axis+1]:=(metadata->'boundsMm'->'min'->>axis)::DOUBLE PRECISION;
+        hi[axis+1]:=(metadata->'boundsMm'->'max'->>axis)::DOUBLE PRECISION;
+        IF NOT (lo[axis+1] BETWEEN -1000000000 AND 1000000000)
+          OR NOT (hi[axis+1] BETWEEN -1000000000 AND 1000000000)
+          OR hi[axis+1]<=lo[axis+1] THEN RETURN NULL; END IF;
+      END LOOP;
+      IF abs(lo[3])>0.001 OR hi[3]<1 THEN RETURN NULL; END IF;
+      RETURN hi[3];
+    EXCEPTION WHEN OTHERS THEN RETURN NULL;
+    END;
+    $cad$;
 
     -- A cut is a proposal parameter, never a mutation of the manufacturer asset.
     CREATE OR REPLACE FUNCTION cad_validate_instance_cut() RETURNS TRIGGER
@@ -150,7 +180,9 @@ export async function initializeCadDesignSchema(pool: Pool): Promise<void> {
           JOIN material_components p ON p.id=a.component_id
         WHERE c.project_id=NEW.project_id AND c.id=NEW.catalog_item_id
           AND p.component_kind='straight'
-          AND (upper(trim(c.original_filename)),c.source_sha256) IN (VALUES ${verifiedSources})
+          AND NEW.cut_length_mm <= COALESCE(
+            CASE WHEN c.mesh_metadata IS NULL AND (upper(trim(c.original_filename)),c.source_sha256) IN (VALUES ${verifiedSources}) THEN 6000 END,
+            cad_straight_stock_length(c.mesh_metadata))
       ) THEN
         RAISE EXCEPTION 'Cut length is unsupported for this CAD component' USING ERRCODE='23514';
       END IF;
@@ -188,6 +220,30 @@ export async function initializeCadDesignSchema(pool: Pool): Promise<void> {
         AS s(filename,sha256,name,port_type,local_transform,fitting)
         ON upper(trim(c.original_filename))=s.filename AND c.source_sha256=s.sha256
         AND (p.component_kind='straight' OR s.fitting)
+        AND (s.fitting OR c.mesh_metadata IS NULL OR cad_straight_stock_length(c.mesh_metadata) IS NOT NULL)
+      ON CONFLICT (catalog_item_id,name) DO NOTHING;
+
+    -- Add measured stock anchors for all straight catalogue references. Known
+    -- manufacturer frames above win, and existing saved port IDs remain stable.
+    INSERT INTO cad_catalog_ports(id,project_id,catalog_item_id,name,port_type,local_transform)
+      SELECT gen_random_uuid(),c.project_id,c.id,port.name,
+        'cable-ladder-' || round(((c.mesh_metadata->'boundsMm'->'max'->>1)::DOUBLE PRECISION-
+          (c.mesh_metadata->'boundsMm'->'min'->>1)::DOUBLE PRECISION)::NUMERIC,6)::DOUBLE PRECISION::TEXT || 'x' ||
+          round(((c.mesh_metadata->'boundsMm'->'max'->>0)::DOUBLE PRECISION-
+          (c.mesh_metadata->'boundsMm'->'min'->>0)::DOUBLE PRECISION)::NUMERIC,6)::DOUBLE PRECISION::TEXT,
+        jsonb_build_object('position',jsonb_build_object(
+          'x',((c.mesh_metadata->'boundsMm'->'max'->>0)::DOUBLE PRECISION+
+            (c.mesh_metadata->'boundsMm'->'min'->>0)::DOUBLE PRECISION)/2,
+          'y',((c.mesh_metadata->'boundsMm'->'max'->>1)::DOUBLE PRECISION+
+            (c.mesh_metadata->'boundsMm'->'min'->>1)::DOUBLE PRECISION)/2,
+          'z',CASE WHEN port.name='start' THEN 0 ELSE cad_straight_stock_length(c.mesh_metadata) END),
+          'rotation',CASE WHEN port.name='start' THEN '{"x":0,"y":1,"z":0,"w":0}'::JSONB
+            ELSE '{"x":0,"y":0,"z":0,"w":1}'::JSONB END)
+      FROM cad_catalog_items c
+      JOIN material_component_cad_assets a ON a.id=c.material_component_cad_asset_id
+      JOIN material_components p ON p.id=a.component_id
+      CROSS JOIN (VALUES ('start'),('end')) AS port(name)
+      WHERE p.component_kind='straight' AND cad_straight_stock_length(c.mesh_metadata) IS NOT NULL
       ON CONFLICT (catalog_item_id,name) DO NOTHING;
 
     CREATE TABLE IF NOT EXISTS cad_design_connections (
