@@ -2,11 +2,88 @@
 [CmdletBinding(DefaultParameterSetName='Update')]
 param(
     [Parameter(ParameterSetName='Cad')][switch]$RepairCadConverter,
-    [Parameter(ParameterSetName='Account')][switch]$RepairAccountKey
+    [Parameter(ParameterSetName='Account')][switch]$RepairAccountKey,
+    [Parameter(ParameterSetName='Initialize')][switch]$InitializeAccountKey
 )
 
 $ErrorActionPreference = 'Stop'
 $OutputEncoding = [Text.UTF8Encoding]::new($false)
+
+# Also used by Initialize-WfcAccountKey.ps1. Keep the repair self-contained
+# when the restored checkout is pinned to an older container revision.
+function Set-PrivateKeyAcl([IO.FileSystemInfo]$Item, [Security.Principal.SecurityIdentifier]$Sid) {
+    if ($Item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw 'The account encryption path must not be a reparse point.'
+    }
+    $section = [Security.AccessControl.AccessControlSections]::Access
+    $isDirectory = $Item -is [IO.DirectoryInfo]
+    if ($isDirectory) {
+        $acl = [Security.AccessControl.DirectorySecurity]::new()
+        $inheritance = 'OICI'
+    } else {
+        $acl = [Security.AccessControl.FileSecurity]::new()
+        $inheritance = ''
+    }
+    # Use the SID in the binary DACL throughout. Set-Acl can resolve account
+    # names through the PowerShell provider even with a SID-based rule.
+    $acl.SetSecurityDescriptorSddlForm("D:P(A;${inheritance};FA;;;$($Sid.Value))", $section)
+    if ($PSVersionTable.PSEdition -eq 'Core') {
+        [IO.FileSystemAclExtensions]::SetAccessControl($Item, $acl)
+        $actual = [IO.FileSystemAclExtensions]::GetAccessControl($Item, $section)
+    } else {
+        $Item.SetAccessControl($acl)
+        $actual = $Item.GetAccessControl($section)
+    }
+    $rules = @($actual.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))
+    $expected = @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))[0]
+    if (-not $actual.AreAccessRulesProtected -or $rules.Count -ne 1 -or
+        $rules[0].IdentityReference.Value -cne $Sid.Value -or $rules[0].IsInherited -or
+        $rules[0].AccessControlType -ne $expected.AccessControlType -or
+        $rules[0].FileSystemRights -ne $expected.FileSystemRights -or
+        $rules[0].InheritanceFlags -ne $expected.InheritanceFlags -or
+        $rules[0].PropagationFlags -ne $expected.PropagationFlags) {
+        throw 'Windows did not apply the private account encryption permissions.'
+    }
+}
+
+function Initialize-AccountKeyFile {
+    $parent = [IO.Directory]::CreateDirectory((Join-Path $env:LOCALAPPDATA 'WFC-AI'))
+    if ($parent.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Expected a local secrets directory.' }
+    $directory = [IO.Directory]::CreateDirectory((Join-Path $parent.FullName 'AccountEncryption'))
+    $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+    Set-PrivateKeyAcl $directory $sid
+    $path = Join-Path $directory.FullName 'wfc-account-key'
+    if ([IO.File]::Exists($path)) {
+        Set-PrivateKeyAcl ([IO.FileInfo]::new($path)) $sid
+        return $path
+    }
+    $temp = Join-Path $directory.FullName ([guid]::NewGuid().ToString('N'))
+    $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+    $bytes = New-Object byte[] 32
+    try {
+        $stream = [IO.File]::Open($temp, 'CreateNew', 'Write', 'None')
+        try {
+            $rng.GetBytes($bytes)
+            $encoded = [Text.Encoding]::ASCII.GetBytes([Convert]::ToBase64String($bytes))
+            try { $stream.Write($encoded, 0, $encoded.Length) }
+            finally { [Array]::Clear($encoded, 0, $encoded.Length) }
+        } finally { $stream.Dispose() }
+        Set-PrivateKeyAcl ([IO.FileInfo]::new($temp)) $sid
+        try { [IO.File]::Move($temp, $path) }
+        catch [IO.IOException] { if (-not [IO.File]::Exists($path)) { throw } }
+        Set-PrivateKeyAcl ([IO.FileInfo]::new($path)) $sid
+    } finally {
+        $rng.Dispose()
+        [Array]::Clear($bytes, 0, $bytes.Length)
+        if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) }
+    }
+    return $path
+}
+
+if ($InitializeAccountKey) {
+    Initialize-AccountKeyFile
+    return
+}
 
 function Run-Native([string]$Program, [string[]]$Arguments) {
     & $Program @Arguments
@@ -61,8 +138,8 @@ if(table.rows[0].id && (await db.query('SELECT 1 FROM account_openai_keys LIMIT 
 '@
             $query | docker exec -i -w /app $api node -
             if ($LASTEXITCODE -ne 0) { throw 'Cannot safely generate a key. Check the database and restore the original encryption file if personal keys already exist.' }
-            $file = & (Join-Path $source 'scripts/Initialize-WfcAccountKey.ps1')
         }
+        $file = Initialize-AccountKeyFile
     }
     $encoded = [IO.File]::ReadAllText($file).Trim()
     $key = [Convert]::FromBase64String($encoded)

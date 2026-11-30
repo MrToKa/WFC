@@ -1,0 +1,21 @@
+name: Verify Windows account key permissions
+on:
+  push:
+    paths:
+      - 'scripts/*WfcAccountKey*.ps1'
+      - 'scripts/Update-WfcRestore.ps1'
+      - '.github/workflows/account-key-acl.yml'
+permissions:
+  contents: read
+jobs:
+  key-permissions:
+    runs-on: windows-2022
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify NTFS permissions in Windows PowerShell 5.1
+        shell: powershell
+        run: .\scripts\Test-WfcAccountKeyAcl.ps1
+      - name: Verify NTFS permissions in PowerShell Core
+        shell: pwsh
+        run: .\scripts\Test-WfcAccountKeyAcl.ps1
