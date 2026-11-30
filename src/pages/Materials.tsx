@@ -95,6 +95,7 @@ export const Materials = () => {
   const selectedTab =
     requestedTab === 'components' && !componentsEnabled ? 'cableTypes' : requestedTab;
   const [stepRevisions, setStepRevisions] = useState<Record<string, number>>({});
+  const [componentCatalogRevision, setComponentCatalogRevision] = useState(0);
   const [stepStatus, setStepStatus] = useState<'ready' | 'loading' | 'error'>('loading');
   const stepStatusRequest = useRef(0);
   const refreshStepStatus = useCallback(
@@ -433,7 +434,7 @@ export const Materials = () => {
 
       <div className={styles.tabPanel} role="tabpanel" aria-label={selectedTabLabel}>
         {selectedTab === 'components' ? (
-          <MaterialComponentsSection token={token} isAdmin={isAdmin} />
+            <MaterialComponentsSection token={token} isAdmin={isAdmin} catalogRevision={componentCatalogRevision} />
         ) : selectedCatalog && catalogHook ? (
           <CableInstallationMaterialsTab
             pageSize={pageSizes[selectedTab] ?? 10}
@@ -779,18 +780,27 @@ export const Materials = () => {
 
       <AssistantPanel
         page="/materials"
-        catalog={selectedCatalog && catalogHook && isAdmin ? {
+        catalog={selectedCatalog && catalogHook ? {
           endpoint: selectedCatalog.category + 's',
           label: selectedCatalog.label,
           onCreated: () => {
             void catalogHook.reloadCableInstallationMaterials({ showSpinner: false });
             void refreshStepStatus();
           },
-        } : selectedTab === 'cableTypes' && isAdmin ? {
+        } : selectedTab === 'cableTypes' ? {
           endpoint: 'cable-types',
           label: 'Cable types',
           onCreated: () => { void cableTypesHook.reloadCableTypes({ showSpinner: false }); },
-        } : undefined}
+        } : {
+          endpoint: selectedTab === 'loadCurves' ? 'load-curves' : selectedTab,
+          label: selectedTabLabel,
+          onCreated: () => {
+            if (selectedTab === 'trays') void traysHook.loadTrays(traysHook.trayPage, { silent: true });
+            if (selectedTab === 'supports') void supportsHook.loadSupports(supportsHook.supportPage, { silent: true });
+            if (selectedTab === 'loadCurves') void loadCurvesHook.loadLoadCurves(loadCurvesHook.loadCurvePage, { silent: true });
+            if (selectedTab === 'components') setComponentCatalogRevision(value => value + 1);
+          },
+        }}
       />
 
       <TrayDialog

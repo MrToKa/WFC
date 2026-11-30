@@ -1,3 +1,4 @@
+import { registerCatalogAssistant } from '../assistant/materialRequest.js';
 import { registerMaterialExportRoutes, filterMaterialExportRows } from '../utils/materialExcelExport.js';
 import type { PoolClient, QueryResultRow } from 'pg';
 import { randomUUID } from 'crypto';
@@ -441,7 +442,148 @@ const selectMaterialLoadCurvePointsQuery = `
   FROM material_load_curve_points
 `;
 
+async function insertTray(db: Queryable, trayId: string, data: z.infer<typeof createMaterialTraySchema>) {
+  const type = normalizeType(data.type);
+  const manufacturer = normalizeOptionalText(data.manufacturer);
+  const normalizedImageTemplateId = normalizeOptionalUuid(data.imageTemplateId);
+  await db.query(
+    `
+      INSERT INTO material_trays (
+        id,
+        tray_type,
+        manufacturer,
+        height_mm,
+        rung_height_mm,
+        width_mm,
+        weight_kg_per_m,
+        unit_price,
+        minimum_order_quantity,
+        order_measurement,
+        packaging,
+        source,
+        load_curve_id,
+        image_template_id,
+        order_number
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NULL, $13, $14);
+    `,
+    [
+      trayId,
+      type,
+      manufacturer,
+      data.heightMm ?? null,
+      data.rungHeightMm ?? null,
+      data.widthMm ?? null,
+      data.weightKgPerM ?? null,
+      data.unitPrice ?? 0,
+      data.minimumOrderQuantity ?? 1,
+      data.orderMeasurement ?? 'pcs',
+      data.packaging ?? 'pcs',
+      normalizeOptionalText(data.source ?? null),
+      normalizedImageTemplateId,
+      normalizeOptionalText(data.orderNumber)
+    ]
+  );
+}
+
+async function insertSupport(db: Queryable, supportId: string, data: z.infer<typeof createMaterialSupportSchema>) {
+  const type = normalizeType(data.type);
+  const manufacturer = normalizeOptionalText(data.manufacturer);
+  const normalizedImageTemplateId = normalizeOptionalUuid(data.imageTemplateId);
+  await db.query(
+    `
+      INSERT INTO material_supports (
+        id,
+        support_type,
+        manufacturer,
+        height_mm,
+        width_mm,
+        length_mm,
+        weight_kg,
+        unit_price,
+        minimum_order_quantity,
+        order_measurement,
+        packaging,
+        source,
+        image_template_id
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13);
+    `,
+    [
+      supportId,
+      type,
+      manufacturer,
+      data.heightMm ?? null,
+      data.widthMm ?? null,
+      data.lengthMm ?? null,
+      data.weightKg ?? null,
+      data.unitPrice ?? 0,
+      data.minimumOrderQuantity ?? 1,
+      data.orderMeasurement ?? 'pcs',
+      data.packaging ?? 'pcs',
+      normalizeOptionalText(data.source ?? null),
+      normalizedImageTemplateId
+    ]
+  );
+}
+
+async function insertLoadCurve(client: PoolClient, data: z.infer<typeof createMaterialLoadCurveSchema>) {
+  const name = normalizeType(data.name);
+  const description = normalizeOptionalText(data.description ?? null);
+  const trayId = normalizeOptionalUuid(data.trayId);
+  const points = normalizeLoadCurvePoints(data.points);
+  const loadCurveId = randomUUID();
+  await client.query(
+    `
+      INSERT INTO material_load_curves (
+        id,
+        name,
+        description,
+        tray_id
+      ) VALUES ($1, $2, $3, $4);
+    `,
+    [loadCurveId, name, description, trayId]
+  );
+
+  if (points.length > 0) {
+    const insertValues: unknown[] = [];
+    const valueClauses: string[] = [];
+
+    points.forEach((point, index) => {
+      const baseIndex = index * 5;
+      insertValues.push(
+        randomUUID(),
+        loadCurveId,
+        index + 1,
+        point.spanM,
+        point.loadKnPerM
+      );
+      valueClauses.push(
+        `(${baseIndex + 1}, ${baseIndex + 2}, ${baseIndex + 3}, ${baseIndex + 4}, ${baseIndex + 5})`
+      );
+    });
+
+    await client.query(
+      `
+        INSERT INTO material_load_curve_points (
+          id,
+          load_curve_id,
+          point_order,
+          span_m,
+          load_kn_per_m
+        ) VALUES ${valueClauses.join(', ')};
+      `,
+      insertValues
+    );
+  }
+  return loadCurveId;
+}
+
 const materialsRouter = Router();
+registerCatalogAssistant(materialsRouter, 'Trays', '/trays/assistant',
+  createMaterialTraySchema.omit({ imageTemplateId: true }), (client, data) => insertTray(client, randomUUID(), data));
+registerCatalogAssistant(materialsRouter, 'Supports', '/supports/assistant',
+  createMaterialSupportSchema.omit({ imageTemplateId: true }), (client, data) => insertSupport(client, randomUUID(), data));
+registerCatalogAssistant(materialsRouter, 'Load curves', '/load-curves/assistant',
+  createMaterialLoadCurveSchema.omit({ trayId: true }), insertLoadCurve);
 
 const mapLoadCurvesWithPoints = async (
   db: Queryable,
@@ -567,8 +709,6 @@ materialsRouter.post(
     }
 
     const data = parseResult.data;
-    const type = normalizeType(data.type);
-    const manufacturer = normalizeOptionalText(data.manufacturer ?? null);
     const normalizedImageTemplateId = normalizeOptionalUuid(
       data.imageTemplateId ?? null
     );
@@ -589,43 +729,7 @@ materialsRouter.post(
     const trayId = randomUUID();
 
     try {
-      await pool.query(
-        `
-          INSERT INTO material_trays (
-            id,
-            tray_type,
-            manufacturer,
-            height_mm,
-            rung_height_mm,
-            width_mm,
-            weight_kg_per_m,
-            unit_price,
-            minimum_order_quantity,
-            order_measurement,
-            packaging,
-            source,
-            load_curve_id,
-            image_template_id,
-            order_number
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NULL, $13, $14);
-        `,
-        [
-          trayId,
-          type,
-          manufacturer,
-          data.heightMm ?? null,
-          data.rungHeightMm ?? null,
-          data.widthMm ?? null,
-          data.weightKgPerM ?? null,
-          data.unitPrice ?? 0,
-          data.minimumOrderQuantity ?? 1,
-          data.orderMeasurement ?? 'pcs',
-          data.packaging ?? 'pcs',
-          normalizeOptionalText(data.source ?? null),
-          normalizedImageTemplateId,
-          normalizeOptionalText(data.orderNumber)
-        ]
-      );
+      await insertTray(pool, trayId, data);
 
       const trayResult = await pool.query<MaterialTrayRow>(
         `
@@ -1369,9 +1473,6 @@ materialsRouter.post(
   }
 
   const data = parseResult.data;
-  const type = normalizeType(data.type);
-  const manufacturer = normalizeOptionalText(data.manufacturer ?? null);
-
   const normalizedImageTemplateId = normalizeOptionalUuid(
     data.imageTemplateId ?? null
   );
@@ -1392,40 +1493,7 @@ materialsRouter.post(
   const supportId = randomUUID();
 
   try {
-      await pool.query(
-        `
-          INSERT INTO material_supports (
-            id,
-            support_type,
-            manufacturer,
-            height_mm,
-            width_mm,
-            length_mm,
-            weight_kg,
-            unit_price,
-            minimum_order_quantity,
-            order_measurement,
-            packaging,
-            source,
-            image_template_id
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13);
-        `,
-        [
-          supportId,
-          type,
-          manufacturer,
-          data.heightMm ?? null,
-          data.widthMm ?? null,
-          data.lengthMm ?? null,
-          data.weightKg ?? null,
-          data.unitPrice ?? 0,
-          data.minimumOrderQuantity ?? 1,
-          data.orderMeasurement ?? 'pcs',
-          data.packaging ?? 'pcs',
-          normalizeOptionalText(data.source ?? null),
-          normalizedImageTemplateId
-        ]
-      );
+      await insertSupport(pool, supportId, data);
 
       const supportResult = await pool.query<MaterialSupportRow>(
         `
@@ -2142,62 +2210,13 @@ materialsRouter.post(
     }
 
     const data = parseResult.data;
-    const name = normalizeType(data.name);
-    const description = normalizeOptionalText(data.description ?? null);
-    const trayId = normalizeOptionalUuid(data.trayId);
-    const points = normalizeLoadCurvePoints(data.points);
-
     let client: PoolClient | undefined;
 
     try {
       client = await pool.connect();
       await client.query('BEGIN');
 
-      const loadCurveId = randomUUID();
-      await client.query(
-        `
-          INSERT INTO material_load_curves (
-            id,
-            name,
-            description,
-            tray_id
-          ) VALUES ($1, $2, $3, $4);
-        `,
-        [loadCurveId, name, description, trayId]
-      );
-
-      if (points.length > 0) {
-        const insertValues: unknown[] = [];
-        const valueClauses: string[] = [];
-
-        points.forEach((point, index) => {
-          const baseIndex = index * 5;
-          insertValues.push(
-            randomUUID(),
-            loadCurveId,
-            index + 1,
-            point.spanM,
-            point.loadKnPerM
-          );
-          valueClauses.push(
-            `($${baseIndex + 1}, $${baseIndex + 2}, $${baseIndex + 3}, $${baseIndex + 4}, $${baseIndex + 5})`
-          );
-        });
-
-        await client.query(
-          `
-            INSERT INTO material_load_curve_points (
-              id,
-              load_curve_id,
-              point_order,
-              span_m,
-              load_kn_per_m
-            ) VALUES ${valueClauses.join(', ')};
-          `,
-          insertValues
-        );
-      }
-
+      const loadCurveId = await insertLoadCurve(client, data);
       const loadCurve = await fetchMaterialLoadCurveById(client, loadCurveId);
       await client.query('COMMIT');
 

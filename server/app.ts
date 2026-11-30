@@ -1,4 +1,4 @@
-import { pageAssistantRouter } from './assistant/pageRoutes.js';
+import { pageAssistantRouter, catalogQuestionRouter } from './assistant/pageRoutes.js';
 import { materialChangeLogsRouter } from './routes/materialChangeLogsRoutes.js';
 import { withMaterialAuditActor } from './services/materialAuditContext.js';
 import cors from 'cors';
@@ -146,6 +146,7 @@ export const createApp = (): Express => {
   app.use('/api/users', userRouter);
   app.use('/api/admin', adminUsersRouter);
   app.use('/api/materials', authenticate, requireCatalogAccess, withMaterialAuditActor);
+  app.use('/api/materials', catalogQuestionRouter);
   app.use('/api/materials/change-logs', materialChangeLogsRouter);
   app.use('/api/templates', authenticate, requireCatalogAccess);
   app.use('/api/materials/cable-installation-materials', materialCableInstallationMaterialsRouter);

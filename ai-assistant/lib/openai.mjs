@@ -247,7 +247,7 @@ export function createOpenAIAdapter({ apiKey, model, fetchImpl = globalThis.fetc
       let payload;
       try {
         payload = JSON.stringify({ model, input, store: false, background: false,
-          ...(webSearch ? { tools: [{ type: 'web_search' }], tool_choice: 'required',
+          ...(webSearch ? { tools: [{ type: 'web_search' }], tool_choice: webSearch === 'auto' ? 'auto' : 'required',
             include: ['web_search_call.action.sources'] } : { tools: [] }),
           ...(reasoningEffort === undefined ? {} : { reasoning: { effort: reasoningEffort } }),
           max_output_tokens: maxOutputTokens, text: { format: { type: 'json_schema', name: 'wfc_document_analysis', strict: true, schema } } });

@@ -5,12 +5,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { componentSchema, materialComponentsRouter, materialTrayCadRouter } from './routes.js';
 
 const mocks = vi.hoisted(() => ({ query: vi.fn(), transaction: vi.fn(), upload: vi.fn(), remove: vi.fn(), convert: vi.fn() }));
+vi.mock('../db.js', () => ({ pool: { query: vi.fn() } }));
 vi.mock('../services/materialAuditPool.js', () => ({ materialAuditPool: { query: mocks.query }, withMaterialTransaction: mocks.transaction }));
 vi.mock('../services/objectStorageService.js', () => ({
   getProjectBucket: () => 'isolated-test', uploadObject: mocks.upload, deleteObject: mocks.remove, getObjectStream: vi.fn(),
 }));
 vi.mock('../cadDesign/converter.js', () => ({ convertStepToMesh: mocks.convert }));
-vi.mock('../middleware.js', () => ({ requireAdmin: (req: express.Request, res: express.Response, next: express.NextFunction) => {
+vi.mock('../middleware.js', () => ({ authenticate: (_req: express.Request, _res: express.Response, next: express.NextFunction) => next(),
+  requireAdmin: (req: express.Request, res: express.Response, next: express.NextFunction) => {
   if (req.header('x-test-admin') === 'yes') next(); else res.status(403).json({ code: 'ADMIN_REQUIRED' });
 } }));
 const componentId = '00000000-0000-4000-8000-000000000001';

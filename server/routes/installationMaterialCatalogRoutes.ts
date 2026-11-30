@@ -174,7 +174,7 @@ export const createInstallationMaterialCatalogRouter = (
 
   const router = Router();
   registerMaterialAssistant(router, config.label, (client, data) =>
-    insertInstallationMaterial(client, config.table, data),
+    insertInstallationMaterial(client, config.table, data), config.table,
   );
 
   const isPostgresError = (error: unknown, code: string): boolean =>

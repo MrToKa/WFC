@@ -1,3 +1,5 @@
+import type { PoolClient } from 'pg';
+import { registerCatalogAssistant } from '../assistant/materialRequest.js';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { Router, type NextFunction, type Request, type Response } from 'express';
@@ -113,6 +115,36 @@ materialComponentsRouter.get('/', safe(async (req, res) => {
   [parsed.data.familyId ?? null, parsed.data.componentKind ?? null]);
   res.json({ components: rows.rows });
 }));
+async function insertComponent(client: PoolClient, id: string, manufacturer: string, value: z.infer<typeof componentSchema>) {
+  await client.query(`INSERT INTO material_components
+    (id,family_id,manufacturer,part_number,component_kind,name,material_tray_id,width_mm,height_mm,length_mm)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+  [id,value.familyId,manufacturer,value.partNumber,value.componentKind,value.name,
+    value.materialTrayId ?? null,value.widthMm ?? null,value.heightMm ?? null,value.lengthMm ?? null]);
+}
+
+const assistantComponent = z.object({
+  manufacturer: familySchema.shape.manufacturer, familyName: familySchema.shape.name,
+  partNumber: text(200), name: text(200), componentKind: z.enum(materialComponentKinds),
+  widthMm: dimension, heightMm: dimension, lengthMm: dimension,
+}).strict();
+
+registerCatalogAssistant(materialComponentsRouter, 'Components', '/assistant', assistantComponent, async (client, data) => {
+  const { manufacturer, familyName, ...product } = data;
+  await client.query(
+    'INSERT INTO material_product_families (id,manufacturer,name) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING',
+    [randomUUID(), manufacturer, familyName],
+  );
+  const family = await client.query<{ id: string; manufacturer: string }>(
+    `SELECT id,manufacturer FROM material_product_families f WHERE LOWER(TRIM(manufacturer)) = LOWER(TRIM($1))
+       AND LOWER(TRIM(name)) = LOWER(TRIM($2)) AND NOT EXISTS
+       (SELECT 1 FROM material_components c WHERE c.family_id=f.id AND NOT (${ordinaryComponentCondition})) FOR SHARE`,
+    [manufacturer, familyName],
+  );
+  if (!family.rows[0]) throw new Error('Invalid public component family');
+  await insertComponent(client, randomUUID(), family.rows[0].manufacturer, { ...product, familyId: family.rows[0].id });
+});
+
 materialComponentsRouter.post('/', requireAdmin, safe(async (req, res) => {
   const parsed = componentSchema.safeParse(req.body);
   if (!parsed.success) { bad(res, 'INVALID_MATERIAL_COMPONENT'); return; }
@@ -128,11 +160,7 @@ materialComponentsRouter.post('/', requireAdmin, safe(async (req, res) => {
       if (!tray.rows[0] || tray.rows[0].tray_type.trim().toLowerCase() !== value.partNumber.toLowerCase() ||
           (tray.rows[0].manufacturer?.trim() || 'Unspecified').toLowerCase() !== family.rows[0].manufacturer.toLowerCase()) return false;
     }
-    await client.query(`INSERT INTO material_components
-      (id,family_id,manufacturer,part_number,component_kind,name,material_tray_id,width_mm,height_mm,length_mm)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-    [id,value.familyId,family.rows[0].manufacturer,value.partNumber,value.componentKind,value.name,
-      value.materialTrayId ?? null,value.widthMm ?? null,value.heightMm ?? null,value.lengthMm ?? null]);
+    await insertComponent(client, id, family.rows[0].manufacturer, value);
     return true;
   });
   if (!created) { bad(res, 'INVALID_MATERIAL_REFERENCE', 409); return; }

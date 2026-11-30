@@ -39,7 +39,8 @@ afterEach(async () => {
 async function send(authorization = 'Bearer admin', prompt = 'Add A2 washer, part 123') {
   const app = express();
   const router = Router();
-  registerMaterialAssistant(router, 'Instrument installation material', mocks.insert);
+  registerMaterialAssistant(router, 'Instrument installation material', mocks.insert, 'material_instrument_installation_materials');
+  mocks.query.mockImplementation(async (sql: string) => ({ rows: sql.includes('FROM users') ? [{ is_admin: true }] : [] }));
   app.use(express.json(), router);
   server = app.listen(0, '127.0.0.1');
   await new Promise<void>((resolve) => server!.once('listening', resolve));
@@ -88,5 +89,16 @@ describe('material assistant', () => {
   it('rejects non-admin requests before calling the worker', async () => {
     expect((await send('Bearer engineer')).status).toBe(403);
     expect(mocks.ask).not.toHaveBeenCalled();
+  });
+
+  it('reports both added and duplicate items and preserves a verified research URL', async () => {
+    const source = 'https://example.test/vendor/product';
+    const rows = ['A', 'B'].map(type => ({ type, manufacturer: 'Vendor', partNo: type, source }));
+    mocks.ask.mockResolvedValue({ answer: 'Candidates', materials: rows, verifiedSources: [source], unresolved: ['C — ambiguous'] });
+    mocks.insert.mockRejectedValueOnce(Object.assign(new Error(), { code: '23505' })).mockResolvedValueOnce({});
+    const res = await send('Bearer admin', 'Research and add A, B and C by Vendor');
+    expect(await res.json()).toMatchObject({ created: 1, catalogReport: { added: ['B'], existing: ['A'], unresolved: ['C — ambiguous'] } });
+    expect(mocks.insert).toHaveBeenLastCalledWith(expect.anything(), rows[1]);
+    expect(mocks.query).toHaveBeenCalledWith('ROLLBACK TO SAVEPOINT catalog_item');
   });
 });

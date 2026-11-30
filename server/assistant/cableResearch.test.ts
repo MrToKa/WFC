@@ -9,7 +9,9 @@ vi.mock('../services/materialAuditPool.js', () => ({
   materialAuditPool: { query: mocks.lookup },
   withMaterialTransaction: (run: (client: unknown) => unknown) => run({ query: mocks.query }),
 }));
-vi.mock('./pageRequest.js', () => ({ requestPageAssistant: mocks.research }));
+vi.mock('./pageRequest.js', async original => ({
+  ...await original<typeof import('./pageRequest.js')>(), requestPageAssistant: mocks.research,
+}));
 vi.mock('./accountTransport.js', () => ({
   requireAssistantKey: ((_req, _res, next) => next()) satisfies RequestHandler,
 }));
@@ -55,13 +57,63 @@ it('skips the provider when all names already exist', async () => {
 });
 
 it('saves selected records and skips an identical retry', async () => {
-  mocks.query.mockResolvedValueOnce({}).mockResolvedValueOnce({ rowCount: 0 })
-    .mockResolvedValueOnce({}).mockResolvedValueOnce({ rowCount: 1 });
+  const admin = { rows: [{ is_admin: true }] };
+  mocks.query.mockResolvedValueOnce(admin).mockResolvedValueOnce({}).mockResolvedValueOnce({ rows: [] })
+    .mockResolvedValueOnce(admin).mockResolvedValueOnce({}).mockResolvedValueOnce({ rows: [cable] });
   expect(await (await post('save', { materials: [cable] })).json()).toEqual({ added: [cable.name], existing: [] });
   expect(await (await post('save', { materials: [cable] })).json()).toEqual({ added: [], existing: [cable.name] });
   expect(mocks.insert).toHaveBeenCalledTimes(1);
   expect(mocks.insert).toHaveBeenCalledWith(expect.anything(), cable);
   expect(mocks.research).not.toHaveBeenCalled();
+});
+
+const types = ['NYY-J 5x2,5 RE', 'NYY-J 3x2,5 RE', 'NYY-J 5x1,5 RE', 'NYY-J 5x16 RM', 'NYY-J 5x10 RM'];
+const importText = types.map((type, i) =>
+  `Type (${i + 1}) - Cable type "${type}" was not found in this project. Add it to Cable Types first.`).join('\n');
+const prompt = 'Провери в HELUKABEL и добави тези типове.\nValidation errors by reason\n' + importText;
+const command = { action: 'add', names: types, manufacturer: 'HELUKABEL', requirements: '' };
+
+it('runs the pasted import report and manufacturer instruction as one command', async () => {
+  const products = types.map((name, i) => ({ ...cable, name, partNo: String(i), manufacturer: 'HELUKABEL GmbH' }));
+  mocks.research.mockResolvedValueOnce({ answer: '', command: {
+    ...command, names: types.map(name => name.replace('x', '×').replace(',', '.')),
+  } }).mockResolvedValueOnce({ answer: 'Found', materials: products });
+  mocks.lookup.mockResolvedValue({ rows: [] });
+  mocks.query.mockResolvedValueOnce({ rows: [{ is_admin: true }] }).mockResolvedValue({ rows: [] });
+  const response = await post('', { prompt });
+  expect(response.status).toBe(201);
+  expect(await response.json()).toMatchObject({ created: 5, report: { added: types, unresolved: [], materials: products } });
+  const planInput = mocks.research.mock.calls[0][1] as string;
+  expect(planInput).toContain('HELUKABEL');
+  expect(planInput).not.toContain('Add it to Cable Types first');
+  expect(JSON.parse(mocks.research.mock.calls[1][1])).toEqual({ names: types, manufacturer: 'HELUKABEL', requirements: '' });
+  expect(mocks.insert).toHaveBeenCalledTimes(5);
+});
+
+it('reports a partial command using actual outcomes and excludes a different manufacturer', async () => {
+  mocks.lookup.mockResolvedValue({ rows: [{ name: types[0], manufacturer: 'HELUKABEL' }, { name: types[1], manufacturer: 'Other' }] });
+  mocks.research.mockResolvedValueOnce({ command, answer: '' }).mockResolvedValueOnce({
+    answer: 'All five found', materials: [{ ...cable, name: types[2], manufacturer: 'HELUKABEL' }, { ...cable, name: types[3] }],
+  });
+  mocks.query.mockResolvedValueOnce({ rows: [{ is_admin: true }] }).mockResolvedValue({ rows: [] });
+  const response = await post('', { prompt });
+  expect(await response.json()).toMatchObject({ created: 1, report: {
+    existing: [types[0]], conflicts: [types[1]], added: [types[2]], unresolved: types.slice(3),
+  } });
+  expect(mocks.insert).toHaveBeenCalledOnce();
+});
+
+it('returns research-only results and answers questions without writing', async () => {
+  mocks.lookup.mockResolvedValue({ rows: [] });
+  mocks.research.mockResolvedValueOnce({ command: { ...command, action: 'lookup' }, answer: '' })
+    .mockResolvedValueOnce({ materials: [{ ...cable, name: types[0], manufacturer: 'HELUKABEL' }], answer: 'Found' })
+    .mockResolvedValueOnce({ command: { ...command, action: 'answer', names: [] }, answer: 'Use Cable installation materials.' });
+  const result = await post('', { prompt: 'Провери в HELUKABEL без запис.\n' + importText });
+  expect(await result.json()).toMatchObject({ created: 0, report: { added: [], materials: [{ name: types[0] }] } });
+  expect(await (await post('', { prompt: 'Where do installation accessories go?' })).json()).toEqual({
+    created: 0, answer: 'Use Cable installation materials.',
+  });
+  expect(mocks.query).not.toHaveBeenCalled();
 });
 
 it('rejects unauthorized calls and validates the whole selection before writing', async () => {

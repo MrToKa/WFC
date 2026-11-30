@@ -66,7 +66,8 @@ export function AssistantPanel({
                     key={JSON.stringify([user.id, token, page, catalog?.endpoint])}
                     token={token}
                     page={page}
-                    catalog={user.isAdmin ? catalog : undefined}
+                    catalog={catalog}
+                    readOnly={!user.isAdmin}
                   />
                 )}
               </Suspense>

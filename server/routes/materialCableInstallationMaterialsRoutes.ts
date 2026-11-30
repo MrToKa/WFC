@@ -122,7 +122,7 @@ materialCableInstallationMaterialsRouter.get(
 );
 
 registerMaterialAssistant(materialCableInstallationMaterialsRouter, 'Cable installation materials', (client, data) =>
-  insertInstallationMaterial(client, 'material_cable_installation_materials', data),
+  insertInstallationMaterial(client, 'material_cable_installation_materials', data), 'material_cable_installation_materials',
 );
 
 materialCableInstallationMaterialsRouter.post(

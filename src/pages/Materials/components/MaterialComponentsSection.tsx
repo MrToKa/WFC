@@ -73,6 +73,7 @@ export function MaterialComponentsSection({
   materialOwner,
   onBusyChange,
   onAssetsChange,
+  catalogRevision = 0,
 }: {
   token: string | null;
   isAdmin: boolean;
@@ -80,6 +81,7 @@ export function MaterialComponentsSection({
   materialOwner?: { category: Exclude<StandardMaterialOwnerCategory, 'cable-type' | 'tray'>; id: string };
   onBusyChange?: (busy: boolean) => void;
   onAssetsChange?: () => void;
+  catalogRevision?: number;
 }) {
   const styles = useStyles();
   const ownerPath = materialOwner ? `/materials/${materialOwner.category}/${materialOwner.id}` : null;
@@ -153,7 +155,7 @@ export function MaterialComponentsSection({
     const controller = new AbortController();
     void load(controller.signal);
     return () => controller.abort();
-  }, [load]);
+  }, [load, catalogRevision]);
 
   useEffect(() => {
     assetLoad.current?.abort();
