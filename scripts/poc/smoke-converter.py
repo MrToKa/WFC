@@ -9,10 +9,41 @@ import re
 import tempfile
 import threading
 from http.server import HTTPServer
+from unittest.mock import patch
 
 import cadquery as cq
 import converter
 from converter import convert_step, assemble_step, cut_straight_solids
+
+
+def check_http_health():
+    server = HTTPServer(("127.0.0.1", 0), converter.Handler)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+
+    def request(expected_status, expected_body):
+        connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+        try:
+            connection.request("GET", "/health")
+            response = connection.getresponse()
+            assert response.status == expected_status
+            assert json.loads(response.read()) == expected_body
+        finally:
+            connection.close()
+
+    try:
+        request(200, {"status": "ok"})
+        for failure in (FileNotFoundError("No usable temporary directory"), PermissionError("Read-only filesystem")):
+            with patch.object(converter.tempfile, "TemporaryDirectory", side_effect=failure):
+                request(503, {"code": "CAD_TEMP_UNAVAILABLE"})
+        with patch("builtins.open", side_effect=OSError("No space left on device")):
+            request(503, {"code": "CAD_TEMP_UNAVAILABLE"})
+        request(200, {"status": "ok"})
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=5)
+    return {"writable": 200, "missingOrReadOnlyOrFull": 503, "recovered": 200}
 
 
 def check_http_cut(original):
@@ -336,6 +367,7 @@ def main():
         else:
             raise AssertionError("129 assembly parts were accepted")
         cut_report = check_cut_stock(work)
+        health_report = check_http_health()
         generic_report = check_generic_stock(work)
         metadata_report = check_section_metadata(work, encoded, source_id)
         print(json.dumps({
@@ -343,6 +375,7 @@ def main():
             "meshTriangles": mesh["triangleCount"],
             "exportedSolids": len(solids), "bytes": len(result),
             "straightCut": cut_report,
+            "temporaryStorageHealth": health_report,
             "genericStraightCut": generic_report,
             "sectionMetadata": metadata_report,
             "assemblyPartLimit": {"accepted": 128, "rejected": 129,

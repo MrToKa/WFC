@@ -468,6 +468,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/health":
+            # Exercise the same temporary workspace used by conversion. A
+            # read-only deployment without /tmp must never report ready.
+            try:
+                with tempfile.TemporaryDirectory(prefix="wfc-cad-health-") as work:
+                    with open(os.path.join(work, "probe"), "wb") as probe:
+                        probe.write(b"wfc")
+                        probe.flush()
+            except OSError:
+                self.respond(503, {"code": "CAD_TEMP_UNAVAILABLE"})
+                return
             self.respond(200, {"status": "ok"})
         else:
             self.respond(404, {"code": "NOT_FOUND"})

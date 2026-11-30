@@ -18,7 +18,8 @@ services:
     pids_limit: 128
     mem_limit: 1g
     cpus: 2.0
-    tmpfs: ["/tmp:size=64m,mode=1777"]
+    # Required by STEP import/export; keep the container root read-only.
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777"]
     environment:
       WFC_CAD_CONVERTER_TOKEN: ${WFC_CAD_CONVERTER_TOKEN:?Configure the private CAD converter token}
       PYTHONUNBUFFERED: "1"
