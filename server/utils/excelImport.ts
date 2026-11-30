@@ -181,8 +181,25 @@ export const validateExcelImport = (
   return issues;
 };
 
-export const excelImportError = (issues: readonly ExcelImportIssue[]) => ({
-  error: `Import cancelled: ${issues.length} validation ${issues.length === 1 ? 'error' : 'errors'}. No data was changed. Correct the workbook and upload it again.`,
-  issues: issues.slice(0, 100),
-  totalIssues: issues.length,
-});
+const validationDetailLimit = 100;
+
+export const excelImportError = (
+  issues: readonly ExcelImportIssue[],
+  { summarizeOverflow = false } = {},
+) => {
+  const response = {
+    error: `Import cancelled: ${issues.length} validation ${issues.length === 1 ? 'error' : 'errors'}. No data was changed. Correct the workbook and upload it again.`,
+    issues: issues.slice(0, validationDetailLimit),
+    totalIssues: issues.length,
+  };
+  if (!summarizeOverflow || issues.length <= validationDetailLimit) return response;
+
+  const groups = new Map<string, { column: string; message: string; count: number }>();
+  for (const { column, message } of issues) {
+    const key = JSON.stringify([column, message]);
+    const group = groups.get(key);
+    if (group) group.count += 1;
+    else if (groups.size < validationDetailLimit) groups.set(key, { column, message, count: 1 });
+  }
+  return { ...response, issueGroups: [...groups.values()] };
+};

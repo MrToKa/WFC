@@ -3657,7 +3657,7 @@ cablesRouter.post(
     const seenCableIds = new Set<number>();
 
     if (issues.length > 0) {
-      res.status(400).json(excelImportError(issues));
+      res.status(400).json(excelImportError(issues, { summarizeOverflow: true }));
       return;
     }
 
@@ -3858,7 +3858,7 @@ cablesRouter.post(
 
       if (missingTypes.length > 0) {
         await client.query('ROLLBACK');
-        res.status(400).json(excelImportError(missingTypes));
+        res.status(400).json(excelImportError(missingTypes, { summarizeOverflow: true }));
         return;
       }
 
@@ -3921,7 +3921,7 @@ cablesRouter.post(
         }));
       if (missingCableTypes.length > 0) {
         await client.query('ROLLBACK');
-        res.status(400).json(excelImportError(missingCableTypes));
+        res.status(400).json(excelImportError(missingCableTypes, { summarizeOverflow: true }));
         return;
       }
 

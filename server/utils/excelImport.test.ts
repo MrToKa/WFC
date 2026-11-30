@@ -81,6 +81,28 @@ describe('Excel workbook validation', () => {
     expect(response.error).toContain('No data was changed');
   });
 
+  it('summarizes cable validation reasons that occur beyond the row detail limit', () => {
+    const missingType = (name: string) =>
+      `Cable type "${name}" was not found in this project. Add it to Cable Types first.`;
+    const types = [
+      ['NYY-J 5x2,5 RE', 132],
+      ['NYY-J 3x2,5 RE', 11],
+      ['NYY-J 5x1,5 RE', 18],
+      ['NYY-J 5x16 RM', 6],
+      ['NYY-J 5x10 RM', 5],
+    ] as const;
+    let row = 2;
+    const issues = types.flatMap(([name, count]) =>
+      Array.from({ length: count }, () => ({ row: row++, column: 'Type', message: missingType(name) })),
+    );
+    const response = excelImportError(issues, { summarizeOverflow: true });
+    expect(response.issues).toEqual(issues.slice(0, 100));
+    expect(response.totalIssues).toBe(172);
+    expect(response).toMatchObject({
+      issueGroups: types.map(([name, count]) => ({ column: 'Type', message: missingType(name), count })),
+    });
+  });
+
   it('rejects required identifiers hidden by Excel number formatting', () => {
     const sheet = XLSX.utils.aoa_to_sheet([['Type'], [1]]);
     sheet.A2.z = ';;;';

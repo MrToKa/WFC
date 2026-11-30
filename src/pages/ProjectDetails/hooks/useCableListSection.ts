@@ -1175,7 +1175,7 @@ export const useCableListSection = ({
           setImportDialog((previous) => ({
             ...previous,
             loading: false,
-            error: err instanceof Error ? err.message : 'The workbook could not be checked.',
+            error: err instanceof Error ? err : { message: 'The workbook could not be checked.' },
           }));
       } finally {
         if (ticket === importTicket.current) setIsImporting(false);
@@ -1272,8 +1272,8 @@ export const useCableListSection = ({
         committing: false,
         error:
           err instanceof Error
-            ? err.message
-            : 'Import was not confirmed. Check the current cable list before retrying.',
+            ? err
+            : { message: 'Import was not confirmed. Check the current cable list before retrying.' },
       }));
       showToast(excelImportErrorToast(err, file.name));
     } finally {

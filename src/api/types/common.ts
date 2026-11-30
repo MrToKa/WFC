@@ -18,6 +18,8 @@ export type ExcelImportIssue = {
   message: string;
 };
 
+export type ExcelImportIssueGroup = Pick<ExcelImportIssue, 'column' | 'message'> & { count: number };
+
 export type ExcelImportSummary = {
   inserted?: number;
   created?: number;

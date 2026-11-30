@@ -86,6 +86,24 @@ describe.each(imports)('Excel upload %s', (path, upload) => {
 });
 
 describe('Excel upload response handling', () => {
+  it('preserves reason counts alongside row details in cable preview failures', async () => {
+    const message = 'Cable type "NYY-J 5x2,5 RE" was not found in this project.';
+    const issues = [{ row: 2, column: 'Type', message }];
+    const group = { column: 'Type', message, count: 132 };
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({
+        error: 'Import cancelled.',
+        issues,
+        issueGroups: [group, { ...group, count: -1 }, { ...group, count: '6' }],
+        totalIssues: 172,
+      }), { status: 400 }),
+    );
+
+    await expect(
+      importCables('token', 'project', new File(['workbook'], 'lights.xlsx'), { preview: true }),
+    ).rejects.toMatchObject({ issues, issueGroups: [group], totalIssues: 172 });
+  });
+
   it.each([200, 500])('preserves unchanged cable totals for HTTP %i', async (status) => {
     const summary = { inserted: 0, updated: 1, unchanged: 3, skipped: 0 };
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(

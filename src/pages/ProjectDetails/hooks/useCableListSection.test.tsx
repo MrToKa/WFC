@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChangeEvent } from 'react';
+import { ApiError } from '@/api/http';
 import type { Cable } from '@/api/types/cable';
 import { emptyRoutingControl } from '../../../../shared/cableRoutingControl';
 const api = vi.hoisted(() => ({
@@ -149,7 +150,7 @@ describe('cable routing review and inline submission', () => {
     api.importCables.mockResolvedValue({ summary, cables: [] });
     const { result, rerender, props } = mount();
     await act(() => result.current.handleImportCables(upload()));
-    expect(result.current.cableImportDialog.state.error).toMatch(/could not be verified/);
+    expect(result.current.cableImportDialog.state.error?.message).toMatch(/could not be verified/);
     act(() => result.current.cableImportDialog.onCommit());
     expect(api.importCables).toHaveBeenCalledTimes(1);
     await act(async () => {
@@ -157,6 +158,26 @@ describe('cable routing review and inline submission', () => {
     });
     act(() => result.current.cableImportDialog.onCommit());
     expect(api.importCables).toHaveBeenCalledTimes(1);
+  });
+  it.each(['preview', 'commit'])('keeps validation issues from the %s response in the import dialog', async (phase) => {
+    const error = new ApiError(400, 'Import cancelled. No data was changed.');
+    error.issues = [{ row: 5, column: 'Type', message: 'Cable type was not found in this project.' }];
+    error.issueGroups = [{ column: 'Type', message: 'Cable type was not found in this project.', count: 172 }];
+    error.totalIssues = 172;
+    if (phase === 'commit') {
+      api.importCables.mockResolvedValueOnce({ preview: true, revisionDigest: digest, summary, cables: [] });
+    }
+    api.importCables.mockRejectedValueOnce(error);
+    const { result } = mount();
+    await act(() => result.current.handleImportCables(upload()));
+    if (phase === 'commit') act(() => result.current.cableImportDialog.onCommit());
+    await waitFor(() =>
+      expect(result.current.cableImportDialog.state).toMatchObject({
+        loading: false,
+        committing: false,
+        error: { message: error.message, issues: error.issues, issueGroups: error.issueGroups, totalIssues: 172 },
+      }),
+    );
   });
   it('keeps every blocked tag and all reasons in the completed report and toaster', async () => {
     const blocked = {

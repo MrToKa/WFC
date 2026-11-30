@@ -1,4 +1,4 @@
-import type { ApiErrorPayload, ExcelImportIssue, ExcelImportSummary } from './types';
+import type { ApiErrorPayload, ExcelImportIssue, ExcelImportIssueGroup, ExcelImportSummary } from './types';
 import { readStoredToken } from './session';
 
 export class ApiError extends Error {
@@ -7,6 +7,7 @@ export class ApiError extends Error {
   templateId?: string;
   fileId?: string;
   issues?: ExcelImportIssue[];
+  issueGroups?: ExcelImportIssueGroup[];
   totalIssues?: number;
   summary?: ExcelImportSummary;
 
@@ -84,6 +85,17 @@ const responseError = (status: number, payload: unknown, fallback: string): ApiE
           issue.row >= 1 &&
           typeof issue.column === 'string' &&
           typeof issue.message === 'string',
+      );
+    }
+    if (Array.isArray(payload.issueGroups)) {
+      apiError.issueGroups = payload.issueGroups.filter(
+        (group): group is ExcelImportIssueGroup =>
+          isRecord(group) &&
+          typeof group.column === 'string' &&
+          typeof group.message === 'string' &&
+          typeof group.count === 'number' &&
+          Number.isSafeInteger(group.count) &&
+          group.count > 0,
       );
     }
     if (typeof payload.totalIssues === 'number' && Number.isInteger(payload.totalIssues)) {
