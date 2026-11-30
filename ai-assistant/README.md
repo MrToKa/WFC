@@ -29,6 +29,14 @@ $env:WFC_ACCOUNT_KEY_FILE = & .\scripts\Initialize-WfcAccountKey.ps1
 
 The project Assistant Compose files mount the encryption key read-only in the API and worker. For an existing restored stack using a separate Compose definition, add `-f compose.account-key.api.yml` and rebuild the API, web and worker from this revision. For non-Docker services configure `WFC_ACCOUNT_KEY_FILE` in both processes. The file contains a base64-encoded random 32-byte key. Keep a protected recovery copy separate from database backups. Restore the original key when restoring the database. Replacing it requires re-entering personal keys.
 
+For the Windows deployment named `wfc-restore` on port 5173, use `scripts/Update-WfcRestore.ps1` for updates. If the current images already contain the account key field but saving fails, run the following with access to Docker Desktop.
+
+```powershell
+.\scripts\Update-WfcRestore.ps1 -RepairAccountKey
+```
+
+The repair reuses the running image versions, provisions the encryption file when necessary and checks both read-only mounts. It creates a temporary account, exercises save, status and delete through the API, verifies that the worker can decrypt the stored key and removes the account. The check uses a synthetic key and makes no OpenAI request.
+
 ## Stage 2 and the standalone CLI key
 
 Create an OpenAI project API key in the platform and enter it locally in the masked prompt. The setup script stores it in a Windows file accessible to the current account. The analysis wrapper mounts it as a Docker secret for that one job. Calling the setup script alone makes no request.
