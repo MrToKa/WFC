@@ -39,6 +39,19 @@ export async function initializeDatabase(): Promise<void> {
   `);
 
   await pool.query(`
+    CREATE TABLE IF NOT EXISTS material_assistant_turns (
+      owner_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      catalog TEXT NOT NULL,
+      chat_id UUID NOT NULL,
+      number INTEGER NOT NULL CHECK (number > 0),
+      prompt TEXT NOT NULL,
+      reply JSONB NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+      PRIMARY KEY (owner_id, catalog, chat_id, number)
+    );
+  `);
+
+  await pool.query(`
     ALTER TABLE users
     ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT FALSE;
   `);

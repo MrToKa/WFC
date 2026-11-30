@@ -123,3 +123,32 @@ it('rejects unauthorized calls and validates the whole selection before writing'
   expect(mocks.query).not.toHaveBeenCalled();
   expect(mocks.research).not.toHaveBeenCalled();
 });
+
+it('resolves a follow-up against the selected cable chat and saves its verified result with the catalog write', async () => {
+  const id = 'a55800a6-64ed-4c7c-aced-187f382f32db';
+  const first = { number: 1, prompt: 'Add HELUKABEL cables.', reply: { answer: 'Which types?' } };
+  mocks.lookup.mockResolvedValueOnce({ rows: [first] }).mockResolvedValueOnce({ rows: [] });
+  const product = { ...cable, name: types[3], manufacturer: 'HELUKABEL' };
+  mocks.research.mockResolvedValueOnce({ answer: '', command: { ...command, names: [product.name] } })
+    .mockResolvedValueOnce({ materials: [product], answer: 'Match' });
+  mocks.query.mockImplementation(async (sql: string) => {
+    if (sql.includes('FROM users')) return { rows: [{ is_admin: true }] };
+    return { rows: sql.includes('INSERT INTO material_assistant_turns') ? [{ updatedAt: '2026-11-30' }] : [] };
+  });
+  const res = await post('', { chat: { id, after: 1 }, prompt: product.name });
+  expect(res.status).toBe(201);
+  expect(await res.json()).toMatchObject({ chatId: id, report: { added: [product.name] } });
+  expect(mocks.lookup.mock.calls[0][1]).toEqual(['admin', 'Cable types', id]);
+  expect(mocks.research.mock.calls[0][5]).toEqual([{ prompt: first.prompt, result: first.reply.answer }]);
+  expect(mocks.query).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO material_assistant_turns'),
+    ['admin', 'Cable types', id, 2, product.name, expect.objectContaining({ created: 1 })]);
+});
+
+it('rejects missing and stale conversations before planning any writes', async () => {
+  const chat = { id: 'a55800a6-64ed-4c7c-aced-187f382f32db', after: 1 };
+  mocks.lookup.mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [{ number: 2 }] });
+  expect((await post('', { prompt: 'Continue', chat })).status).toBe(404);
+  expect((await post('', { prompt: 'Continue', chat })).status).toBe(409);
+  expect(mocks.research).not.toHaveBeenCalled();
+  expect(mocks.insert).not.toHaveBeenCalled();
+});

@@ -49,6 +49,6 @@ it.each([
   });
   expect(res.status).toBe(201);
   expect(await res.json()).toMatchObject({ created: 1 });
-  expect(mocks.ask).toHaveBeenCalledWith('admin', 'Add this item', '/materials', label);
+  expect(mocks.ask).toHaveBeenCalledWith('admin', 'Add this item', '/materials', label, false, undefined);
   expect(mocks.query).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO ' + table), expect.arrayContaining([value]));
 });

@@ -34,3 +34,16 @@ test('a question cannot create proposed materials', async () => {
   const result = await answerPageRequest(adapter, { catalog: 'Instrument', page: '/materials', prompt: 'How many?' });
   assert.deepEqual(result, { answer: 'There are 5.', materials: [] });
 });
+
+test('a follow-up supplies prior exchanges and keeps the current message and catalog distinct', async () => {
+  const history = [{ prompt: 'Add Maker supports.', result: 'Which part number?' }];
+  const context = { catalog: 'Supports', total: 0, records: [] };
+  const adapter = { analyze: async ({ input }) => {
+    const texts = input.map(message => message.content[0].text);
+    assert.ok(texts.includes(JSON.stringify({ previousExchanges: history })));
+    assert.ok(texts.includes(JSON.stringify({ catalogSnapshot: context })));
+    assert.equal(texts.at(-1), 'S-16');
+    return { analysis: { action: 'answer', answer: 'S-16', materials: [] } };
+  } };
+  await answerPageRequest(adapter, { catalog: 'Supports', page: '/materials', prompt: 'S-16', history, context });
+});

@@ -7,10 +7,10 @@ import { withMaterialTransaction } from '../services/materialAuditPool.js';
 import { isMaterialIdentityConflict } from '../utils/materialIdentity.js';
 import { createMaterialTrayInstallationMaterialSchema } from '../validators.js';
 import { requireAssistantKey } from './accountTransport.js';
-import { pagePrompt, requestPageAssistant } from './pageRequest.js';
+import { catalogMessage, openCatalogChat, saveCatalogReply } from './materialChat.js';
+import { requestPageAssistant } from './pageRequest.js';
 
 type MaterialInput = z.infer<typeof createMaterialTrayInstallationMaterialSchema>;
-const requestSchema = z.object({ prompt: pagePrompt }).strict();
 const sourceField = createMaterialTrayInstallationMaterialSchema.shape.source;
 type InstallationTable = 'material_cable_installation_materials' | 'material_tray_installation_materials' |
   'material_instruments' | 'material_instrument_installation_materials';
@@ -39,14 +39,15 @@ export function registerCatalogAssistant<T>(
   insert: (client: PoolClient, data: T) => Promise<unknown>, lockTable?: InstallationTable,
 ) {
   router.post(path, authenticate, requireAdmin, requireAssistantKey, async (req, res) => {
-    const parsed = requestSchema.safeParse(req.body);
+    const parsed = catalogMessage.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Invalid assistant request.' });
       return;
     }
     try {
       res.set('Cache-Control', 'no-store');
-      const output = await requestPageAssistant(req.userId!, parsed.data.prompt, '/materials', catalog);
+      const chat = await openCatalogChat(req.userId!, catalog, parsed.data.prompt, parsed.data.chat);
+      const output = await requestPageAssistant(req.userId!, parsed.data.prompt, '/materials', catalog, false, chat?.history);
       const issues = [...(output.unresolved ?? [])];
       const verified = new Set(output.verifiedSources);
       const rows: { label: string; data: T; source?: string }[] = [];
@@ -57,7 +58,7 @@ export function registerCatalogAssistant<T>(
         const label = String(values.type || values.name || `Item ${index + 1}`);
         const link = values.source;
         const source = typeof link === 'string' && sourceField.safeParse(link).success &&
-          (verified.has(link) || parsed.data.prompt.includes(link)) ? link : undefined;
+          (verified.has(link) || parsed.data.prompt.includes(link) || chat?.history.some(turn => turn.prompt.includes(link))) ? link : undefined;
         delete values.source;
         if (catalog === 'Load curves') {
           delete values.manufacturer;
@@ -71,8 +72,14 @@ export function registerCatalogAssistant<T>(
         rows.push({ label, data: validated.data, source });
       }
       const added: string[] = [], existing: string[] = [];
-      if (rows.length) {
-        await withMaterialTransaction(async client => {
+      const finish = (client?: PoolClient) => {
+        const hasReport = rows.length > 0 || issues.length > 0;
+        return saveCatalogReply(chat, { answer: hasReport ? '' : output.answer, created: added.length,
+          ...(hasReport && { catalogReport: { added, existing, unresolved: issues,
+            sources: rows.flatMap(row => row.source ? [{ label: row.label, url: row.source }] : []) } }) }, client);
+      };
+      const reply = rows.length
+        ? await withMaterialTransaction(async client => {
           const actor = await client.query<{ is_admin: boolean }>('SELECT is_admin FROM users WHERE id = $1 FOR SHARE', [req.userId]);
           if (!actor.rows[0]?.is_admin) throw new PathFinderError('ASSISTANT_CATALOG_FORBIDDEN', 403, 'Catalog changes require administrator access.');
           if (lockTable) await client.query(`LOCK TABLE ${lockTable} IN SHARE ROW EXCLUSIVE MODE`);
@@ -88,12 +95,9 @@ export function registerCatalogAssistant<T>(
             }
             await client.query('RELEASE SAVEPOINT catalog_item');
           }
-        });
-      }
-      const hasReport = rows.length > 0 || issues.length > 0;
-      res.status(added.length ? 201 : 200).json({ answer: hasReport ? '' : output.answer, created: added.length,
-        ...(hasReport && { catalogReport: { added, existing, unresolved: issues,
-          sources: rows.flatMap(row => row.source ? [{ label: row.label, url: row.source }] : []) } }) });
+          return finish(client);
+        }) : await finish();
+      res.status(added.length ? 201 : 200).json(reply);
     } catch (error) {
       if (error instanceof PathFinderError) res.status(error.status).json({ error: error.message });
       else {

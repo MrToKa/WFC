@@ -19,7 +19,7 @@ const fields = new Map([
 
 export const supportsCatalogCommand = catalog => fields.has(catalog);
 
-export async function answerCatalogCommand(adapter, catalog, prompt) {
+export async function answerCatalogCommand(adapter, catalog, prompt, history = []) {
   const properties = { ...fields.get(catalog), source: str, evidence: { type: 'string', enum: ['user', 'web'] } };
   const { analysis, sources = [] } = await adapter.analyze({
     webSearch: 'auto',
@@ -71,7 +71,7 @@ export async function answerCatalogCommand(adapter, catalog, prompt) {
       continue;
     }
     if (source) verifiedSources.add(source);
-    materials.push({ ...row, source: source ?? (row.source && prompt.includes(row.source) ? row.source : null) });
+    materials.push({ ...row, source: source ?? (row.source && (prompt.includes(row.source) || history.some(turn => turn.prompt.includes(row.source))) ? row.source : null) });
   }
   return { answer, materials, unresolved, verifiedSources: [...verifiedSources] };
 }

@@ -62,7 +62,7 @@ describe('material assistant', () => {
     const response = await send();
     expect(response.status).toBe(201);
     expect(await response.json()).toMatchObject({ created: 1 });
-    expect(mocks.ask).toHaveBeenCalledWith('catalog-admin', 'Add A2 washer, part 123', '/materials', 'Instrument installation material');
+    expect(mocks.ask).toHaveBeenCalledWith('catalog-admin', 'Add A2 washer, part 123', '/materials', 'Instrument installation material', false, undefined);
     expect(mocks.insert).toHaveBeenCalledWith(expect.anything(), { type: 'A2 washer', partNo: '123' });
   });
 

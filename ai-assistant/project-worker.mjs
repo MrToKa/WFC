@@ -95,7 +95,7 @@ export function createProjectWorker({ secret, resolveAdapter = personalAdapter, 
       let bytes = 0;
       for await (const chunk of req) {
         bytes += chunk.length;
-        const limit = route === '/page-request' ? 64 * 1024 : route === '/model-decisions' ? 48 * 1024 : route === '/answer' ? 128 * 1024 : maxRequestBytes;
+        const limit = route === '/page-request' ? 256 * 1024 : route === '/model-decisions' ? 48 * 1024 : route === '/answer' ? 128 * 1024 : maxRequestBytes;
         if (bytes > limit)
           throw Error('Assistant request exceeds the size limit.');
         chunks.push(chunk);
