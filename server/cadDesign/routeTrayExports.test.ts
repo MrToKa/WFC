@@ -30,6 +30,15 @@ type Link={project_id:string;design_id:string;route_group_id:string;tray_id:stri
 let group:Group,instances:PublicationInstance[],transitions:PublicationTransition[],row:TrayRow|undefined,link:Link|undefined,duplicate:boolean,failLink:boolean;
 let server:Server,base:string;
 const chain=()=>buildCadChain(instances,[],transitions);
+
+it('preserves existing verified-source proofs when measured metadata is loaded',()=>{
+  const original=instance();
+  const measured={...original,mesh_metadata:{units:'mm',boundsMm:{min:[-150,0,0],max:[150,60,6000]}}};
+  const route={id:routeId,name:'BC182',purpose:'Control',revision:1};
+  const before=deriveCadTrayExport(projectId,designId,route,[original],buildCadChain([original],[]));
+  const after=deriveCadTrayExport(projectId,designId,route,[measured],buildCadChain([measured],[]));
+  expect(after.sourceSha256).toBe(before.sourceSha256);
+});
 const tray=(trayId:string,values:unknown[]):TrayRow=>({id:trayId,project_id:projectId,name:String(values[2]),purpose:String(values[3]),tray_type:String(values[4]),
   width_mm:Number(values[5]),height_mm:Number(values[6]),length_mm:Number(values[7]),length_source:'auto',length_calculation:JSON.parse(String(values[8])),
   include_grounding_cable:true,grounding_cable_type_id:null,use_trefoil_clamps:true,trefoil_clamp_spacing_mm:500,created_at:'2026-11-11T00:00:00Z',updated_at:'2026-11-11T00:00:00Z'});

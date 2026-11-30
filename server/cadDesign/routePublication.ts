@@ -12,7 +12,7 @@ import { readRoutingPolicyScope } from '../pathfinder/purposePolicy.js';
 import { cadOverlayPayloadSchema, type CadOverlaySegment } from '../../shared/pathfinderCadOverlay.js';
 import { geometryObjectRevisionSchema } from '../../shared/pathfinderGeometryTrace.js';
 import { canonicalPurposeJson, normalizeCatalogKey } from '../../shared/pathfinderPurposePolicy.js';
-import { getInstanceCadPorts, supportsStraightCut } from '../../shared/cadLengths.js';
+import { getInstanceCadPorts, supportsStraightCut, resolveStraightCutSource } from '../../shared/cadLengths.js';
 import { getStraightSource } from '../../shared/cadStraightSources.js';
 import { FITTING_SOURCES } from '../../shared/cadFittingSources.js';
 import { composeTransform, rotateVector, connectorAlignmentIsValid, type RigidTransform } from '../../shared/cadTransforms.js';
@@ -38,6 +38,7 @@ export type PublicationInstance = {id:string;catalog_item_id:string;material_ass
   part_number:string;
   material_tray_id?:string|null;material_tray_type?:string|null;material_width_mm?:number|string|null;material_height_mm?:number|string|null;
   original_filename:string;source_sha256:string;component_kind:string;cut_length_mm:number|null;
+  mesh_metadata?:unknown;
   x_mm:number;y_mm:number;z_mm:number;qx:number;qy:number;qz:number;qw:number};
 export type PublicationConnection = {source_instance_id:string;target_instance_id:string;source_name:string;target_name:string};
 export type PublicationTransition = PublicationConnection & {id?:string;kind:'routing-transition'};
@@ -72,11 +73,12 @@ export function validateCadAttachment(source:CadOverlaySegment['ports'][number],
 const fittingSource=(row:PublicationInstance)=>FITTING_SOURCES.find(source=>
   source.filename.toUpperCase()===row.original_filename.trim().toUpperCase()&&source.sha256===row.source_sha256);
 const teeSource=(row:PublicationInstance)=>fittingSource(row)?.ports.length===3;
+export const publicationCutContext=(row:PublicationInstance)=>({componentKind:row.component_kind,meshMetadata:row.mesh_metadata});
 function ports(row:PublicationInstance) {
-  const available=getInstanceCadPorts(row.original_filename,row.source_sha256,row.cut_length_mm);
+  const available=getInstanceCadPorts(row.original_filename,row.source_sha256,row.cut_length_mm,publicationCutContext(row));
   const fitting=fittingSource(row);
   const supported=fitting ? row.cut_length_mm===null&&available.length===fitting.ports.length :
-    available.length===2&&((row.component_kind==='straight'&&supportsStraightCut(row.original_filename,row.source_sha256)) ||
+    available.length===2&&((row.component_kind==='straight'&&supportsStraightCut(row.original_filename,row.source_sha256,publicationCutContext(row))) ||
       (row.component_kind==='bend'&&row.cut_length_mm==null&&row.source_sha256==='7a5cf4947a9ea5fa213ceef84ba952fe2a9a63dee752f0c23a598320802c0014'));
   if(!supported)refuse('CAD_ROUTE_UNSUPPORTED_GEOMETRY','Use verified straight and bend STEP samples or supported tee revisions. Other components need verified routing centerlines.');
   return available.map(port => ({...port,world:composeTransform(world(row),port.local)}));
@@ -85,8 +87,13 @@ export function routePort(row:PublicationInstance,name:string) {
   const selected=ports(row).find(port=>port.id===name);
   if (!selected) return refuse('CAD_ROUTE_INVALID_PORT','The saved connection references an unsupported port.');
   const direction=(v:{x:number;y:number;z:number})=>{const p=rotateVector(v,selected.world.rotation);return [p.x,p.y,p.z] as Point;};
-  const straight=getStraightSource(row.original_filename,row.source_sha256);
-  return {pointMetres:metres(selected.world.position),outward:direction({x:0,y:0,z:1}),u:direction({x:1,y:0,z:0}),v:direction({x:0,y:1,z:0}),widthMetres:(straight?.widthMm??300)/1000,heightMetres:(straight?.heightMm??60)/1000};
+  const straight=resolveStraightCutSource(row.original_filename,row.source_sha256,publicationCutContext(row));
+  const known=getStraightSource(row.original_filename,row.source_sha256);
+  // A catalogue's usable width can differ from the CAD outer envelope (e.g. A+44).
+  const dimension=(value:unknown,fallback:number)=>Number.isFinite(Number(value))&&Number(value)>0?Number(value):fallback;
+  const width=straight&&!known?dimension(row.material_width_mm,straight.widthMm):straight?.widthMm??300;
+  const height=straight&&!known?dimension(row.material_height_mm,straight.heightMm):straight?.heightMm??60;
+  return {pointMetres:metres(selected.world.position),outward:direction({x:0,y:0,z:1}),u:direction({x:1,y:0,z:0}),v:direction({x:0,y:1,z:0}),widthMetres:width/1000,heightMetres:height/1000};
 }
 /** Approved source-specific centerlines; never replace a bend by its shorter chord. */
 function centerline(row:PublicationInstance):Point[] {
@@ -107,17 +114,20 @@ function centerline(row:PublicationInstance):Point[] {
   return local.map(position=>metres(composeTransform(world(row),{position,rotation:{x:0,y:0,z:0,w:1}}).position));
 }
 export function resolveCadRouteMaterial(instances:PublicationInstance[]) {
-  const material=instances.find(row=>row.component_kind==='straight'&&supportsStraightCut(row.original_filename,row.source_sha256)&&row.material_tray_id&&row.material_tray_type);
+  const material=instances.find(row=>row.component_kind==='straight'&&supportsStraightCut(row.original_filename,row.source_sha256,publicationCutContext(row))&&row.material_tray_id&&row.material_tray_type);
   if(!material){
     const fitting=instances.find(row=>fittingSource(row));
     if(fitting){const profile=routePort(fitting,'start');return {trayType:fitting.part_number,widthMm:profile.widthMetres*1000,heightMm:profile.heightMetres*1000};}
   }
   if(!material)return refuse('CAD_ROUTE_MATERIAL_REQUIRED','Publishing requires a straight component linked to the Materials tray catalog. Bend-only groups can remain saved drafts.');
-  const source=getStraightSource(material.original_filename,material.source_sha256);
-  if(!source||Number(material.material_width_mm)!==source.widthMm||Number(material.material_height_mm)!==source.heightMm||
+  const source=resolveStraightCutSource(material.original_filename,material.source_sha256,publicationCutContext(material));
+  const known=getStraightSource(material.original_filename,material.source_sha256);
+  const widthMm=Number(material.material_width_mm),heightMm=Number(material.material_height_mm);
+  if(!source||!Number.isFinite(widthMm)||widthMm<=0||!Number.isFinite(heightMm)||heightMm<=0||
+    (known&&(widthMm!==known.widthMm||heightMm!==known.heightMm))||
     material.material_tray_type!.trim().toUpperCase()!==material.part_number.trim().toUpperCase())
     return refuse('CAD_ROUTE_MATERIAL_PROFILE_CHANGED','The straight Materials identity or dimensions no longer match the verified STEP source. Select its current catalog reference.');
-  return {trayType:material.part_number,widthMm:source.widthMm,heightMm:source.heightMm};
+  return {trayType:material.part_number,widthMm,heightMm};
 }
 export function buildCadChain(instances:PublicationInstance[],connections:PublicationConnection[],transitions:PublicationTransition[]=[]):CadRouteGeometry {
   if (!instances.length||instances.length>32) return refuse('CAD_ROUTE_PART_LIMIT','A published route must contain 1–32 verified components.');
@@ -213,9 +223,10 @@ export function cadRouteSegments(group:{id:string;tag:string},geometry:CadRouteG
 export async function groupRawInputs(client:PoolClient,projectId:string,designId:string,routeId:string) {
   const group=(await client.query<Group>('SELECT * FROM cad_route_groups WHERE project_id=$1 AND design_id=$2 AND id=$3 FOR UPDATE',[projectId,designId,routeId])).rows[0];
   if (!group) return refuse('CAD_ROUTE_NOT_FOUND','Route group not found.',404);
-  const instances=(await client.query<PublicationInstance>(`SELECT i.*,c.original_filename,c.source_sha256,c.part_number,
+  const instances=(await client.query<PublicationInstance>(`SELECT i.*,c.original_filename,c.source_sha256,c.part_number,c.mesh_metadata,
     c.material_component_cad_asset_id AS material_asset_id,p.component_kind,p.material_tray_id,
-    mt.tray_type AS material_tray_type,mt.width_mm AS material_width_mm,mt.height_mm AS material_height_mm FROM cad_route_group_members m
+    mt.tray_type AS material_tray_type,COALESCE(mt.width_mm,p.width_mm) AS material_width_mm,
+    COALESCE(mt.height_mm,p.height_mm) AS material_height_mm FROM cad_route_group_members m
     JOIN cad_design_instances i ON i.project_id=m.project_id AND i.design_id=m.design_id AND i.id=m.instance_id
     JOIN cad_catalog_items c ON c.project_id=i.project_id AND c.id=i.catalog_item_id
     JOIN material_component_cad_assets a ON a.id=c.material_component_cad_asset_id

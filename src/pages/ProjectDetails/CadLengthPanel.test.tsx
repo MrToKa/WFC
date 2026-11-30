@@ -18,7 +18,7 @@ const row = { id: instanceId, catalogItemId: catalogId, partNumber: 'STRAIGHT-30
 
 function mount(existing = false, connected = false, kind = 'straight', source = {
   filename: 'NDX_KL_60-303_F_MED_214.step', sha256: 'd381a3f4a09559e99119e3e591137f73780d16bf832019f93b20627adc5609cd',
-}) {
+}, meshMetadata?: unknown) {
   let rows = existing ? [{ ...row }] : [];
   const request = vi.fn(async (input: string, options?: RequestInit) => {
     if (options?.method === 'POST' && input.endsWith('/instances')) {
@@ -40,13 +40,41 @@ function mount(existing = false, connected = false, kind = 'straight', source = 
   render(<FluentProvider theme={webLightTheme}><CadPlacementPanel projectId={projectId} modelVersionId={modelVersionId}
     token="test-token" catalogue={[{ id: catalogId, partNumber: 'STRAIGHT-300', manufacturer: 'Niedax',
       originalFilename: source.filename, sourceSha256: source.sha256,
-      componentKind: kind, conversionStatus: 'ready', materialAssetId: catalogId }]}
+      componentKind: kind, meshMetadata, conversionStatus: 'ready', materialAssetId: catalogId }]}
     onPick={vi.fn()} onShow={onShow} onMove={vi.fn()} /></FluentProvider>);
   return { request, onShow };
 }
 afterEach(() => vi.unstubAllGlobals());
 
 describe('straight component length', () => {
+  it('unlocks a HYXAL upload using its measured stock and saves a cut mesh', async () => {
+    const { request, onShow } = mount(false, false, 'straight', { filename: 'RMTA30_HYXAL_6000mm.step', sha256: 'b'.repeat(64) },
+      { units: 'mm', boundsMm: { min: [-172, 0, 0], max: [172, 150, 6000] } });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Catalogue component' }), { target: { value: catalogId } });
+    const length = screen.getByRole('spinbutton', { name: 'Length (mm)' });
+    expect(length).toBeEnabled();
+    fireEvent.change(length, { target: { value: '2450' } });
+    expect(screen.getByRole('option', { name: 'End end-face (Z=2450)' })).toBeInTheDocument();
+    fireEvent.submit(screen.getByRole('form', { name: 'Save component position' }));
+    await waitFor(() => expect(onShow).toHaveBeenCalledOnce());
+    expect(request).toHaveBeenCalledWith(expect.stringContaining('/instances'), expect.objectContaining({ method: 'POST', body: expect.stringContaining('"lengthMm":2450') }));
+    expect(request).toHaveBeenCalledWith(expect.stringContaining(`/instances/${instanceId}/mesh`), expect.anything());
+  });
+  it('uses a custom 3000 mm stock length for defaults, validation and full-length saves', async () => {
+    const { request } = mount(false, false, 'straight', { filename: 'custom.step', sha256: 'b'.repeat(64) },
+      { units: 'mm', boundsMm: { min: [-100, 0, 0], max: [100, 60, 3000] } });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Catalogue component' }), { target: { value: catalogId } });
+    const length = screen.getByRole('spinbutton', { name: 'Length (mm)' });
+    expect(length).toHaveValue(3000);
+    expect(length).toHaveAttribute('max', '3000');
+    fireEvent.change(length, { target: { value: '3001' } });
+    fireEvent.submit(screen.getByRole('form', { name: 'Save component position' }));
+    expect(await screen.findByText('Enter a length from 1 to 3000 mm.')).toBeInTheDocument();
+    expect(request.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+    fireEvent.change(length, { target: { value: '3000' } });
+    fireEvent.submit(screen.getByRole('form', { name: 'Save component position' }));
+    await waitFor(() => expect(request).toHaveBeenCalledWith(expect.stringContaining('/instances'), expect.objectContaining({ method: 'POST', body: expect.stringContaining('"lengthMm":null') })));
+  });
   it.each(STRAIGHT_SOURCES.filter(source => [
     'NDX_KL_60-303_MED_214.step', 'NDX_KL_60-603_E3_MED_214.step',
     'NDX_KL_60-603_E5_MED_214.step', 'NDX_KL_60-603_F_MED_214.step',

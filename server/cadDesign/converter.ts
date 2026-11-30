@@ -32,8 +32,8 @@ export function parseConvertedMesh(payload: unknown): CadMesh {
 }
 
 export async function convertStepToMesh(source: Buffer, options: { lengthMm?: number | null } = {}): Promise<{ bytes: Buffer; mesh: CadMesh }> {
-  if (options.lengthMm != null && (!Number.isFinite(options.lengthMm) || options.lengthMm < 1 || options.lengthMm > 6000)) {
-    throw new Error('Cut length must be between 1 and 6000 mm.');
+  if (options.lengthMm != null && (!Number.isFinite(options.lengthMm) || options.lengthMm < 1 || options.lengthMm > 1e9)) {
+    throw new Error('Cut length must be finite and between 1 and 1000000000 mm; source stock is checked by the CAD kernel.');
   }
   const { convertUrl, token } = readCadConverterConfiguration();
   const result = await fetch(convertUrl, {

@@ -26,20 +26,23 @@ TOKEN = os.environ.get("WFC_CAD_CONVERTER_TOKEN", os.environ.get("POC_CONVERTER_
 
 
 def cut_straight_solids(solids, length_mm):
-    """Cut the known local-Z 6000 mm stock; never scale its profile or rungs."""
-    if isinstance(length_mm, bool) or not isinstance(length_mm, (int, float)) or not 0 < length_mm <= 6000 or not math.isfinite(length_mm):
-        raise ValueError("Cut length must be finite and greater than zero, up to 6000 mm")
+    """Cut classified local-Z straight stock; never scale its profile or rungs."""
+    if isinstance(length_mm, bool) or not isinstance(length_mm, (int, float)) or not 1 <= length_mm <= 1e9 or not math.isfinite(length_mm):
+        raise ValueError("Cut length must be finite and at least 1 mm")
     if not solids or len(solids) > 100:
         raise ValueError("Invalid straight solid count")
     boxes = [solid.BoundingBox() for solid in solids]
     bounds = [min(box.xmin for box in boxes), min(box.ymin for box in boxes),
               min(box.zmin for box in boxes), max(box.xmax for box in boxes),
               max(box.ymax for box in boxes), max(box.zmax for box in boxes)]
-    if not all(math.isfinite(value) and abs(value) <= 1e9 for value in bounds) or abs(bounds[2]) > 0.001 or abs(bounds[5] - 6000) > 0.001:
-        raise ValueError("Cutting requires the original local-Z 0..6000 mm straight stock")
+    if not all(math.isfinite(value) and abs(value) <= 1e9 for value in bounds) or abs(bounds[2]) > 0.001 or bounds[5] < 1:
+        raise ValueError("Cutting requires straight stock starting at local Z=0")
+    stock_length = bounds[5]
+    if length_mm > stock_length + 1e-6:
+        raise ValueError("Cut length exceeds the measured source stock")
     if not all(solid.isValid() and solid.Volume() > 1e-9 for solid in solids):
         raise ValueError("Invalid source B-Rep")
-    if length_mm == 6000:
+    if abs(length_mm - stock_length) <= 1e-6:
         return list(solids)
     # All X/Y source geometry remains inside the cutting box. Its only effective
     # cut plane is Z=length, leaving the original Z=0 start and rung pitch intact.
@@ -401,7 +404,7 @@ def assemble_step(request):
             cache_key = (source_id, None)
             if "cutLengthMm" in part:
                 length = part["cutLengthMm"]
-                if isinstance(length, bool) or not isinstance(length, (int, float)) or not math.isfinite(length) or not 0 < length <= 6000:
+                if isinstance(length, bool) or not isinstance(length, (int, float)) or not 1 <= length <= 1e9 or not math.isfinite(length):
                     raise ValueError("Invalid CAD cut length")
                 cache_key = (source_id, float(length))
                 if cache_key not in cut_cache:

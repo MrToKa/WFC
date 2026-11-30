@@ -176,6 +176,19 @@ describe('route-scoped and complete-proposal CAD deliverables',()=>{
     expect(parts[3].route).toEqual({id:null,name:'Unassigned components',purpose:null});
     expect(parts[3].metadata).toMatchObject({actualLengthMm:null,widthMm:null,heightMm:null,purpose:null});
   });
+  it('exports generic straight stock lengths and distinct cut lengths in STEP metadata and material rows',async()=>{
+    for(const row of state.parts){
+      row.original_filename='RMTA30_HYXAL_custom.step';row.source_sha256='a'.repeat(64);
+      row.mesh_metadata={units:'mm',boundsMm:{min:[-172,0,0],max:[172,150,8000]}};
+      row.width_mm=300;row.height_mm=150;
+    }
+    const response=await get('step');expect(response.status).toBe(200);
+    const exported=mocks.assembly.mock.calls[0][0];
+    expect(exported[0].metadata.actualLengthMm).toBe(1500);
+    expect(exported[3].metadata.actualLengthMm).toBe(8000);
+    const csvResponse=await get('csv');expect(csvResponse.status).toBe(200);
+    const csv=await csvResponse.text();expect(csv).toContain('8000');expect(csv).toContain('1500');expect(csv).toContain('2000');
+  });
   it('rejects inconsistent or duplicated full-proposal route membership rather than assigning arbitrary groups',async()=>{
     state.routes[1].members.push(id(10));
     expect((await get('step')).status).toBe(409);expect(mocks.assembly).not.toHaveBeenCalled();

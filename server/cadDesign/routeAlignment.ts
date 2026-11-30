@@ -17,6 +17,7 @@ import {
   networkOptions,
   publicationTransaction,
   routePort,
+  publicationCutContext,
   validateCadAttachment,
   PublicationError,
   type PublicationInstance,
@@ -120,10 +121,12 @@ export function computeCadRouteAlignment(
     source.original_filename,
     source.source_sha256,
     source.cut_length_mm,
+    publicationCutContext(source),
   ).find((port) => port.id === endpoint.portName);
   if (!localPort) return refuse('CAD_ROUTE_INVALID_PORT', 'Choose a verified route endpoint.');
   const targetWorld = cadNetworkPortTransform(target);
-  if (Math.abs(target.widthMetres - 0.3) > 0.001 || Math.abs(target.heightMetres - 0.06) > 0.001)
+  const sourceProfile = routePort(source, endpoint.portName);
+  if (Math.abs(target.widthMetres - sourceProfile.widthMetres) > 0.001 || Math.abs(target.heightMetres - sourceProfile.heightMetres) > 0.001)
     return refuse(
       'CAD_ROUTE_ATTACHMENT_PROFILE_MISMATCH',
       'The route and network connection profiles must match.',

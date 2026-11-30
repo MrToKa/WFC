@@ -10,7 +10,7 @@ type Instance = {
   xMm: number; yMm: number; zMm: number; qx: number; qy: number; qz: number; qw: number;
   lengthMm?: number | null;
 };
-type CatalogueItem = { id: string; originalFilename: string; sourceSha256: string };
+type CatalogueItem = { id: string; originalFilename: string; sourceSha256: string; componentKind?: string; meshMetadata?: unknown };
 type Target = { objectId?: string | number; objectRevisionId: string; portIndex: number; pointMm: Vec3; label: string };
 type Props = {
   instances: Instance[]; catalogue: CatalogueItem[]; editingId: string;
@@ -86,7 +86,7 @@ export function ManualSectionPlacement({ instances, catalogue, editingId, route,
       const row = instances.find(item => item.id === result.cadInstanceId);
       if (row) {
         const part = catalogue.find(item => item.id === row.catalogItemId);
-        if (part) candidates.push(...getInstanceCadPorts(part.originalFilename, part.sourceSha256, row.lengthMm).map(port => worldPoint(row, port.local.position)));
+        if (part) candidates.push(...getInstanceCadPorts(part.originalFilename, part.sourceSha256, row.lengthMm, part).map(port => worldPoint(row, port.local.position)));
       } else if (result.objectId) {
         candidates.push(...targets.filter(item => String(item.objectId) === String(result.objectId)).map(item => item.pointMm));
       }
