@@ -258,7 +258,7 @@ export function createRouteController(viewer, { signal } = {}) {
     }
   }
 
-  async function showRoute(text, { onProgress, routingBindings, endpoints, endpointObjectIds = [] } = {}) {
+  async function showRoute(text, { onProgress, routingBindings, endpoints, geometryOnly = false, endpointObjectIds = [] } = {}) {
     const tokens = parseRoute(text);
     const ticket = ++generation;
     const index = await indexNames(onProgress);
@@ -269,7 +269,7 @@ export function createRouteController(viewer, { signal } = {}) {
     if (routingBindings !== undefined && !bindings) throw invalidBindings();
     const mapped = new Map((bindings?.bindings ?? []).map(binding => [normalizeIdentifier(binding.routeName), binding.rootObjectIds.map(id => Number(id.slice(5)))]));
     const cad = new Map((bindings?.cadBindings ?? []).map(binding => [normalizeIdentifier(binding.routeName), binding.paths]));
-    const coordinates = cad.size || endpoints ? modelCoordinates(model) : null;
+    const coordinates = cad.size || endpoints || geometryOnly ? modelCoordinates(model) : null;
     const nativeProfile = (path, token, index) => {
       const centerline = path.pointsMetres.map(point => coordinates.toDisplay(point));
       const start = centerline[0], end = centerline.at(-1), axis = end.map((value, i) => value - start[i]);
@@ -290,6 +290,7 @@ export function createRouteController(viewer, { signal } = {}) {
     });
     const found = segments.filter(segment => segment.status === 'found');
     if (mapped.size) await validateRootOwnership(tree, [...new Set(found.flatMap(segment => segment.ids))], ticket);
+    if (!found.length && geometryOnly) return { lines: [], objectIds: [], complete: false };
     if (!found.length) return { segments: segments.map(segment => ({ ...segment, drawable: false })), matchedCount: 0, drawableCount: 0, lineCount: 0, warnings: [], diagnostics: { connectors: [] } };
     const groups = [];
     for (let i = 0; i < segments.length; i++) {
@@ -309,6 +310,11 @@ export function createRouteController(viewer, { signal } = {}) {
     });
     active(ticket);
     const trayIds = found.flatMap(segment => segment.ids);
+    if (geometryOnly) return {
+      lines: line.polylines.map(polyline => polyline.map(coordinates.toCanonical)),
+      objectIds: [...new Set(trayIds)],
+      complete: Boolean(endpoints?.from && endpoints?.to && groups.every(group => group.profiles.length)),
+    };
     if (!trayIds.length && cad.size && (typeof model.visibilityManager?.setAllVisibility !== 'function' || !captureVisibility())) throw visibilityUnavailable();
     // Equipment shares the tray visibility lifecycle but never supplies tray geometry.
     const equipmentIds = endpointObjectIds.filter(id => id !== tree.getRootId() && inventoryIds.has(id));

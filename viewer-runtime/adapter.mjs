@@ -362,6 +362,9 @@ export function createViewerAdapter({ window, container, onEvidence = () => {} }
             propertiesLoaded: true, propertiesCount,
             fragmentCount: viewer.model.getFragmentList()?.getCount?.() ?? viewer.model.getData()?.fragments?.length ?? 0 });
         },
+        readRouteGeometry(text, options) {
+          return routes.showRoute(text, { ...options, geometryOnly: true });
+        },
         showRoute(text, options = {}) {
           const bindings = options.routingBindings === undefined ? undefined : parseRoutingBindings(options.routingBindings, descriptor);
           if (options.routingBindings !== undefined && !bindings) throw safeError('ROUTING_BINDINGS_INVALID');

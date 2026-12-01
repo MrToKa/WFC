@@ -1,7 +1,7 @@
 import { validateCadProperties, type CadSectionMetadata, type CadSectionRoute } from '../../viewer-runtime/cad-properties.mjs';
 import { digestSha256 } from '../utils/sha256';
 import { generateId } from '@/utils/generateId';
-import { FRAME_PATH, MAX_PATH_POINTS, MAX_PATH_CHUNK_POINTS, MAX_LOCATION_OBJECT_IDS, MAX_PATH_OBJECT_IDS, isUuid, isCanonicalPoint, validateComputedRouteNames, validateEnvelope, validateTrayAssignments, type ViewerTrayAssignment, type BridgeEnvelope, type ComputedPath, type CanonicalPoint, type SavedRouteForeground, type PickedPoint, type PlacementPickOptions, type PlacementPickedPoint, type ViewerModelObjectsPage, type ViewerSelection, type ViewerTrayRootSelection, type ModelCaptureRequest, type ModelCaptureProgress } from '../../viewer-runtime/protocol.mjs';
+import { FRAME_PATH, MAX_PATH_POINTS, MAX_PATH_CHUNK_POINTS, MAX_LOCATION_OBJECT_IDS, MAX_PATH_OBJECT_IDS, isUuid, isCanonicalPoint, validateComputedRouteNames, validateEnvelope, validateTrayAssignments, type ViewerTrayAssignment, type BridgeEnvelope, type ComputedPath, type CanonicalPoint, type RouteGeometry, type SavedRouteForeground, type PickedPoint, type PlacementPickOptions, type PlacementPickedPoint, type ViewerModelObjectsPage, type ViewerSelection, type ViewerTrayRootSelection, type ModelCaptureRequest, type ModelCaptureProgress } from '../../viewer-runtime/protocol.mjs';
 import { createModelCaptureAssembler } from '../../viewer-runtime/model-capture.mjs';
 import { createBarrierCaptureAssembler, validateBarrierCaptureRequest, validateBarrierFrameObservation, barrierFrameObservationHashInput, type BarrierCaptureRequest } from '../../viewer-runtime/barrier-capture.mjs';
 import { validateBarrierMultipartFrameRequest, validateBarrierMultipartStart, validateBarrierMultipartIntentControl,
@@ -71,6 +71,7 @@ export class ViewerController {
   private modelVersionId: string | null = null;
   private loadId: string | null = null;
   private session: ViewerSession | null = null;
+  private bundleSelection?: { requestId: string; select: (index: number | null) => void; pointCount: number };
   private routeRequestId: string | null = null;
   private trayAssignmentsSequence = 0;
   private trayAssignmentsPending: Promise<void> = Promise.resolve();
@@ -146,7 +147,7 @@ export class ViewerController {
         this.emit('ERROR', { code: route ? 'ROUTE_UNAVAILABLE' : tray ? 'TRAY_UNAVAILABLE' : 'LOCATION_UNAVAILABLE', message: route ? 'The saved route could not be displayed. Try again.' : tray ? 'The tray could not be shown. Try again.' : 'The location could not be shown. Try again.', retryable: true, operation: pending.envelope.type }, pending.envelope.requestId);
         return;
       }
-      if (pending.envelope.type === 'READ_OBJECT_GUID') {
+      if (['READ_OBJECT_GUID', 'READ_ROUTE_GEOMETRY'].includes(pending.envelope.type)) {
         const cancelId = this.cancel(pending.envelope.requestId), cancellation = this.pending.get(cancelId);
         if (cancellation) { window.clearTimeout(cancellation.timer); this.pending.delete(cancelId); }
         return;
@@ -168,7 +169,7 @@ export class ViewerController {
       this.fail(pending.envelope.type === 'LOAD_MODEL' ? 'MODEL_TIMEOUT' : 'REQUEST_TIMEOUT');
     // A discovery page may build the bounded model-wide property index (300s
     // inside the frame). Allow its terminal reply to arrive before failing load.
-    }, pending.envelope.type === 'READ_TRAY_ROOT_SELECTION' ? 15_000 : pending.envelope.type.includes('BARRIER_MULTIPART') ? 195_000 : ['READ_PREPARATION_OBJECTS', 'RESOLVE_TRAY_IDENTITIES'].includes(pending.envelope.type) ? 310_000 : ['START_MODEL_CAPTURE', 'READ_MODEL_CAPTURE', 'START_BARRIER_CAPTURE', 'READ_BARRIER_CAPTURE'].includes(pending.envelope.type) ? 125_000 : ['CLEAR_ROUTE', 'COMMIT_COMPUTED_PATH', 'SET_PATH_TRANSPARENCY', 'SHOW_LOCATION', 'SHOW_LOCATION_POINT', 'HIDE_LOCATION', 'SHOW_TRAY'].includes(pending.envelope.type) ? MODEL_APPEARANCE_TIMEOUT_MILLISECONDS : ['LOAD_MODEL', 'READ_MODEL_OBJECTS', 'READ_SELECTION'].includes(pending.envelope.type) ? 60_000 : ['PICK_POINT', 'PICK_PLACEMENT_POINT'].includes(pending.envelope.type) ? 125_000 : 10_000);
+    }, pending.envelope.type === 'READ_TRAY_ROOT_SELECTION' ? 15_000 : pending.envelope.type.includes('BARRIER_MULTIPART') ? 195_000 : ['READ_PREPARATION_OBJECTS', 'RESOLVE_TRAY_IDENTITIES'].includes(pending.envelope.type) ? 310_000 : ['START_MODEL_CAPTURE', 'READ_MODEL_CAPTURE', 'START_BARRIER_CAPTURE', 'READ_BARRIER_CAPTURE'].includes(pending.envelope.type) ? 125_000 : ['CLEAR_ROUTE', 'COMMIT_COMPUTED_PATH', 'SET_PATH_TRANSPARENCY', 'SHOW_LOCATION', 'SHOW_LOCATION_POINT', 'HIDE_LOCATION', 'SHOW_TRAY'].includes(pending.envelope.type) ? MODEL_APPEARANCE_TIMEOUT_MILLISECONDS : ['LOAD_MODEL', 'READ_MODEL_OBJECTS', 'READ_SELECTION', 'READ_ROUTE_GEOMETRY'].includes(pending.envelope.type) ? 60_000 : ['PICK_POINT', 'PICK_PLACEMENT_POINT'].includes(pending.envelope.type) ? 125_000 : 10_000);
   }
 
   private send(type: string, payload: Record<string, unknown>, terminal: string, callbacks: Pick<Pending, 'resolve' | 'reject' | 'quietRecoverableErrors' | 'discoveryProgress'> = {}): string {
@@ -305,6 +306,13 @@ export class ViewerController {
       this.send('INIT', { locale: 'en', expectedSdkVersion: '7.130.0' }, 'RUNTIME_READY');
       return;
     }
+    if (message.type === 'BUNDLE_SEGMENT_PICKED') {
+      const selection = this.bundleSelection, index = message.payload.index as number | null;
+      if (selection && selection.requestId === message.requestId && this.routeRequestId === message.requestId
+        && message.modelVersionId === this.modelVersionId && message.loadId === this.loadId
+        && (index === null || index * 2 < selection.pointCount)) selection.select(index);
+      return;
+    }
     const pending = this.pending.get(message.requestId);
     if (!pending && message.type === 'ERROR' && message.requestId === this.activeLoadRequestId &&
       message.modelVersionId === this.modelVersionId && message.loadId === this.loadId) {
@@ -363,6 +371,7 @@ export class ViewerController {
       }
       if (Number(message.payload.drawableCount) > 0 && Number(message.payload.lineCount) > 0) this.routeRequestId = message.requestId;
       else this.routeRequestId = null;
+      this.bundleSelection = undefined;
     }
     if (message.type === 'COMPUTED_PATH_UPDATED') {
       const expectedPhase = pending.envelope.type === 'BEGIN_COMPUTED_PATH' ? 'begun' : pending.envelope.type === 'APPEND_COMPUTED_PATH' ? 'appended' : 'displayed';
@@ -526,7 +535,7 @@ export class ViewerController {
       this.ready = false;
       this.loaded = false;
       this.helloSeen = false;
-      this.routeRequestId = null;
+      this.routeRequestId = null; this.bundleSelection = undefined;
       this.activeLoadRequestId = null;
       this.selectionRevision = null;
       this.iframe = this.createFrame();
@@ -544,7 +553,7 @@ export class ViewerController {
     const previousSession = this.session;
     this.session = null;
     this.loaded = false;
-    this.routeRequestId = null;
+    this.routeRequestId = null; this.bundleSelection = undefined;
     this.clearPending();
     window.clearTimeout(this.renewTimer);
     window.clearTimeout(this.selectionTimer);
@@ -642,7 +651,7 @@ export class ViewerController {
     { endpoints, endpointObjectIds }: SavedRouteForeground = {}): Promise<string | null> {
     if (this.disposed || !this.loaded) throw new Error('Model is not ready');
     this.clearPending(['SHOW_ROUTE', 'ZOOM_ROUTE', 'CLEAR_ROUTE', 'BEGIN_COMPUTED_PATH', 'APPEND_COMPUTED_PATH', 'COMMIT_COMPUTED_PATH', 'PICK_POINT', 'PICK_PLACEMENT_POINT', 'READ_SELECTION', 'READ_TRAY_ROOT_SELECTION', 'SET_PATH_TRANSPARENCY', 'SHOW_LOCATION', 'SHOW_LOCATION_POINT', 'HIDE_LOCATION', 'SHOW_TRAY', 'START_MODEL_CAPTURE', 'READ_MODEL_CAPTURE', 'START_BARRIER_CAPTURE', 'READ_BARRIER_CAPTURE']);
-    this.routeRequestId = null;
+    this.routeRequestId = null; this.bundleSelection = undefined;
     const generation = ++this.routeGeneration;
     // Clear immediately, even for malformed input or a superseded access check.
     this.send('CLEAR_ROUTE', { reason: 'selection' }, 'ROUTE_CLEARED');
@@ -653,17 +662,24 @@ export class ViewerController {
       ...(endpointObjectIds?.length ? { endpointObjectIds } : {}),
     }, 'ROUTE_RESULT');
   }
+  async readRouteGeometry(rawRouting: string, cableId: string, endpoints: SavedRouteForeground['endpoints']): Promise<RouteGeometry> {
+    if (!this.loaded || !await this.checkSelection()) throw new Error('Model is not ready');
+    const reply = await this.sendAsync('READ_ROUTE_GEOMETRY', {
+      rawRouting, cableId, source: 'cable', ...(endpoints ? { endpoints } : {}),
+    }, 'ROUTE_GEOMETRY');
+    return reply.payload as unknown as RouteGeometry;
+  }
   private routeGeneration = 0;
   /** Render the engine's exact ordered metre points; no browser route fitting. */
-  async showComputedPath(path: ComputedPath): Promise<string | null> {
+  async showComputedPath(path: ComputedPath, onSegmentPick?: (index: number | null) => void): Promise<string | null> {
     if (this.disposed || !this.loaded) throw new Error('Model is not ready');
     if (!UUID.test(path.pathId) || !Array.isArray(path.points) || path.points.length < 1 || path.points.length > MAX_PATH_POINTS || !path.points.every(isCanonicalPoint) || !Array.isArray(path.objectIds) || path.objectIds.length > MAX_PATH_OBJECT_IDS || !path.objectIds.every(id => Number.isInteger(id) && id > 0 && id <= 2147483647) || new Set(path.objectIds).size !== path.objectIds.length) throw new Error('Invalid computed path');
     if (path.routeNames !== undefined && !validateComputedRouteNames(path.routeNames)) throw new Error('Invalid computed route names');
     // Freeze caller-owned arrays before asynchronous selection and capability checks.
     const points = path.points.map(point => [...point]), objectIds = [...path.objectIds], pathId = path.pathId;
-    const routeFocus = path.routeNames === undefined ? {} : { routeNames: [...path.routeNames] };
+    const routeFocus = path.routeNames === undefined ? {} : { routeNames: [...path.routeNames], ...(path.segmentPairs ? { segmentPairs: true } : {}) };
     this.clearPending(['SHOW_ROUTE', 'ZOOM_ROUTE', 'CLEAR_ROUTE', 'BEGIN_COMPUTED_PATH', 'APPEND_COMPUTED_PATH', 'COMMIT_COMPUTED_PATH', 'READ_SELECTION', 'READ_TRAY_ROOT_SELECTION', 'SET_PATH_TRANSPARENCY', 'SHOW_LOCATION', 'SHOW_LOCATION_POINT', 'HIDE_LOCATION', 'SHOW_TRAY', 'START_MODEL_CAPTURE', 'READ_MODEL_CAPTURE', 'START_BARRIER_CAPTURE', 'READ_BARRIER_CAPTURE']);
-    this.routeRequestId = null;
+    this.routeRequestId = null; this.bundleSelection = undefined;
     const generation = ++this.routeGeneration;
     // BEGIN clears the frame's previous route too. Do not arm its small-message
     // timer while a preceding whole-model visibility restoration still runs.
@@ -681,6 +697,8 @@ export class ViewerController {
     if (!await this.checkSelection() || this.disposed || generation !== this.routeGeneration) return null;
     const committed = await this.sendAsync('COMMIT_COMPUTED_PATH', { pathId }, 'COMPUTED_PATH_UPDATED');
     if (committed.payload.pathId !== pathId || committed.payload.phase !== 'displayed' || committed.payload.received !== points.length) throw new Error('Computed path acknowledgement mismatch');
+    this.bundleSelection = path.segmentPairs && onSegmentPick && committed.requestId
+      ? { requestId: committed.requestId, select: onSegmentPick, pointCount: points.length } : undefined;
     return committed.requestId ?? null;
   }
 
@@ -1218,7 +1236,7 @@ export class ViewerController {
     this.captureInputAbort?.abort(); this.captureInputAbort = null;
     this.trayDisplayGeneration = null;
     ++this.routeGeneration;
-    this.routeRequestId = null;
+    this.routeRequestId = null; this.bundleSelection = undefined;
     this.clearPending(['SHOW_ROUTE', 'ZOOM_ROUTE', 'CLEAR_ROUTE', 'BEGIN_COMPUTED_PATH', 'APPEND_COMPUTED_PATH', 'COMMIT_COMPUTED_PATH', 'PICK_POINT', 'PICK_PLACEMENT_POINT', 'READ_SELECTION', 'READ_TRAY_ROOT_SELECTION', 'SET_PATH_TRANSPARENCY', 'SHOW_LOCATION', 'SHOW_LOCATION_POINT', 'HIDE_LOCATION', 'SHOW_TRAY', 'START_MODEL_CAPTURE', 'READ_MODEL_CAPTURE', 'START_BARRIER_CAPTURE', 'READ_BARRIER_CAPTURE']);
   }
   clear(reason: 'user' | 'empty' | 'selection' | 'model-change' | 'logout' = 'user', options: { preserveCamera?: boolean; preserveSelection?: boolean } = {}): string {

@@ -24,7 +24,8 @@ function fixture(options = {}) {
   const facts = { clears: 0, fits: 0, finishes: 0, disposed: 0, shows: [], bindingShows: [], barrierStarts: 0, barrierReads: 0 };
   const handle = { finish() { facts.finishes++; }, prepareIndex: options.prepareIndex ?? (async () => {}),
     clearRoute(clearOptions) { facts.clears++; return options.clearRoute?.(clearOptions); }, fitRoute() { facts.fits++; },
-    showComputedPath(value) { facts.computedPath = structuredClone(value); },
+    readRouteGeometry: options.readRouteGeometry,
+    showComputedPath({ onSegmentPick, ...value }) { facts.computedPath = structuredClone(value); facts.pickBundleSegment = onSegmentPick; },
     pickPlacementPoint: options.pickPlacementPoint,
     pickPoint: options.pickPoint ?? (async () => ({ objectId: 23, point: [1, 2, 3], derivation: 'picked-surface-point' })),
     readModelObjects: options.readModelObjects ?? (async ({ cursor, query }) => ({ cursor, nextCursor: null, complete: true, query, coordinateFrame: 'world-metres-z-up', metresPerDisplayUnit: 1, globalOffsetMetres: [0, 0, 0], objects: [] })),
@@ -777,6 +778,26 @@ test('computed path retains CAD route names through staged display alongside nat
   f.send('COMMIT_COMPUTED_PATH', { pathId }); await turn();
   assert.deepEqual(f.facts.computedPath, { points: [[1, 2, 3]], objectIds: [23], routeNames });
   assert.equal(f.messages('COMPUTED_PATH_UPDATED').at(-1).payload.phase, 'displayed'); f.bridge.dispose();
+});
+
+test('bundle geometry reads are model-scoped and virtual segment pairs stay separate at commit', async () => {
+  const geometry = { lines: [[[0,0,0],[1,0,0]]], objectIds: [4], complete: true };
+  const f = fixture({ readRouteGeometry: async (route, options) => {
+    assert.equal(route, '/A105'); assert.equal(options.routingBindings.modelVersionId, uuid(3)); return geometry;
+  } });
+  await f.loaded();
+  f.send('READ_ROUTE_GEOMETRY', { rawRouting: '/A105', source: 'cable', cableId: uuid(24) });
+  await turn();
+  assert.deepEqual(f.messages('ROUTE_GEOMETRY').at(-1)?.payload, geometry);
+  assert.equal(f.facts.shows.length, 0);
+  const pathId = uuid(25), points = [[0,0,0],[1,0,0],[4,2,0],[5,2,0]];
+  f.send('BEGIN_COMPUTED_PATH', { pathId, pointCount: 4, segmentPairs: true, objectIds: [4], routeNames: ['A105'] }); await turn();
+  f.send('APPEND_COMPUTED_PATH', { pathId, offset: 0, points }); await turn();
+  f.send('COMMIT_COMPUTED_PATH', { pathId }); await turn();
+  assert.deepEqual(f.facts.computedPath, { segmentPairs: true, points, objectIds: [4], routeNames: ['A105'] });
+  f.facts.pickBundleSegment(1);
+  assert.deepEqual(f.messages('BUNDLE_SEGMENT_PICKED').at(-1)?.payload, { index: 1 });
+  f.bridge.dispose();
 });
 
 test('a successful zero-length engine result transports its one exact point without adding a second', async () => {

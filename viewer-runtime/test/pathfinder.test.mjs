@@ -6,7 +6,7 @@ import { CHANNEL, validateEnvelope, MAX_MESSAGE_BYTES, MAX_PATH_OBJECT_IDS } fro
 const uuid = index => `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`;
 const envelope = (type, payload) => ({ channel: CHANNEL, protocolVersion: 1, instanceId: uuid(1), projectId: uuid(2), modelVersionId: uuid(3), loadId: uuid(4), requestId: uuid(5), type, payload });
 function fixture() {
-  class Vector3 { constructor(x = 0, y = 0, z = 0) { Object.assign(this, { x, y, z }); } set(x, y, z) { Object.assign(this, { x, y, z }); } }
+  class Vector3 { project() { return this; } constructor(x = 0, y = 0, z = 0) { Object.assign(this, { x, y, z }); } set(x, y, z) { Object.assign(this, { x, y, z }); } }
   class Box3 {
     constructor() { this.min = new Vector3(Infinity, Infinity, Infinity); this.max = new Vector3(-Infinity, -Infinity, -Infinity); }
     expandByPoint(point) { for (const axis of ['x', 'y', 'z']) { this.min[axis] = Math.min(this.min[axis], point[axis]); this.max[axis] = Math.max(this.max[axis], point[axis]); } return this; }
@@ -1083,4 +1083,26 @@ test('placement Escape and replacement cancel the one-shot listeners', async () 
   await assert.rejects(second,{code:'PICK_CANCELLED'}); assert.equal(event.defaultPrevented,true);
   const unrelated=new Event('keydown',{cancelable:true});Object.assign(unrelated,{key:'Escape'});document.dispatchEvent(unrelated);assert.equal(unrelated.defaultPrevented,false);
   controller.dispose();f.controller.dispose();
+});
+
+test('two disjoint bundle edges create two cylinders without a connecting diagonal', () => {
+  assert.equal(createExactPathBatches([[0,0,0],[1,0,0],[2,1,0],[2,2,0]], 0.02, true).segmentCount, 2);
+});
+
+test('clicking a bundle segment highlights its line and clear removes the picker', () => {
+  const f = fixture(), selected = [];
+  f.viewer.getCamera = () => ({});
+  f.viewer.canvas.getBoundingClientRect = () => ({ left: 10, top: 20, width: 100, height: 100 });
+  const click = (type, x, y) => f.viewer.canvas.dispatchEvent(Object.assign(new Event(type), { clientX: x, clientY: y, button: 0 }));
+  const points = [[-0.8,0,0],[0,0,0],[0,0,0],[0.8,0,0]].map(modelCoordinates(f.model).toCanonical);
+  f.controller.showPath({ points, objectIds: [2], segmentPairs: true, onSegmentPick: index => selected.push(index) });
+  click('pointerdown', 80, 70); click('click', 80, 70);
+  assert.deepEqual(selected, [1]);
+  assert.equal(f.meshes.at(-1).material.color, 0x00e5ff);
+  click('pointerdown', 80, 90); click('click', 80, 90);
+  assert.deepEqual(selected, [1, null]);
+  assert.equal(f.meshes.length, 1);
+  f.controller.clear();
+  click('pointerdown', 80, 70); click('click', 80, 70);
+  assert.deepEqual(selected, [1, null]);
 });

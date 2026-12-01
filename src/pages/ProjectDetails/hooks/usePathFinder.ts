@@ -645,5 +645,7 @@ export function usePathFinder({ projectId, loadedProjectId, token, isAdmin, cont
     setPathTransparency: (percent: number) => viewerAction(viewer => viewer.setPathTransparency(percent)),
     cancelOperation: () => { projectPreparationCapture.current?.abort(); planningCapture.current?.abort(); lookupCapture.current?.abort(); entityReads.current.proposal?.abort(); entityReads.current.job?.abort(); for (const read of isolatedEntityReads.current) read.abort(); runRef.current?.viewer?.cancelPicking(); clear(); },
     showStoredRoute, clearStoredRoute,
-    showPath: (path: ComputedPath) => { runRef.current?.storedRoute?.clear(); return viewerAction(viewer => viewer.showComputedPath(path)); }, clear, zoom: () => { try { runRef.current?.viewer?.zoom(); } catch { /* No committed path. */ } } };
+    readRouteGeometry: (routing: string, cableId: string, endpoints?: SavedRouteEndpoints) =>
+      viewerAction(viewer => viewer.readRouteGeometry(routing, cableId, endpoints)),
+    showPath: (path: ComputedPath, onSegmentPick?: (index: number | null) => void) => { runRef.current?.storedRoute?.clear(); return viewerAction(viewer => viewer.showComputedPath(path, onSegmentPick)); }, clear, zoom: () => { try { runRef.current?.viewer?.zoom(); } catch { /* No committed path. */ } } };
 }

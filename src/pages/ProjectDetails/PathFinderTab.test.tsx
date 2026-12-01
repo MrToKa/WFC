@@ -6,7 +6,7 @@ import { createObstacleNavigation } from './pathFinderObstacleNavigation';
 import { ControlPanelWindow } from '@/components/ControlPanelWindow';
 import { FluentProvider, webDarkTheme } from '@fluentui/react-components';
 import { usePathFinder } from './hooks/usePathFinder';
-import type { PathFinderLookup, PathFinderProposal, PathFinderPreview, PathFinderState } from '@/api/pathfinder';
+import type { PathFinderProposal, PathFinderPreview, PathFinderState } from '@/api/pathfinder';
 import { fetchPathFinderJob, submitAllPathFinderCalculations } from '@/api/pathfinder';
 import type { ViewerModelObject } from '../../../viewer-runtime/protocol.mjs';
 import { fetchEndpointBinding, fetchEndpointBindingHistory, saveEndpointBinding } from '@/api/pathfinderEndpointBindings';
@@ -92,7 +92,7 @@ function model() {
         { id: '55555555-5555-4555-8555-555555555555', cableId: 2, tag: '=CABLE-2', fromLocation: 'EQ-002', toLocation: 'EQ-001', mto: 'Instrumentation', routing: null, designLength: null, installLength: null, cableWriteRevision: '0', fromMatch: missing, toMatch: matched }],
       locations: [{ id: locationId, name: 'EQ-001', aliases: ['Equipment A'], revision: '1', binding: { modelVersionId: modelId, revision: '1', point: [1, 2, 3] as [number, number, number], objectId: 'dbid:23', externalId: 'ext-23', source: 'manual' as const, status: 'confirmed' as const } }] },
     refresh: vi.fn(), refreshState: vi.fn(async () => null), reloadViewer: vi.fn(), action, actionWithoutRefresh: action, matchAll: vi.fn(async () => null), calculate: vi.fn(async () => null), submitCalculation: vi.fn(async () => ({ kind: 'not-submitted' as const, code: 'DIAGNOSTIC_FIXTURE' })), readProposal: vi.fn(async () => null), readJob: vi.fn(async () => null), reviewProposal: vi.fn(async () => null), prepareModel: vi.fn(async () => null), startLookup: vi.fn(async () => null), readLookup: vi.fn(async () => null), startPreview: vi.fn(async () => null), readPreview: vi.fn(async () => null), saveLocation: vi.fn(async () => ({ locationId, registryRevision: '4' })), uploadSnapshot: vi.fn(async () => null),
-    pickPoint: vi.fn(async () => ({ objectId: 44, point: [4.5, -6, 7] as [number, number, number], derivation: 'picked-surface-point' as const })), cancelPicking: vi.fn(), cancelOperation: vi.fn(), readObjects: vi.fn(async () => null), readSelection: vi.fn(async () => ({ coordinateFrame: 'world-metres-z-up' as const, metresPerDisplayUnit: 1, globalOffsetMetres: [0, 0, 0] as [number, number, number], objects: [viewerObject(44, 'Tray group A')] })), readTrayRootSelection: vi.fn(async () => null), readObjectGuid: vi.fn(async () => null), showLocation: vi.fn(async () => true), showLocationPoint: vi.fn(async () => true), hideLocation: vi.fn(async () => true), showTray: vi.fn(async () => true), showCadTray: vi.fn(async () => true), hideTray: vi.fn(async () => true), setPathTransparency: vi.fn(async () => undefined), showPath: vi.fn(async () => null), showStoredRoute: vi.fn(async () => null), clearStoredRoute: vi.fn(), clear: vi.fn(), zoom: vi.fn() };
+    pickPoint: vi.fn(async () => ({ objectId: 44, point: [4.5, -6, 7] as [number, number, number], derivation: 'picked-surface-point' as const })), cancelPicking: vi.fn(), cancelOperation: vi.fn(), readObjects: vi.fn(async () => null), readSelection: vi.fn(async () => ({ coordinateFrame: 'world-metres-z-up' as const, metresPerDisplayUnit: 1, globalOffsetMetres: [0, 0, 0] as [number, number, number], objects: [viewerObject(44, 'Tray group A')] })), readTrayRootSelection: vi.fn(async () => null), readObjectGuid: vi.fn(async () => null), showLocation: vi.fn(async () => true), showLocationPoint: vi.fn(async () => true), hideLocation: vi.fn(async () => true), showTray: vi.fn(async () => true), showCadTray: vi.fn(async () => true), hideTray: vi.fn(async () => true), setPathTransparency: vi.fn(async () => undefined), showPath: vi.fn(async () => null), readRouteGeometry: vi.fn(async () => null), showStoredRoute: vi.fn(async () => null), clearStoredRoute: vi.fn(), clear: vi.fn(), zoom: vi.fn() };
 }
 function viewerObject(objectId: number, name: string): ViewerModelObject { return { objectId, name, parentId: null, externalId: null, bounds: { minimum: [1, 2, 3], maximum: [3, 4, 5] }, bottomCentre: [2, 3, 3], derivation: 'display-aabb-bottom-centre', nativeVisibility: 'unknown', properties: [], propertiesTruncated: false }; }
 let pf: ReturnType<typeof model>;
@@ -148,8 +148,7 @@ function proposal(synthetic: boolean): PathFinderProposal { const fixture = prot
   route: { success: true, message: 'Route found.', routeText: '/BC1', routeCodes: ['/BC1'], segmentIds: ['dbid:23'], objectIds: ['dbid:23'], points: [[1, 2, 3], [4, 5, 6]], lengthMeters: 18, fromDistanceMeters: 0, toDistanceMeters: 0, fromRequiresSecondary: false, toRequiresSecondary: false, connectionGapCount: 0, connectionGapLengthMeters: 0 },
 }; }
 const artifact = (): PathFinderState['artifacts'][number] => ({ id: '99999999-9999-4999-8999-999999999999', modelVersionId: modelId, snapshotSha256: 'a'.repeat(64), objectCount: 2, engineeringAccepted: false, readiness: 'unverified', capture: {}, coordinates: {}, createdAt: '2026-10-18T00:00:00Z' });
-function lookup(id: string, reverse = false): PathFinderLookup { return { id, projectId, kind: 'lookup', status: 'complete', total: 1, completed: 1, createdAt: '2026-10-18T00:00:00Z', updatedAt: '2026-10-18T00:00:01Z', failure: null, input: { routeText: '/BC1/BC2', reverse },
-  result: { status: 'calculated', message: 'Diagnostic lookup complete.', prepared: {}, connectionGap: '1', diagnostics: { geometryLeavesUsed: 2, fallbackBends: 0, fallbackStraights: 0, fallbackClearances: 0 }, engineeringAccepted: false, acceptanceScope: 'diagnostic-lookup', stale: false, design: null, route: { ...proposal(false).route!, routeText: reverse ? '/BC2/BC1' : '/BC1/BC2', points: reverse ? [[4, 5, 6], [1, 2, 3]] : [[1, 2, 3], [4, 5, 6]] } } }; }
+
 function preview(id: string, reverse = false): PathFinderPreview { return { id, projectId, kind: 'preview', status: 'complete', total: 1, completed: 1, cancelRequested: false, createdAt: '2026-10-18T00:00:00Z', updatedAt: '2026-10-18T00:00:01Z', failure: null,
   input: { from: { name: 'EQ-001' }, to: { name: 'EQ-002' }, category: 'LV', cablePurpose: 'Power', reverse, secondaryDistanceMeters: 2, preferVerticalApproach: true, artifactId: artifact().id, expectedSelectionRevision: '2', expectedSettingsRevision: '1', expectedRegistryRevision: '3' },
   result: { status: 'calculated', message: 'Standalone route found.', prepared: {}, engineeringAccepted: false, acceptanceScope: 'standalone-preview', canApply: false, stale: false, design: proposal(false).design, settings: pf.data.settings, effectiveCategory: 'LV',
@@ -227,10 +226,10 @@ describe('admin PathFinder interface', { timeout: 60_000 }, () => {
       const transparency = screen.getByRole('textbox', { name: 'Background transparency to apply percent' });
       fireEvent.change(distance, { target: { value: '7.5' } });
       fireEvent.change(transparency, { target: { value: '42' } });
-      fireEvent.click(screen.getByRole('tab', { name: 'Path lookup' }));
+      fireEvent.click(screen.getByRole('tab', { name: 'Bundles lookup' }));
       fireEvent.click(screen.getByRole('button', { name: 'Pop-up control panel' }));
       const child = within(popup.document.body);
-      expect(child.getByRole('tab', { name: 'Path lookup' }).getAttribute('aria-selected')).toBe('true');
+      expect(child.getByRole('tab', { name: 'Bundles lookup' }).getAttribute('aria-selected')).toBe('true');
       expect(child.getByRole('textbox', { name: 'Background transparency to apply percent' })).toBe(transparency);
       expect((transparency as HTMLInputElement).value).toBe('42');
       expect(host.ownerDocument).toBe(document);
@@ -300,11 +299,11 @@ describe('admin PathFinder interface', { timeout: 60_000 }, () => {
     expect(order).toEqual(['network', 'locations', 'barriers']);
     expect(current.calculate).not.toHaveBeenCalled(); expect(submitAllPathFinderCalculations).not.toHaveBeenCalled();
   });
-  it('keeps the camera and viewer host through Routes, Path and Path lookup changes', async () => {
+  it('keeps the camera and viewer host through Routes, Path and Bundles lookup changes', async () => {
     const user = userEvent.setup(); mount();
     const host = screen.getByTestId('pathfinder-model-host');
     pf.clear.mockClear(); pf.cancelOperation.mockClear();
-    for (const name of ['Routes', 'Path lookup', 'Path', 'Routes', 'Path']) {
+    for (const name of ['Routes', 'Bundles lookup', 'Path', 'Routes', 'Path']) {
       await user.click(screen.getByRole('tab', { name }));
       expect(screen.getByRole('tab', { name })).toHaveAttribute('aria-selected', 'true');
       expect(screen.getByTestId('pathfinder-model-host')).toBe(host);
@@ -331,7 +330,7 @@ describe('admin PathFinder interface', { timeout: 60_000 }, () => {
     await user.click(screen.getByRole('tab', { name: 'Routes' }));
     expect(screen.getAllByRole('button', { name: 'Find and assign From/To' })).toHaveLength(1);
     expect(modelMatchCapture.render.mock.calls.at(-1)?.[0].active).toBe(true);
-    await user.click(screen.getByRole('tab', { name: 'Path lookup' }));
+    await user.click(screen.getByRole('tab', { name: 'Bundles lookup' }));
     expect(screen.queryByRole('button', { name: 'Find and assign From/To' })).not.toBeInTheDocument();
     expect(modelMatchCapture.render.mock.calls.at(-1)?.[0].active).toBe(false);
     expect(current.matchAll).not.toHaveBeenCalled(); expect(current.calculate).not.toHaveBeenCalled();
@@ -631,24 +630,6 @@ describe('admin PathFinder interface', { timeout: 60_000 }, () => {
     expect(pf.clear).toHaveBeenCalledTimes(before.clear); expect(current.calculate).not.toHaveBeenCalled();
     expect(current.submitCalculation).not.toHaveBeenCalled(); expect(current.action).not.toHaveBeenCalled();
   });
-  it('previews exact ordered lookup and reverse with unchanged cable labels and the read-only project gap', async () => {
-    const user = userEvent.setup(), forwardId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', reverseId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
-    const startLookup = vi.fn().mockResolvedValueOnce(forwardId).mockResolvedValueOnce(reverseId), readLookup = vi.fn().mockImplementation(async (id: string) => lookup(id, id === reverseId)), showPath = vi.fn(async () => 'displayed');
-    vi.mocked(usePathFinder).mockReturnValue({ ...pf, data: { ...pf.data, artifacts: [artifact()] }, startLookup, readLookup, showPath }); mount();
-    await user.click(screen.getByRole('button', { name: /=CABLE-1/ })); await user.click(screen.getByRole('tab', { name: 'Path lookup' }));
-    await user.type(screen.getByRole('textbox', { name: 'Path Finder ordered route' }), '/BC1/BC2'); expect(screen.queryByRole('spinbutton', { name: 'Lookup connection tolerance in metres' })).toBeNull(); expect(screen.getByText('Connection gap: 1 m. Change this in Project Details. Larger values permit larger unmodelled gaps.')).toBeVisible();
-    await user.click(screen.getByRole('button', { name: 'Show route' })); await screen.findByText('Lookup complete — forward preview');
-    expect(startLookup).toHaveBeenNthCalledWith(1, '/BC1/BC2', false); await waitFor(() => expect(showPath).toHaveBeenCalledWith({ pathId: forwardId, points: [[1, 2, 3], [4, 5, 6]], objectIds: [23], routeNames: ['/BC1'] }));
-    await user.click(screen.getByRole('button', { name: 'Reverse preview' })); await screen.findByText('Lookup complete — reverse preview');
-    expect(startLookup).toHaveBeenNthCalledWith(2, '/BC1/BC2', true); await waitFor(() => expect(showPath).toHaveBeenLastCalledWith({ pathId: reverseId, points: [[4, 5, 6], [1, 2, 3]], objectIds: [23], routeNames: ['/BC1'] }));
-    expect(screen.getByText(/Original cable labels: From EQ-001; To EQ-002/)).toBeVisible(); expect(within(screen.getByRole('region', { name: 'Ordered lookup result' })).queryByRole('button', { name: /Apply/ })).toBeNull(); expect(pf.action).not.toHaveBeenCalled();
-  });
-  it('retains an outdated lookup without displaying its stale points', async () => {
-    const user = userEvent.setup(), id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', detail = lookup(id); detail.result!.stale = true;
-    vi.mocked(usePathFinder).mockReturnValue({ ...pf, data: { ...pf.data, artifacts: [artifact()] }, startLookup: vi.fn(async () => id), readLookup: vi.fn(async () => detail) }); mount();
-    await user.click(screen.getByRole('tab', { name: 'Path lookup' })); await user.type(screen.getByRole('textbox', { name: 'Path Finder ordered route' }), '/BC1/BC2'); await user.click(screen.getByRole('button', { name: 'Show route' }));
-    expect(await screen.findByText('The active model or lookup dependencies changed. Run a fresh lookup before displaying it.')).toBeVisible(); expect(pf.showPath).not.toHaveBeenCalled();
-  });
   it('offers three keyboard-accessible tools while retaining one protected model host and local drafts', async () => {
     const user = userEvent.setup(); mount(); const host = screen.getByTestId('pathfinder-model-host');
     expect(vi.mocked(usePathFinder).mock.calls.at(-1)?.[0].automaticStatePolling).toBe(false);
@@ -659,11 +640,11 @@ describe('admin PathFinder interface', { timeout: 60_000 }, () => {
     expect(screen.getByRole('tabpanel', { name: 'Routes' })).toBeVisible(); expect(screen.queryByRole('textbox', { name: 'Path From location' })).toBeNull();
     screen.getByRole('tab', { name: 'Path' }).focus(); await user.keyboard('{Enter}'); expect(screen.getByRole('tab', { name: 'Path' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('textbox', { name: 'Location name' })).toHaveValue(''); expect(screen.getByRole('textbox', { name: 'Path From location' })).toHaveValue('Equipment draft');
-    screen.getByRole('tab', { name: 'Path lookup' }).focus(); await user.keyboard('{Enter}');
-    expect(screen.getByRole('tabpanel', { name: 'Path lookup' })).toBeVisible();
-    await user.type(screen.getByRole('textbox', { name: 'Path Finder ordered route' }), '/DRAFT'); await user.click(screen.getByRole('checkbox', { name: 'Reverse route order' }));
-    await user.click(screen.getByRole('tab', { name: 'Routes' })); await user.click(screen.getByRole('tab', { name: 'Path lookup' }));
-    expect(screen.getByRole('textbox', { name: 'Path Finder ordered route' })).toHaveValue('/DRAFT'); expect(screen.getByRole('checkbox', { name: 'Reverse route order' })).toBeChecked();
+    screen.getByRole('tab', { name: 'Bundles lookup' }).focus(); await user.keyboard('{Enter}');
+    expect(screen.getByRole('tabpanel', { name: 'Bundles lookup' })).toBeVisible();
+    expect(screen.getByRole('combobox', { name: 'From / To location' })).toBeVisible();
+    await user.click(screen.getByRole('tab', { name: 'Routes' })); await user.click(screen.getByRole('tab', { name: 'Bundles lookup' }));
+    expect(screen.getByRole('combobox', { name: 'From / To location' })).toBeVisible();
     expect(screen.getAllByRole('tabpanel', { hidden: true })).toHaveLength(3);
     expect(screen.getByTestId('pathfinder-model-host')).toBe(host); expect(pf.reloadViewer).not.toHaveBeenCalled(); expect(pf.cancelOperation).toHaveBeenCalled();
   });
@@ -693,7 +674,7 @@ describe('admin PathFinder interface', { timeout: 60_000 }, () => {
     const prepare = () => trayPreparationCapture.render.mock.lastCall![0];
     expect(prepare().active).toBe(false);
     await user.click(screen.getByRole('tab', { name: 'Routes' })); expect(prepare().active).toBe(true);
-    await user.click(screen.getByRole('tab', { name: 'Path lookup' })); expect(prepare().active).toBe(false);
+    await user.click(screen.getByRole('tab', { name: 'Bundles lookup' })); expect(prepare().active).toBe(false);
     expect(modelMatchCapture.render.mock.lastCall![0].active).toBe(false);
     await user.click(screen.getByRole('tab', { name: 'Path' })); expect(prepare().active).toBe(false);
     expect(modelMatchCapture.render.mock.lastCall![0].active).toBe(true);
@@ -737,7 +718,7 @@ describe('admin PathFinder interface', { timeout: 60_000 }, () => {
     expect(screen.queryByText('The exact standalone path is displayed. Review its route and length.')).toBeNull(); expect(screen.queryByRole('region', { name: 'Standalone path result' })).toBeNull();
     expect(screen.getByRole('textbox', { name: 'Path From location' })).toHaveValue('EQ-001'); expect(screen.getByRole('textbox', { name: 'Path To location' })).toHaveValue('EQ-002');
     expect(screen.getByRole('combobox', { name: 'Path cable type' })).toHaveValue('Control'); expect(trigger).toHaveValue('3'); expect(screen.getByRole('checkbox', { name: 'Prefer vertical approach' })).not.toBeChecked();
-    for (const name of ['Routes', 'Path', 'Path lookup']) expect(screen.getByRole('tab', { name })).toBeVisible(); expect(screen.getByRole('button', { name: 'Calculate path' })).toBeEnabled();
+    for (const name of ['Routes', 'Path', 'Bundles lookup']) expect(screen.getByRole('tab', { name })).toBeVisible(); expect(screen.getByRole('button', { name: 'Calculate path' })).toBeEnabled();
     expect(pf.clear.mock.calls.length).toBeGreaterThan(beforeClear.clear); expect(startPreview).toHaveBeenCalledTimes(beforeClear.start); expect(readPreview).toHaveBeenCalledTimes(beforeClear.read); expect(pf.calculate).toHaveBeenCalledTimes(beforeClear.calculate);
     expect(pf.action).not.toHaveBeenCalled(); expect(pf.reviewProposal).not.toHaveBeenCalled(); expect(pf.saveLocation).not.toHaveBeenCalled(); expect(pf.matchAll).not.toHaveBeenCalled();
   });
@@ -750,15 +731,6 @@ describe('admin PathFinder interface', { timeout: 60_000 }, () => {
     expect(screen.queryByText('The exact standalone path is displayed. Review its route and length.')).toBeNull(); expect(screen.queryByRole('region', { name: 'Standalone path result' })).toBeNull();
     expect(screen.getByRole('textbox', { name: 'Path From location' })).toHaveValue('EQ-001'); expect(screen.getByRole('textbox', { name: 'Path To location' })).toHaveValue('EQ-002');
     expect(startPreview).toHaveBeenCalledOnce(); expect(readPreview).toHaveBeenCalledOnce(); expect(pf.action).not.toHaveBeenCalled(); expect(pf.reviewProposal).not.toHaveBeenCalled();
-  });
-  it('shared Clear removes a completed lookup notice while preserving its route draft without cancellation requests', async () => {
-    const user = userEvent.setup(), id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
-    const startLookup = vi.fn(async () => id), readLookup = vi.fn(async () => lookup(id));
-    vi.mocked(usePathFinder).mockReturnValue({ ...pf, startLookup, readLookup, showPath: vi.fn(async () => 'displayed') }); mount();
-    await user.click(screen.getByRole('tab', { name: 'Path lookup' })); await user.type(screen.getByRole('textbox', { name: 'Path Finder ordered route' }), '/BC1/BC2'); await user.click(screen.getByRole('button', { name: 'Show route' }));
-    expect(await screen.findByText('The exact ordered lookup is displayed.')).toBeVisible(); await user.click(screen.getByRole('button', { name: 'Clear' }));
-    expect(screen.queryByText('The exact ordered lookup is displayed.')).toBeNull(); expect(screen.queryByRole('region', { name: 'Ordered lookup result' })).toBeNull(); expect(screen.getByRole('textbox', { name: 'Path Finder ordered route' })).toHaveValue('/BC1/BC2');
-    expect(startLookup).toHaveBeenCalledOnce(); expect(readLookup).toHaveBeenCalledOnce(); expect(pf.action).not.toHaveBeenCalled();
   });
   it('uses one selected equipment object as an endpoint and rejects partial or non-finite manual coordinates', async () => {
     const user = userEvent.setup(); vi.mocked(usePathFinder).mockReturnValue({ ...pf, data: { ...pf.data, artifacts: [artifact()] } }); mount();
@@ -847,79 +819,6 @@ describe('admin PathFinder interface', { timeout: 60_000 }, () => {
     expect(screen.getByText('Selected: =CABLE-1')).toBeVisible(); expect(pf.calculate).not.toHaveBeenCalled();
     expect(submitAllPathFinderCalculations).not.toHaveBeenCalled();
   });
-  it('runs independent Path lookup without a planning snapshot while an obstacle draft blocks cable calculations', async () => {
-    const user = userEvent.setup(), id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', startLookup = vi.fn(async () => id);
-    barrierComposition.mode = 'dirty'; vi.mocked(usePathFinder).mockReturnValue({ ...pf, startLookup, readLookup: vi.fn(async () => lookup(id)), showPath: vi.fn(async () => 'displayed') }); mount();
-    expect(screen.getByRole('button', { name: 'Calculate path' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Recalculate all the cables' })).toBeDisabled();
-    await user.click(screen.getByRole('tab', { name: 'Path lookup' })); await user.type(screen.getByRole('textbox', { name: 'Path Finder ordered route' }), '/BC1/BC2');
-    expect(screen.getByRole('button', { name: 'Show route' })).toBeEnabled(); await user.click(screen.getByRole('button', { name: 'Show route' })); await screen.findByText('Lookup complete — forward preview');
-    expect(trayPreparationCapture.render.mock.lastCall![0].active).toBe(false); expect(modelMatchCapture.render.mock.lastCall![0].active).toBe(false);
-    expect(startLookup).toHaveBeenCalledWith('/BC1/BC2', false); expect(pf.prepareModel).not.toHaveBeenCalled(); expect(pf.uploadSnapshot).not.toHaveBeenCalled();
-    expect(screen.queryByRole('button', { name: 'Apply reviewed result' })).toBeNull();
-  });
-  it('requires the active ready Viewer for independent lookup', async () => {
-    const user = userEvent.setup(); vi.mocked(usePathFinder).mockReturnValue({ ...pf, viewerPhase: 'loading' }); mount();
-    await user.click(screen.getByRole('tab', { name: 'Path lookup' })); await user.type(screen.getByRole('textbox', { name: 'Path Finder ordered route' }), '/BC1');
-    expect(screen.getByRole('button', { name: 'Show route' })).toBeDisabled(); expect(pf.startLookup).not.toHaveBeenCalled();
-  });
-  it('clears a displayed lookup on route, reverse and copied-routing edits while preserving drafts', async () => {
-    const user = userEvent.setup(), id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
-    vi.mocked(usePathFinder).mockReturnValue({ ...pf, data: { ...pf.data, cables: [{ ...pf.data.cables[0], routing: '/COPIED' }] }, startLookup: vi.fn(async () => id), readLookup: vi.fn(async () => lookup(id)), showPath: vi.fn(async () => 'displayed') }); mount();
-    await user.click(screen.getByRole('button', { name: /=CABLE-1/ })); await user.click(screen.getByRole('tab', { name: 'Path lookup' }));
-    const input = screen.getByRole('textbox', { name: 'Path Finder ordered route' }); await user.type(input, '/BC1/BC2'); await user.click(screen.getByRole('button', { name: 'Show route' })); await screen.findByText('The exact ordered lookup is displayed.');
-    await user.type(input, '/BC3'); expect(screen.queryByRole('region', { name: 'Ordered lookup result' })).toBeNull();
-    await user.click(screen.getByRole('button', { name: 'Show route' })); await screen.findByText('The exact ordered lookup is displayed.'); await user.click(screen.getByRole('checkbox', { name: 'Reverse route order' }));
-    expect(screen.queryByRole('region', { name: 'Ordered lookup result' })).toBeNull();
-    await user.click(screen.getByRole('button', { name: 'Show route' })); await screen.findByText('The exact ordered lookup is displayed.'); await user.click(screen.getByRole('button', { name: 'Use cable routing for lookup' }));
-    expect(input).toHaveValue('/COPIED'); expect(screen.getByRole('checkbox', { name: 'Reverse route order' })).toBeChecked(); expect(screen.queryByRole('region', { name: 'Ordered lookup result' })).toBeNull();
-  });
-  it('cancels a pending model capture and cancels any late accepted lookup without displaying it', async () => {
-    const user = userEvent.setup(), id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'; let finish!: (value: string) => void;
-    const startLookup = vi.fn(() => new Promise<string>(resolve => { finish = resolve; })); vi.mocked(usePathFinder).mockReturnValue({ ...pf, startLookup }); mount();
-    await user.click(screen.getByRole('tab', { name: 'Path lookup' })); await user.type(screen.getByRole('textbox', { name: 'Path Finder ordered route' }), '/BC1'); await user.click(screen.getByRole('button', { name: 'Show route' }));
-    expect(screen.getByRole('textbox', { name: 'Path Finder ordered route' })).toBeDisabled(); expect(screen.getByRole('checkbox', { name: 'Reverse route order' })).toBeDisabled();
-    await user.click(screen.getByRole('button', { name: 'Cancel lookup' })); expect(pf.cancelOperation).toHaveBeenCalled(); await act(async () => finish(id));
-    expect(pf.action).toHaveBeenCalledWith(`/jobs/${id}`, undefined, 'DELETE'); expect(pf.readLookup).not.toHaveBeenCalled(); expect(pf.showPath).not.toHaveBeenCalled();
-  });
-  it('cancels the queued job and ignores its late completed response', async () => {
-    const user = userEvent.setup(), id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'; let finish!: (value: PathFinderLookup) => void;
-    const readLookup = vi.fn(() => new Promise<PathFinderLookup>(resolve => { finish = resolve; }));
-    vi.mocked(usePathFinder).mockReturnValue({ ...pf, startLookup: vi.fn(async () => id), readLookup }); mount(); await user.click(screen.getByRole('tab', { name: 'Path lookup' }));
-    await user.type(screen.getByRole('textbox', { name: 'Path Finder ordered route' }), '/BC1'); await user.click(screen.getByRole('button', { name: 'Show route' })); await waitFor(() => expect(readLookup).toHaveBeenCalled());
-    await user.click(screen.getByRole('button', { name: 'Cancel lookup' })); await act(async () => finish(lookup(id)));
-    expect(pf.action).toHaveBeenCalledWith(`/jobs/${id}`, undefined, 'DELETE'); expect(pf.showPath).not.toHaveBeenCalled(); expect(screen.queryByRole('region', { name: 'Ordered lookup result' })).toBeNull();
-  });
-  it.each(['tab switch', 'shared Clear', 'project dependency change'])('cancels an acknowledged pending lookup when detached by %s', async detach => {
-    const user = userEvent.setup(), id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'; let finish!: (value: PathFinderLookup) => void;
-    const readLookup = vi.fn(() => new Promise<PathFinderLookup>(resolve => { finish = resolve; }));
-    const current = { ...pf, startLookup: vi.fn(async () => id), readLookup }; vi.mocked(usePathFinder).mockReturnValue(current); const view = mount();
-    await user.click(screen.getByRole('tab', { name: 'Path lookup' })); await user.type(screen.getByRole('textbox', { name: 'Path Finder ordered route' }), '/BC1');
-    await user.click(screen.getByRole('button', { name: 'Show route' })); await waitFor(() => expect(readLookup).toHaveBeenCalled());
-    if (detach === 'tab switch') await user.click(screen.getByRole('tab', { name: 'Routes' }));
-    else if (detach === 'shared Clear') await user.click(screen.getByRole('button', { name: 'Clear' }));
-    else {
-      vi.mocked(usePathFinder).mockReturnValue({ ...current, data: { ...current.data, settings: { ...current.data.settings, revision: '3' } } });
-      view.rerender(<PathFinderTab projectId={projectId} loadedProjectId={projectId} token="isolated-test-token" accountId={accountId} isAdmin />);
-    }
-    expect(pf.action).toHaveBeenCalledTimes(1); expect(pf.action).toHaveBeenCalledWith(`/jobs/${id}`, undefined, 'DELETE');
-    await act(async () => finish(lookup(id))); expect(pf.showPath).not.toHaveBeenCalled(); expect(screen.queryByRole('region', { name: 'Ordered lookup result' })).toBeNull();
-  });
-  it('shows actual nullable diagnostics and fallback warnings without inventing zero counts', async () => {
-    const user = userEvent.setup(), id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', detail = lookup(id);
-    detail.result!.diagnostics = { geometryLeavesUsed: 12, fallbackBends: 2, fallbackStraights: null, fallbackClearances: 3 };
-    vi.mocked(usePathFinder).mockReturnValue({ ...pf, startLookup: vi.fn(async () => id), readLookup: vi.fn(async () => detail), showPath: vi.fn(async () => 'displayed') }); mount();
-    await user.click(screen.getByRole('tab', { name: 'Path lookup' })); await user.type(screen.getByRole('textbox', { name: 'Path Finder ordered route' }), '/BC1'); await user.click(screen.getByRole('button', { name: 'Show route' }));
-    expect(await screen.findByText('Geometry leaves used: 12')).toBeVisible(); expect(screen.getByText('Prepared geometry fallbacks — bends: 2; straights: Unavailable; clearances: 3')).toBeVisible(); expect(screen.getByText('Connection gap used: 1 m')).toBeVisible();
-    expect(screen.getByText('Some prepared geometry diagnostics are unavailable. Missing counts are not assumed to be zero.')).toBeVisible(); expect(screen.getByText('Fallback geometry exists in the prepared lookup network and may be outside the returned route. Review the relevant geometry against the model.')).toBeVisible();
-  });
-  it('fences a late model capture on a tab switch without losing the ordered-route draft', async () => {
-    const user = userEvent.setup(), id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'; let finish!: (value: string) => void;
-    const startLookup = vi.fn(() => new Promise<string>(resolve => { finish = resolve; })); vi.mocked(usePathFinder).mockReturnValue({ ...pf, startLookup }); mount();
-    await user.click(screen.getByRole('tab', { name: 'Path lookup' })); await user.type(screen.getByRole('textbox', { name: 'Path Finder ordered route' }), '/DRAFT'); await user.click(screen.getByRole('button', { name: 'Show route' }));
-    await user.click(screen.getByRole('tab', { name: 'Path' })); await act(async () => finish(id)); expect(pf.action).toHaveBeenCalledWith(`/jobs/${id}`, undefined, 'DELETE'); expect(pf.readLookup).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('tab', { name: 'Path lookup' })); expect(screen.getByRole('textbox', { name: 'Path Finder ordered route' })).toHaveValue('/DRAFT'); expect(screen.queryByRole('region', { name: 'Ordered lookup result' })).toBeNull();
-  });
   it('keeps the real background pass drilling off while the independent manual choice is enabled', async () => {
     const user = userEvent.setup(), data = { ...pf.data, artifacts: [artifact()] }, current = { ...proposalModel(), data, refreshState: vi.fn(async () => data) };
     vi.mocked(usePathFinder).mockReturnValue(current); mount();
@@ -993,13 +892,6 @@ describe('admin PathFinder interface', { timeout: 60_000 }, () => {
     vi.mocked(usePathFinder).mockReturnValue({ ...pf, preparationViewerGeneration: 2 });
     await act(async () => view.rerender(<PathFinderTab projectId={projectId} loadedProjectId={projectId} token="isolated-test-token" accountId={accountId} isAdmin />));
     expect(screen.getByRole('checkbox', { name: 'Drill through the walls' })).not.toBeChecked();
-  });
-  it('clears completed lookup display on a project revision change even when the gap value returns unchanged', async () => {
-    const user = userEvent.setup(), id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
-    const current = { ...pf, startLookup: vi.fn(async () => id), readLookup: vi.fn(async () => lookup(id)), showPath: vi.fn(async () => 'displayed') }; vi.mocked(usePathFinder).mockReturnValue(current); const view = mount();
-    await user.click(screen.getByRole('tab', { name: 'Path lookup' })); await user.type(screen.getByRole('textbox', { name: 'Path Finder ordered route' }), '/BC1'); await user.click(screen.getByRole('button', { name: 'Show route' })); await screen.findByText('The exact ordered lookup is displayed.');
-    const cleared = pf.clear.mock.calls.length; vi.mocked(usePathFinder).mockReturnValue({ ...current, data: { ...current.data, settings: { ...current.data.settings, revision: '3' } } }); view.rerender(<PathFinderTab projectId={projectId} loadedProjectId={projectId} token="isolated-test-token" accountId={accountId} isAdmin />);
-    expect(screen.queryByRole('region', { name: 'Ordered lookup result' })).toBeNull(); expect(pf.clear.mock.calls.length).toBeGreaterThan(cleared); expect(screen.getByRole('textbox', { name: 'Path Finder ordered route' })).toHaveValue('/BC1'); expect(pf.action).not.toHaveBeenCalled();
   });
 });
 
@@ -1084,15 +976,5 @@ it('retains a committed network refresh after switching tools without restarting
     await user.click(screen.getByRole('tab', { name: 'Routes' })); expect(trayPreparationCapture.render.mock.lastCall![0].active).toBe(true);
     expect(pf.cancelOperation).toHaveBeenCalled(); expect(pf.prepareModel).not.toHaveBeenCalled(); expect(pf.calculate).not.toHaveBeenCalled(); expect(pf.actionWithoutRefresh).not.toHaveBeenCalled();
   });
-it('runs Path lookup independently while a project tray check is pending and no planning snapshot exists', async () => {
-    const user = userEvent.setup(), id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', startLookup = vi.fn(async () => id);
-    vi.mocked(usePathFinder).mockReturnValue({ ...pf, startLookup, readLookup: vi.fn(async () => lookup(id)), showPath: vi.fn(async () => 'displayed') }); mount();
-    await user.click(screen.getByRole('tab', { name: 'Routes' })); act(() => trayPreparationCapture.render.mock.lastCall![0].onBusyChange(true));
-    expect(modelMatchCapture.render.mock.lastCall![0].pf.busy).toBe(true);
-    await user.click(screen.getByRole('tab', { name: 'Path lookup' })); await user.type(screen.getByRole('textbox', { name: 'Path Finder ordered route' }), '/BC1/BC2');
-    expect(screen.getByRole('button', { name: 'Show route' })).toBeEnabled(); await user.click(screen.getByRole('button', { name: 'Show route' })); await screen.findByText('Lookup complete — forward preview');
-    expect(trayPreparationCapture.render.mock.lastCall![0].active).toBe(false); expect(modelMatchCapture.render.mock.lastCall![0].active).toBe(false);
-    expect(startLookup).toHaveBeenCalledWith('/BC1/BC2', false); expect(pf.prepareModel).not.toHaveBeenCalled(); expect(pf.uploadSnapshot).not.toHaveBeenCalled();
-    expect(screen.queryByRole('button', { name: 'Apply reviewed result' })).toBeNull(); expect(screen.getByRole('textbox', { name: 'Background transparency to apply percent' })).toBeVisible();
-  });
+
 });

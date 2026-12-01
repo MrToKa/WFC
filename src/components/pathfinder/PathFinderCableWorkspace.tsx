@@ -25,7 +25,7 @@ import { canonicalDecimalString } from '../../../shared/pathfinderLengthLedger';
 import { cableWorkflowReason, PathFinderNeedsRoutingList } from './PathFinderNeedsRoutingList';
 import { PathFinderCableRoutingPanel, type PathFinderCalculationDiagnostics, type StoredEndpointContexts } from './PathFinderCableRoutingPanel';
 import type { PathFinderEndpointForegroundContexts } from '@/pages/ProjectDetails/pathFinderEndpointVisibility';
-import { isCanonicalPoint, type SavedRouteEndpoints } from '../../../viewer-runtime/protocol.mjs';
+import { savedRouteForeground } from '@/viewer/savedRouteForeground';
 
 type Access = { projectId: string | null; loadedProjectId: string | null; accountId: string | null; token: string | null; isAdmin: boolean };
 const automaticUpdatePending = (calculation: CableWorkflowRow['calculation']) => !calculation.acceptedMatchesCurrent
@@ -960,27 +960,7 @@ function OwnedWorkspace(props: PathFinderCableWorkspaceProps & { owner: string }
       const latest=(await fetchCableRows(projectId,[cableId])).cables.find(cable=>cable.id===cableId);
       if(!live())return;
       if(!latest||latest.projectId!==projectId||latest.routing!==routing||String(latest.cableWriteRevision??'')!==String(revision??''))throw Error('The saved route changed. Refresh cable status before showing it.');
-      const state = props.pf.data, artifact = state?.artifacts[0];
-      const endpointObjectIds = new Set<string>();
-      const points: SavedRouteEndpoints = {};
-      for (const end of ['from', 'to'] as const) {
-        const context = endpoints[end], scope = context?.current, head = context?.head;
-        const logicalName = end === 'from' ? selected.cable.fromLocation : selected.cable.toLocation;
-        if (!context?.canBind || !scope || !head || !context.location || !artifact || !state
-          || context.end !== end || context.projectId !== projectId || context.cableId !== cableId
-          || context.cableWriteRevision !== revision || context.logicalKey !== logicalName?.normalize('NFC').trim().toUpperCase()
-          || head.status !== 'confirmed' || head.locationRevision !== context.location.revision
-          || scope.modelVersionId !== state.activeModel.modelVersionId || scope.selectionRevision !== state.activeModel.selectionRevision
-          || scope.contentFingerprint !== state.activeModel.contentFingerprint || scope.artifactId !== artifact.id
-          || scope.modelVersionId !== artifact.modelVersionId || scope.projectionSha256 !== artifact.snapshotSha256) continue;
-        if (head.modelVersionId === scope.modelVersionId && head.artifactId === scope.artifactId
-          && head.aggregateId === scope.aggregateId && head.captureFrameId === scope.captureFrameId
-          && head.projectionSha256 === scope.projectionSha256 && isCanonicalPoint(head.pointProjectMetres))
-          points[end] = [...head.pointProjectMetres];
-        const display = context.reopenedObject ?? context.confirmedDisplaySelection;
-        const ids = display?.sdkObjectIds ?? (display ? [display.sdkObjectId] : context.confirmedSelection ? [context.confirmedSelection.sdkObjectId] : []);
-        for (const id of ids) endpointObjectIds.add(`dbid:${id}`);
-      }
+      const { points, endpointObjectIds } = savedRouteForeground(props.pf.data, projectId, selected.cable, endpoints);
       const result=await props.pf.showStoredRoute(routing,cableId,{signal:ticket.signal,cableWriteRevision:revision,
         designLength:selected.cable.designLength == null ? null : String(selected.cable.designLength), endpointObjectIds:[...endpointObjectIds],
         endpoints: points.from || points.to ? points : undefined });

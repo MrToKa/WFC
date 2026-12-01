@@ -162,6 +162,12 @@ test('saved -WG-7308 preview displays its endpoints and written order in an offs
       routeName: '/' + token, paths: [{ pointsMetres, widthMetres: .3 }],
     })),
   };
+  const geometry = await f.controller.showRoute(routing, { routingBindings: published, endpoints: { from, to }, geometryOnly: true });
+  assert.equal(geometry.complete, true);
+  assert.equal(f.facts.meshes.length, 0);
+  for (const [actual, expected] of [[geometry.lines[0][0], from], [geometry.lines.at(-1).at(-1), to]]) {
+    expected.forEach((value, axis) => assert.ok(Math.abs(value - actual[axis]) < 1e-8));
+  }
   const result = await f.controller.showRoute(routing, { routingBindings: published, endpoints: { from, to } });
   assert.equal(result.lineCount, 1);
   assert.equal(result.drawableCount, 4);

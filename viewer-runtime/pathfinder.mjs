@@ -16,7 +16,7 @@ const APPEARANCE_LIMITS = Object.freeze({ fragments: 1000000, materials: 4096, f
 const EQUIPMENT_INDEX_LIMITS = Object.freeze({ bytes: 256 * 1024 ** 2, keys: 1000000, postings: 4000000, rawPropertiesPerRow: 1000000, scannedProperties: 32000000, eligiblePropertiesPerRow: 4096, valueCharacters: 65536 });
 
 /** Visual thickness only: each cylinder axis is exactly one supplied segment. */
-export function createExactPathBatches(points, radius) {
+export function createExactPathBatches(points, radius, segmentPairs = false) {
   if (!Array.isArray(points) || points.length < 1 || points.length > 20000 || !points.every(displayPoint) || !Number.isFinite(radius) || radius <= 0 || radius > 1e12) throw fail('PATH_INVALID');
   const origin = [...points[0]], batches = [];
   let segments = [], segmentCount = 0;
@@ -44,7 +44,7 @@ export function createExactPathBatches(points, radius) {
     }
     batches.push({ positions, indices }); segments = [];
   };
-  for (let index = 1; index < points.length; index++) {
+  for (let index = 1; index < points.length; index += segmentPairs ? 2 : 1) {
     const a = points[index - 1], b = points[index], direction = b.map((value, axis) => value - a[axis]), length = Math.hypot(...direction);
     if (!length) continue;
     segments.push([a, b, direction, length]); segmentCount++;
@@ -84,6 +84,7 @@ export function createPathFinderController(viewer, { window, signal } = {}) {
   const model = viewer.model, THREE = window.THREE, sceneName = 'wfc-computed-path';
   let disposed = false, overlays = [], geometries = [], material, ghost, bounds, pick, inventoryPromise, externalPromise, preparationEquipment, preparationSubtree;
   let appearance, pathObjectIds = [], viewGeneration = 0, transparencyOperation = 0, materialSerial = 0, sceneActive = false, recoveryRequired = false, baselineVisibilityUnknown = false;
+  let stopSegmentPicking;
   const pendingCloneCleanup = new Set();
   const active = operationSignal => { if (disposed || signal?.aborted || operationSignal?.aborted) throw abortError(); };
   function callback(work, operationSignal, timeout = 15000, diagnostics) {
@@ -156,6 +157,7 @@ export function createPathFinderController(viewer, { window, signal } = {}) {
     viewGeneration++; transparencyOperation++;
     let failed = false, firstError;
     const attempt = work => { try { work(); return true; } catch (error) { failed = true; firstError ??= error; return false; } };
+    attempt(() => stopSegmentPicking?.()); stopSegmentPicking = undefined;
     attempt(restoreAppearance); pathObjectIds = []; bounds = undefined;
     overlays = overlays.filter(overlay => !attempt(() => viewer.overlays.removeMesh(overlay, sceneName)));
     geometries = geometries.filter(geometry => overlays.some(overlay => overlay.geometry === geometry) || !attempt(() => geometry.dispose()));
@@ -211,13 +213,72 @@ export function createPathFinderController(viewer, { window, signal } = {}) {
       viewer.impl.invalidate(true, true, true);
     } catch (error) { try { clear({ preserveSelection: true }); } catch (cleanup) { throw restoreFailure(cleanup); } throw error; }
   }
-  function showPath({ points, objectIds }) {
+  function bindSegmentPicking(points, radius, onPick) {
+    const canvas = viewer.canvas;
+    if (!canvas || typeof viewer.getCamera !== 'function') return;
+    let start, highlight;
+    const highlightMaterial = new THREE.MeshBasicMaterial({ color: 0x00e5ff, depthTest: false, depthWrite: false, side: THREE.DoubleSide });
+    const removeHighlight = () => {
+      if (!highlight) return;
+      viewer.overlays.removeMesh(highlight, sceneName);
+      highlight.geometry.dispose();
+      highlight = undefined;
+    };
+    const down = event => { start = event.button === 0 ? [event.clientX, event.clientY] : undefined; };
+    const click = event => {
+      const origin = start; start = undefined;
+      if (!origin || pick || event.button !== 0 || Math.hypot(event.clientX - origin[0], event.clientY - origin[1]) > 5) return;
+      const rect = canvas.getBoundingClientRect(), camera = viewer.getCamera();
+      const x = event.clientX - rect.left, y = event.clientY - rect.top;
+      let selected = null, bestDistance = 36, bestDepth = Infinity;
+      for (let i = 0; i < points.length; i += 2) {
+        const a = new THREE.Vector3(...points[i]).project(camera), b = new THREE.Vector3(...points[i + 1]).project(camera);
+        if (a.z < -1 || b.z < -1 || a.z > 1 || b.z > 1) continue;
+        const ax = (a.x + 1) * rect.width / 2, ay = (1 - a.y) * rect.height / 2;
+        const dx = (b.x - a.x) * rect.width / 2, dy = (a.y - b.y) * rect.height / 2;
+        const length = dx * dx + dy * dy;
+        const fraction = length ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / length)) : 0;
+        const distance = (x - ax - fraction * dx) ** 2 + (y - ay - fraction * dy) ** 2;
+        const depth = a.z + fraction * (b.z - a.z);
+        if (distance < bestDistance || distance === bestDistance && depth < bestDepth) {
+          selected = i / 2; bestDistance = distance; bestDepth = depth;
+        }
+      }
+      removeHighlight();
+      if (selected !== null) {
+        const tubes = createExactPathBatches(points.slice(2 * selected, 2 * selected + 2), radius * 1.5);
+        highlight = tubeMesh(tubes, tubes.batches[0], highlightMaterial, 1001);
+        viewer.overlays.addMesh(highlight, sceneName);
+        event.stopImmediatePropagation();
+      }
+      viewer.impl.invalidate(true, true, true);
+      onPick(selected);
+    };
+    canvas.addEventListener('pointerdown', down, { capture: true });
+    canvas.addEventListener('click', click, { capture: true });
+    stopSegmentPicking = () => {
+      canvas.removeEventListener('pointerdown', down, { capture: true });
+      canvas.removeEventListener('click', click, { capture: true });
+      removeHighlight();
+      highlightMaterial.dispose();
+    };
+  }
+  function tubeMesh(tubes, batch, material, renderOrder) {
+    const geometry = new THREE.BufferGeometry();
+    const positions = new THREE.BufferAttribute(batch.positions, 3), indices = new THREE.BufferAttribute(batch.indices, 1);
+    if (typeof geometry.setAttribute === 'function') geometry.setAttribute('position', positions); else geometry.addAttribute('position', positions);
+    if (typeof geometry.setIndex === 'function') geometry.setIndex(indices); else geometry.addAttribute('index', indices);
+    const overlay = new THREE.Mesh(geometry, material);
+    overlay.position.set(...tubes.origin); overlay.renderOrder = renderOrder; overlay.frustumCulled = false;
+    return overlay;
+  }
+  function showPath({ points, objectIds, segmentPairs, onSegmentPick }) {
     active();
     const coordinates = modelCoordinates(model);
     const local = points.map(point => coordinates.toDisplay(point));
     if (local.length < 1 || local.length > 20000 || !Array.isArray(objectIds) || objectIds.length > MAX_PATH_OBJECT_IDS || !objectIds.every(positiveId)) throw fail('PATH_INVALID');
     if (!objectIds.length && (typeof model.visibilityManager?.setAllVisibility !== 'function' || typeof model.visibilityManager?.getVisibility !== 'function' || typeof model.visibilityManager?.getDefaultVisibility !== 'function' || typeof model.visibilityManager?.setVisibility !== 'function')) throw fail('SDK_UNSUPPORTED');
-    const tubes = createExactPathBatches(local, 0.02 / coordinates.scale);
+    const tubes = createExactPathBatches(local, 0.02 / coordinates.scale, segmentPairs);
     clear();
     pathObjectIds = [...objectIds];
     bounds = new THREE.Box3();
@@ -226,12 +287,8 @@ export function createPathFinderController(viewer, { window, signal } = {}) {
     viewer.overlays.addScene(sceneName);
     sceneActive = true;
     for (const batch of tubes.batches) {
-      const geometry = new THREE.BufferGeometry(); geometries.push(geometry);
-      const positions = new THREE.BufferAttribute(batch.positions, 3), indices = new THREE.BufferAttribute(batch.indices, 1);
-      if (typeof geometry.setAttribute === 'function') geometry.setAttribute('position', positions); else geometry.addAttribute('position', positions);
-      if (typeof geometry.setIndex === 'function') geometry.setIndex(indices); else geometry.addAttribute('index', indices);
-      const overlay = new THREE.Mesh(geometry, material); overlay.position.set(...tubes.origin); overlay.renderOrder = 1000; overlay.frustumCulled = false;
-      overlays.push(overlay); viewer.overlays.addMesh(overlay, sceneName);
+      const overlay = tubeMesh(tubes, batch, material, 1000);
+      geometries.push(overlay.geometry); overlays.push(overlay); viewer.overlays.addMesh(overlay, sceneName);
     }
     if (tubes.markerRadius !== null) {
       const radius = tubes.markerRadius, geometry = new THREE.SphereGeometry(radius, 8, 6); geometries.push(geometry);
@@ -243,6 +300,7 @@ export function createPathFinderController(viewer, { window, signal } = {}) {
     if (objectIds.length) viewer.isolate(objectIds, model); else model.visibilityManager.setAllVisibility(false);
     viewer.setGhosting(true); captureGhost(); viewer.impl.toggleGhosting(true);
     viewer.impl.invalidate(true, true, true); fit();
+    if (segmentPairs && onSegmentPick) bindSegmentPicking(local, 0.02 / coordinates.scale, onSegmentPick);
     return { pointCount: points.length };
   }
   function fit() { if (bounds) viewer.navigation.fitBounds(false, bounds); }

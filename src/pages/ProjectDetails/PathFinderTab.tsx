@@ -10,7 +10,7 @@ import { useRoutingsViewerStyles } from './RoutingsViewerTab.styles';
 import { PathFinderResults } from './PathFinderResults';
 import { PathFinderRecalculateAll, PathFinderRecalculationIssueList } from './PathFinderRecalculateAll';
 import { PathFinderRecalculationPanel } from './PathFinderRecalculationPanel';
-import { PathFinderLookup } from './PathFinderLookup';
+import { PathFinderBundles } from './PathFinderBundles';
 import { PathFinderRoutes } from './PathFinderRoutes';
 import type { EnsureCalculationNetwork } from './ProjectPreparationPanel';
 import { PathFinderPreview } from './PathFinderPreview';
@@ -285,7 +285,7 @@ function AdminPathFinderTab({ projectId, loadedProjectId, token, isAdmin, accoun
         {pf.error || localError ? <Body1 role="alert" className={styles.error}>{localError ?? pf.error}</Body1> : null}
         {notice ? <Body1 role="status">{notice}</Body1> : null}
         <div className={extra.warning} data-testid="pathfinder-readiness" style={{ display: mode === 'routes' ? 'none' : undefined }}>
-          {mode === 'lookup' ? <><Body1>Path lookup reads the ordered route geometry from the active model. Routes preparation and category drafts are independent.</Body1><Caption1>This tool does not change cable endpoints, routes or lengths.</Caption1></> : <><Body1>{artifact ? `Model snapshot: ${artifact.objectCount.toLocaleString()} objects.` : 'Check project trays in Routes to prepare the routing network.'}</Body1><Caption1>Shared endpoints are saved for this model. Current automatic results can update unprotected cables; manual and execution protection retain the used route.</Caption1></>}
+          {mode === 'lookup' ? <><Body1>Select a From or To location to show its connected cable routes together.</Body1><Caption1>This tool does not change cable endpoints, routes or lengths.</Caption1></> : <><Body1>{artifact ? `Model snapshot: ${artifact.objectCount.toLocaleString()} objects.` : 'Check project trays in Routes to prepare the routing network.'}</Body1><Caption1>Shared endpoints are saved for this model. Current automatic results can update unprotected cables; manual and execution protection retain the used route.</Caption1></>}
         </div>
         {mode === 'path' ? <Caption1>Connection gap: {data?.settings.connectionGap ?? 'Not set'} m; SECONDARY: {data?.settings.secondaryTrayLength ?? 'Not set'} m; connection reserve: {data?.settings.endConnectionLength ?? 'Not set'} m; increase: {data?.settings.additionalBendingPercent ?? 'Not set'}%. Change these in Project Details.</Caption1> : null}
         <div style={{ display: mode === 'routes' ? 'none' : 'block' }}>
@@ -317,7 +317,7 @@ function AdminPathFinderTab({ projectId, loadedProjectId, token, isAdmin, accoun
         <TabList aria-label="Path Finder tools" selectedValue={mode} onTabSelect={(_, value) => changeMode(value.value as 'routes' | 'path' | 'lookup')}>
           <Tab id={`${panelId}-routes-tab`} value="routes" aria-controls={`${panelId}-routes-panel`}>Routes</Tab>
           <Tab id={`${panelId}-path-tab`} value="path" aria-controls={`${panelId}-path-panel`}>Path</Tab>
-          <Tab id={`${panelId}-lookup-tab`} value="lookup" aria-controls={`${panelId}-lookup-panel`}>Path lookup</Tab>
+          <Tab id={`${panelId}-lookup-tab`} value="lookup" aria-controls={`${panelId}-lookup-panel`}>Bundles lookup</Tab>
         </TabList>
         <div className={extra.panel} style={{ display: mode === 'routes' ? 'none' : 'flex' }}>
           <Field label="Background transparency to apply (%)"><Input aria-label="Background transparency to apply percent" disabled={pf.busy || mode === 'lookup' && lookupBusy} value={transparency} onChange={(_, value) => setTransparency(value.value)} /></Field>
@@ -361,7 +361,7 @@ function AdminPathFinderTab({ projectId, loadedProjectId, token, isAdmin, accoun
           preparationAvailable={mode !== 'lookup' && pf.viewerPhase === 'ready' && !pf.busy && !networkCheckBusy && !locationCheckBusy}
           onChanged={cableValuesChanged} onAuthorityLost={cableValuesChanged} onReviewReady={showReviewQueue} />
         <PathFinderCableWorkspace projectId={projectId} loadedProjectId={loadedProjectId} accountId={accountId ?? null} token={token} isAdmin={isAdmin}
-          pf={pf} active={mode === 'path'} selectedCableId={selectedCableId} refreshKey={cableWriteRefresh} workspaceRef={cableWorkspace}
+          pf={pf} active={mode !== 'routes'} selectedCableId={selectedCableId} refreshKey={cableWriteRefresh} workspaceRef={cableWorkspace}
           reviewRunId={reviewRun?.owner === reviewOwner ? reviewRun.jobId : null}
           preferences={backgroundPreferences} readPreferences={backgroundPreferences ?? readPreferences} onConfigureCalculation={configureCalculation} onResultRefresh={workflowResultRefreshed}
           calculationBlocker={calculationBlocker} getCalculationPreferences={getCableCalculationPreferences} onCalculationPreferences={setWorkflowCalculationPreferences}
@@ -415,7 +415,7 @@ function AdminPathFinderTab({ projectId, loadedProjectId, token, isAdmin, accoun
           />
         </div>
         </details>
-        <PathFinderResults pf={pf} accountId={accountId} selectedCableId={selectedCableId} workflowSelection={workflowSelection} workflowRefreshRequest={workflowRefreshRequest} workflowCalculationPreferences={workflowCalculationPreferences} workflowConfigurationReady={workflowConfigurationReady} onCableValuesChanged={cableValuesChanged} active={mode === 'path'} displayOwned={mode === 'path' && displayOwner === 'proposal'} claimViewer={() => claimViewer('proposal', false)} options={preferences} backgroundOptions={backgroundPreferences} readPreferences={preferences ?? readPreferences} onBatchBusyChange={setBatchBusy}
+        <PathFinderResults pf={pf} accountId={accountId} selectedCableId={selectedCableId} workflowSelection={workflowSelection} workflowRefreshRequest={workflowRefreshRequest} workflowCalculationPreferences={workflowCalculationPreferences} workflowConfigurationReady={workflowConfigurationReady} onCableValuesChanged={cableValuesChanged} active={mode !== 'routes'} displayOwned={mode !== 'routes' && displayOwner === 'proposal'} claimViewer={() => claimViewer('proposal', false)} options={preferences} backgroundOptions={backgroundPreferences} readPreferences={preferences ?? readPreferences} onBatchBusyChange={setBatchBusy}
           calculationBlocker={calculationBlocker} onConfigureCalculation={validSecondary ? configureCalculation : undefined}
           workflowDisplayRequest={workflowDisplayRequest} onWorkflowDisplayChange={workflowDisplayChanged} onWorkflowReviewChange={workflowReviewChanged}
           endpointForegroundContexts={endpointForegroundContexts}
@@ -424,7 +424,11 @@ function AdminPathFinderTab({ projectId, loadedProjectId, token, isAdmin, accoun
         </PathFinderRecalculateAll>
         </div>
         <div id={`${panelId}-lookup-panel`} role="tabpanel" aria-labelledby={`${panelId}-lookup-tab`} className={extra.panel} style={{ display: mode === 'lookup' ? 'flex' : 'none' }}>
-          <PathFinderLookup pf={pf} selectedCable={selected} active={mode === 'lookup'} displayOwned={mode === 'lookup' && displayOwner === 'lookup'} claimViewer={() => claimViewer('lookup')} onInputChange={clearView} onBusyChange={setLookupBusy} />
+          {mode === 'lookup' && token && <PathFinderBundles
+            key={JSON.stringify([projectId, token, data?.activeModel, artifact?.id, pf.preparationViewerGeneration])}
+            pf={pf} token={token} displayOwned={displayOwner === 'lookup'} claimViewer={() => claimViewer('lookup')}
+            onOpenCable={cable => cableWorkspace.current?.openProjectCable(cable) ?? false}
+            onClear={clearView} onBusyChange={setLookupBusy} />}
         </div>
       </div>
       </ControlPanelPart>

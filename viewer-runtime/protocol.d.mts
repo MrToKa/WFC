@@ -44,7 +44,8 @@ export interface SavedRouteForeground {
   endpoints?: SavedRouteEndpoints;
   endpointObjectIds?: number[];
 }
-export interface ComputedPath { pathId: string; points: CanonicalPoint[]; objectIds: number[]; routeNames?: string[] }
+export interface RouteGeometry { lines: CanonicalPoint[][]; objectIds: number[]; complete: boolean }
+export interface ComputedPath { segmentPairs?: true; pathId: string; points: CanonicalPoint[]; objectIds: number[]; routeNames?: string[] }
 export function validateComputedRouteNames(value: unknown): value is string[];
 /** Display-only target in the current protected model load. */
 export interface ViewerLocationTarget { sdkObjectId: number; sdkObjectIds?: number[] }

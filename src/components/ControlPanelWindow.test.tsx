@@ -26,7 +26,7 @@ function Fields({ onMount }: { onMount: () => void }) {
   return <div data-testid="sidebar">
     <ControlPanelOpenButton />
     <TabList aria-label="Path Finder tools" selectedValue={mode} onTabSelect={(_, data) => setMode(String(data.value))}>
-      {['Routes', 'Path', 'Path lookup'].map(tool => <Tab key={tool} value={tool}>{tool}</Tab>)}
+      {['Routes', 'Path', 'Bundles lookup'].map(tool => <Tab key={tool} value={tool}>{tool}</Tab>)}
     </TabList>
     <input aria-label="Controlled draft" value={draft} onChange={event => setDraft(event.target.value)} />
     <input aria-label="Uncontrolled draft" defaultValue="initial browser value" />
@@ -117,7 +117,7 @@ describe('ControlPanelWindow integration', () => {
       expect(screen.getByRole('tab', { name: section })).toBeDefined();
       expect(child.queryByRole('tab', { name: section })).toBeNull();
     }
-    for (const tool of ['Routes', 'Path', 'Path lookup']) expect(child.getByRole('tab', { name: tool })).toBeDefined();
+    for (const tool of ['Routes', 'Path', 'Bundles lookup']) expect(child.getByRole('tab', { name: tool })).toBeDefined();
     expect(child.getByTestId('sidebar')).toBe(sidebar); expect(child.getByTestId('body-section')).toBe(body);
     expect(child.getByLabelText('Controlled draft')).toBe(controlled);
     expect(controlled.value).toBe('unsaved assignment');
@@ -130,8 +130,8 @@ describe('ControlPanelWindow integration', () => {
     expect(screen.getByTestId('selected-section').textContent).toBe('Path Finder');
     expect(child.getByTestId('sidebar')).toBe(sidebar);
     expect(child.getByLabelText('Controlled draft')).toBe(controlled);
-    fireEvent.click(child.getByRole('tab', { name: 'Path lookup' }));
-    expect(child.getByRole('tab', { name: 'Path lookup' }).getAttribute('aria-selected')).toBe('true');
+    fireEvent.click(child.getByRole('tab', { name: 'Bundles lookup' }));
+    expect(child.getByRole('tab', { name: 'Bundles lookup' }).getAttribute('aria-selected')).toBe('true');
     fireEvent.click(child.getByRole('button', { name: 'Return to main window' }));
     expect(screen.getByTestId('sidebar')).toBe(sidebar);
     expect(screen.getByTestId('body-section')).toBe(body);
@@ -139,7 +139,7 @@ describe('ControlPanelWindow integration', () => {
     expect(controlled.value).toBe('edited in separate window');
     expect(screen.getByLabelText('Uncontrolled draft')).toHaveValue('browser-local draft');
     expect(screen.getByTestId('selected-section')).toHaveTextContent('Path Finder');
-    expect(screen.getByRole('tab', { name: 'Path lookup' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: 'Bundles lookup' })).toHaveAttribute('aria-selected', 'true');
     expect(mounted).toHaveBeenCalledOnce();
     expect(frame.parentNode).toBe(frameParent); expect(frame.ownerDocument).toBe(document);
   });

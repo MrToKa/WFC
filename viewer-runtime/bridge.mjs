@@ -106,7 +106,7 @@ export function createRuntimeBridge({ window, bootstrap, adapter, fetchImpl = wi
     const recoverableCad = command.type.startsWith('CAD_') && code === 'CAD_COMPONENT_FAILED';
     const recoverableTray = command.type === 'SHOW_TRAY' && code === 'TRAY_UNAVAILABLE'
       || command.type === 'SET_TRAY_ASSIGNMENTS' && code === 'TRAY_ASSIGNMENTS_UNAVAILABLE';
-    const recoverableRoute = command.type === 'SHOW_ROUTE' && ['ROUTE_UNAVAILABLE','ROUTE_INVALID','ROUTING_BINDINGS_INVALID','ROUTING_BINDINGS_LIMIT'].includes(code);
+    const recoverableRoute = ['SHOW_ROUTE', 'READ_ROUTE_GEOMETRY'].includes(command.type) && ['ROUTE_UNAVAILABLE','ROUTE_INVALID','ROUTING_BINDINGS_INVALID','ROUTING_BINDINGS_LIMIT'].includes(code);
     const recoverableRootSelection = command.type === 'READ_TRAY_ROOT_SELECTION'
       && ['TRAY_ROOT_SELECTION_UNAVAILABLE', 'TRAY_ROOT_SELECTION_TOO_LARGE', 'TRAY_ROOT_SELECTION_CHANGED'].includes(code);
     // Discovery evidence may be incomplete while the rendered model is healthy.
@@ -281,8 +281,17 @@ export function createRuntimeBridge({ window, bootstrap, adapter, fetchImpl = wi
         await requirePathFinder(command, signal);
         if (!live() || !stillLoaded()) return;
         if (!emit(command, command.type === 'READ_BARRIER_MULTIPART_FRAME' ? 'BARRIER_MULTIPART_FRAME' : 'BARRIER_MULTIPART_STATUS', result)) throw failure('BARRIER_MULTIPART_FAILED');
+      } else if (command.type === 'READ_ROUTE_GEOMETRY') {
+        const { rawRouting, endpoints } = command.payload;
+        const parsed = parseRouting(rawRouting);
+        const bindings = await readRouteBindings(command, parsed, signal);
+        if (!live()) return;
+        const geometry = await handle.readRouteGeometry(rawRouting, { routingBindings: bindings, endpoints });
+        await requirePathFinder(command, signal);
+        if (!live()) return;
+        if (!emit(command, 'ROUTE_GEOMETRY', geometry)) throw failure('ROUTE_UNAVAILABLE');
       } else if (command.type === 'BEGIN_COMPUTED_PATH') {
-        stopRoute(command.requestId); computed = { pathId: command.payload.pathId, pointCount: command.payload.pointCount, objectIds: command.payload.objectIds, points: [], ...(command.payload.routeNames === undefined ? {} : { routeNames: command.payload.routeNames }) };
+        stopRoute(command.requestId); computed = { ...(command.payload.segmentPairs ? { segmentPairs: true } : {}), pathId: command.payload.pathId, pointCount: command.payload.pointCount, objectIds: command.payload.objectIds, points: [], ...(command.payload.routeNames === undefined ? {} : { routeNames: command.payload.routeNames }) };
         emit(command, 'COMPUTED_PATH_UPDATED', { pathId: computed.pathId, phase: 'begun', received: 0 });
       } else if (command.type === 'APPEND_COMPUTED_PATH') {
         if (!computed || computed.pathId !== command.payload.pathId || computed.points.length !== command.payload.offset || computed.points.length + command.payload.points.length > computed.pointCount) throw failure('PATH_INVALID');
@@ -291,7 +300,9 @@ export function createRuntimeBridge({ window, bootstrap, adapter, fetchImpl = wi
       } else if (command.type === 'COMMIT_COMPUTED_PATH') {
         if (!computed || computed.pathId !== command.payload.pathId || computed.points.length !== computed.pointCount) throw failure('PATH_INVALID');
         const path = computed;
-        handle.showComputedPath({ points: path.points, objectIds: path.objectIds, ...(path.routeNames === undefined ? {} : { routeNames: path.routeNames }) });
+        handle.showComputedPath({ ...(path.segmentPairs ? { segmentPairs: true, onSegmentPick: index => {
+          if (routeRequest === command && identityMatches(command)) emit(command, 'BUNDLE_SEGMENT_PICKED', { index });
+        } } : {}), points: path.points, objectIds: path.objectIds, ...(path.routeNames === undefined ? {} : { routeNames: path.routeNames }) });
         computed = undefined; routeRequest = command; routeHasLine = true;
         emit(command, 'COMPUTED_PATH_UPDATED', { pathId: path.pathId, phase: 'displayed', received: path.points.length });
       } else if (command.type === 'SET_PATH_TRANSPARENCY') {
@@ -425,6 +436,32 @@ export function createRuntimeBridge({ window, bootstrap, adapter, fetchImpl = wi
       if (liveLoad(command)) error(command, cause);
     }
   }
+  async function readRouteBindings(command, parsed, signal) {
+    const base = new URL(`/api/projects/${bootstrap.projectId}/model-versions/${command.modelVersionId}/${sessionFamily}/${current.payload.sessionId}/`, origin);
+    const requestedKeys = [...new Set(parsed.segments.map(segment => segment.key))];
+    const bindingsUrl = new URL('routing-bindings', base);
+    bindingsUrl.searchParams.set('routeCodes', JSON.stringify(requestedKeys));
+    if (requestedKeys.length > 100 || requestedKeys.some(key => key.length > 500)
+      || new TextEncoder().encode(bindingsUrl.search).length > 8 * 1024) throw failure('ROUTE_UNAVAILABLE');
+    const response = await fetchImpl(bindingsUrl.href,
+      { signal, credentials: 'same-origin', cache: 'no-store', mode: 'same-origin', redirect: 'error' });
+    if (!response.ok) {
+      let code = [413,414].includes(response.status) ? 'ROUTING_BINDINGS_LIMIT' : httpCode(response.status);
+      if (response.status === 409) {
+        try {
+          const body = await responseJson(response, ROUTING_BINDINGS_LIMITS.bytes);
+          if (['ROUTING_BINDINGS_INVALID', 'MODEL_UNAVAILABLE', 'MODEL_SELECTION_CHANGED'].includes(body?.code)) code = body.code;
+        } catch { /* Keep the status fallback; never forward server text. */ }
+      }
+      throw failure(code);
+    }
+    let bindingValue;
+    try { bindingValue = await responseJson(response, ROUTING_BINDINGS_LIMITS.cadBytes); }
+    catch (cause) { if (cause?.code === 'INVALID_MESSAGE') throw failure('ROUTING_BINDINGS_INVALID'); throw cause; }
+    const bindings = parseRoutingBindings(bindingValue, loadedDescriptor, routingSelectionRevision, requestedKeys);
+    if (!bindings) throw failure('ROUTING_BINDINGS_INVALID');
+    return bindings;
+  }
   async function show(command) {
     try { stopRoute(); } catch (cause) { error(command, cause); return; }
     routeRequest = command;
@@ -439,29 +476,7 @@ export function createRuntimeBridge({ window, bootstrap, adapter, fetchImpl = wi
         if (!emit(command, 'ROUTE_RESULT', result)) throw failure('ROUTE_INVALID');
         finish(command); return;
       }
-      const base = new URL(`/api/projects/${bootstrap.projectId}/model-versions/${command.modelVersionId}/${sessionFamily}/${current.payload.sessionId}/`, origin);
-      const requestedKeys = [...new Set(parsed.segments.map(segment => segment.key))];
-      const bindingsUrl = new URL('routing-bindings', base);
-      bindingsUrl.searchParams.set('routeCodes', JSON.stringify(requestedKeys));
-      if (requestedKeys.length > 100 || requestedKeys.some(key => key.length > 500)
-        || new TextEncoder().encode(bindingsUrl.search).length > 8 * 1024) throw failure('ROUTE_UNAVAILABLE');
-      const response = await fetchImpl(bindingsUrl.href,
-        { signal, credentials: 'same-origin', cache: 'no-store', mode: 'same-origin', redirect: 'error' });
-      if (!response.ok) {
-        let code = [413,414].includes(response.status) ? 'ROUTING_BINDINGS_LIMIT' : httpCode(response.status);
-        if (response.status === 409) {
-          try {
-            const body = await responseJson(response, ROUTING_BINDINGS_LIMITS.bytes);
-            if (['ROUTING_BINDINGS_INVALID', 'MODEL_UNAVAILABLE', 'MODEL_SELECTION_CHANGED'].includes(body?.code)) code = body.code;
-          } catch { /* Keep the status fallback; never forward server text. */ }
-        }
-        throw failure(code);
-      }
-      let bindingValue;
-      try { bindingValue = await responseJson(response, ROUTING_BINDINGS_LIMITS.cadBytes); }
-      catch (cause) { if (cause?.code === 'INVALID_MESSAGE') throw failure('ROUTING_BINDINGS_INVALID'); throw cause; }
-      const bindings = parseRoutingBindings(bindingValue, loadedDescriptor, routingSelectionRevision, requestedKeys);
-      if (!bindings) throw failure('ROUTING_BINDINGS_INVALID');
+      const bindings = await readRouteBindings(command, parsed, signal);
       if (disposed || signal.aborted || routeRequest !== ticket || !identityMatches(command)) return;
       routingSelectionRevision = bindings.selectionRevision;
       const result = await handle.showRoute(route.rawRouting, {
@@ -574,7 +589,7 @@ export function createRuntimeBridge({ window, bootstrap, adapter, fetchImpl = wi
       else if (command.type !== 'DISPOSE') return;
     } else requests.set(command.requestId, { command, status: 'pending' });
     try { switch (command.type) {
-      case 'BEGIN_COMPUTED_PATH': case 'APPEND_COMPUTED_PATH': case 'COMMIT_COMPUTED_PATH': case 'PICK_POINT': case 'PICK_PLACEMENT_POINT': case 'READ_MODEL_OBJECTS': case 'READ_PREPARATION_OBJECTS': case 'RESOLVE_TRAY_IDENTITIES': case 'READ_SELECTION': case 'READ_TRAY_ROOT_SELECTION': case 'READ_OBJECT_GUID': case 'SHOW_LOCATION': case 'SHOW_LOCATION_POINT': case 'HIDE_LOCATION': case 'SHOW_TRAY': case 'SET_TRAY_ASSIGNMENTS': case 'SET_PATH_TRANSPARENCY': case 'START_MODEL_CAPTURE': case 'READ_MODEL_CAPTURE': case 'START_BARRIER_CAPTURE': case 'READ_BARRIER_CAPTURE':
+      case 'READ_ROUTE_GEOMETRY': case 'BEGIN_COMPUTED_PATH': case 'APPEND_COMPUTED_PATH': case 'COMMIT_COMPUTED_PATH': case 'PICK_POINT': case 'PICK_PLACEMENT_POINT': case 'READ_MODEL_OBJECTS': case 'READ_PREPARATION_OBJECTS': case 'RESOLVE_TRAY_IDENTITIES': case 'READ_SELECTION': case 'READ_TRAY_ROOT_SELECTION': case 'READ_OBJECT_GUID': case 'SHOW_LOCATION': case 'SHOW_LOCATION_POINT': case 'HIDE_LOCATION': case 'SHOW_TRAY': case 'SET_TRAY_ASSIGNMENTS': case 'SET_PATH_TRANSPARENCY': case 'START_MODEL_CAPTURE': case 'READ_MODEL_CAPTURE': case 'START_BARRIER_CAPTURE': case 'READ_BARRIER_CAPTURE':
       case 'READ_BARRIER_MULTIPART_FRAME': case 'START_BARRIER_MULTIPART': case 'STATUS_BARRIER_MULTIPART': case 'CANCEL_BARRIER_MULTIPART': case 'RECONCILE_BARRIER_MULTIPART':
         if (phase !== 'loaded' || !handle) { error(command, failure('INVALID_STATE')); return; }
         void pathFinder(command); break;
