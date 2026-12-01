@@ -92,6 +92,15 @@ export async function readCadOverlay(client: PoolClient, projectId: string, arti
     }
     if (fields.length) throw new CadTrayCatalogConflict(saved?.name || actual?.name || group.project_tray_id || 'unknown', fields);
   }
+  const previousBaseNames = active
+    .filter(row => (row.publication as {baseArtifactId?:string})?.baseArtifactId !== artifactId)
+    .map(row => actualTrays.find(tray => tray.id === row.project_tray_id)!.name);
+  if (previousBaseNames.length) {
+    const listed = previousBaseNames.slice(0, 5).join(', ');
+    const more = previousBaseNames.length > 5 ? ` and ${previousBaseNames.length - 5} more` : '';
+    throw new PathFinderError('CAD_ROUTE_BASE_CHANGED',409,
+      `Published CAD routes still use an earlier network: ${listed}${more}. In Path Finder → Routes, choose Finish network preparation.`);
+  }
   const source = await client.query<{id:string;name:string;purpose:string|null}>(
     'SELECT id::text,name,purpose FROM trays WHERE project_id=$1 AND NOT(id=ANY($2::uuid[])) ORDER BY id',[projectId,additions]);
   const catalogHash = (rows: typeof source.rows) => {
@@ -108,9 +117,12 @@ export async function readCadOverlay(client: PoolClient, projectId: string, arti
     }
   }
   if (!hasPublications && !hasListAdditions) return null;
-  if (prepared.routingPolicyRevision !== current.routingPolicyRevision || prepared.routingPolicySha256 !== current.routingPolicySha256 ||
-      baseHash !== prepared.routingContentSha256)
-    throw new PathFinderError('ROUTING_PREPARATION_REQUIRED',409,'The base network or routing permissions changed. Prepare the project network again.');
+  if (prepared.routingPolicyRevision !== current.routingPolicyRevision || prepared.routingPolicySha256 !== current.routingPolicySha256)
+    throw new PathFinderError('ROUTING_PREPARATION_REQUIRED',409,
+      'Cable purpose settings or routing permissions differ from the saved network. Check them in Path Finder → Routes, then choose Regenerate network.');
+  if (baseHash !== prepared.routingContentSha256)
+    throw new PathFinderError('ROUTING_PREPARATION_REQUIRED',409,
+      'The project Trays catalog differs from the saved network. Check tray names and purposes in Trays, then choose Regenerate network in Path Finder → Routes.');
   const segments = [];
   for (const row of [...active,...retired]) {
     const publication = row.publication as {baseArtifactId?:string;overlay?:unknown};

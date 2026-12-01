@@ -35,7 +35,7 @@ const projectId = fixture.aggregate.projectId, modelId = fixture.aggregate.model
 const who = {userId:id(2),loginId:id(3),loginExpiresAt:Date.now()+3600000};
 const input = {expectedArtifactId:fixture.aggregate.artifactId,expectedSnapshotSha256:fixture.aggregate.projection.sha256};
 type Group = {id:string;name:string;tag:string;purpose:string;status:string;revision:number;project_tray_id:string|null;publication:unknown};
-type Link = {row:TrayRow;sourceSha256:string;projection:unknown};
+type Link = {row:TrayRow;sourceSha256:string;projection:unknown;storedSha256?:string};
 let groups:Group[], instances:Map<string,PublicationInstance[]>, trays:Map<string,TrayRow>, links:Map<string,Link>, history:unknown[][];
 let base:{id:string;snapshot_sha256:string;model_version_id:string;manifest:typeof fixture.aggregate;routing_scope:Record<string,string>;producer_version:string;resolution_revision:string;geometry_revision:string};
 let model:{model_version_id:string;selection_revision:string;content_fingerprint:string} | null;
@@ -54,6 +54,12 @@ const query = vi.fn(async (sql:string, values:unknown[] = []):Promise<{rows:unkn
   if (sql.startsWith('SELECT status,project_tray_id,publication FROM cad_route_groups')) return {rows:groups.filter(group => group.publication !== null).map(group => structuredClone(group))};
   if (sql.startsWith('SELECT id::text,name,purpose,tray_type,width_mm,height_mm,length_mm FROM trays')) return {rows:[...trays.values()].filter(row => (values[1] as string[]).includes(row.id))};
   if (sql.startsWith('SELECT id::text,name,purpose FROM trays')) return {rows:[...trays.values()].filter(row => !(values[1] as string[]).includes(row.id)).map(({id,name,purpose}) => ({id,name,purpose}))};
+  if (sql.startsWith('UPDATE cad_route_tray_exports')) {
+    const link = links.get(String(values[2]));
+    if (!link || link.row.id !== values[3] || link.storedSha256 !== values[6]) return {rows:[]};
+    link.storedSha256 = String(values[4]);
+    return {rows:[{tray_id:link.row.id}]};
+  }
   if (sql.startsWith('INSERT INTO cad_route_network_publication_history')) { history.push(structuredClone(values)); return {rows:[]}; }
   if (sql.startsWith('UPDATE cad_route_groups SET')) {
     const group = groups.find(value => value.id === values[2] && value.revision === values[5]);
@@ -106,9 +112,9 @@ beforeEach(() => {
   mocks.export.mockImplementation(async (_client,_project,_design,group:Group) => structuredClone(links.get(group.id) ?? null));
   mocks.policy.mockImplementation(async () => structuredClone(base.routing_scope));
   mocks.transaction.mockImplementation(async (_pool,_project,_who,work:(client:PoolClient) => Promise<unknown>) => {
-    const before={groups:structuredClone(groups),history:structuredClone(history)};txDepth++;
+    const before={groups:structuredClone(groups),history:structuredClone(history),links:structuredClone(links)};txDepth++;
     try { return await work({query} as unknown as PoolClient); }
-    catch (error) { groups=before.groups;history=before.history;throw error; }
+    catch (error) { groups=before.groups;history=before.history;links=before.links;throw error; }
     finally { txDepth--; }
   });
   mocks.prepared.mockResolvedValue(base.routing_scope);mocks.dirty.mockResolvedValue(undefined);
@@ -121,6 +127,33 @@ beforeEach(() => {
 });
 
 describe('saved CAD network preparation with verified composite and CAS publication', () => {
+  it.each([false,true])('refreshes old export metadata only for the same published geometry, changed geometry=%s', async changed => {
+    await prepare();
+    const group = groups[1], link = links.get(group.id)!;
+    const oldSha = 'a'.repeat(64), newSha = 'b'.repeat(64);
+    link.storedSha256 = oldSha;
+    link.sourceSha256 = newSha;
+    if (changed) instances.get(group.id)![0].x_mm += 100;
+    mocks.export.mockImplementation(async (_client,_project,_design,route:Group,_instances,_chain,_transitions,canRefresh:()=>boolean) => {
+      if (route.id !== group.id) return null;
+      if (link.storedSha256 === newSha) return structuredClone(link);
+      if (!canRefresh()) throw new Error('Published geometry differs');
+      return {...structuredClone(link),sourceRefresh:{previousSha256:oldSha,proof:{source:{routeId:group.id},capturedRouteRevision:group.revision}}};
+    });
+    const before = structuredClone(trays);
+    if (changed) {
+      await expect(prepare()).rejects.toThrow('Published geometry differs');
+      expect(link.storedSha256).toBe(oldSha);
+      expect(mocks.execute).toHaveBeenCalledOnce();
+    } else {
+      expect(await prepare()).toMatchObject({publishedCount:0,revalidatedCount:2});
+      expect(link.storedSha256).toBe(newSha);
+      expect(groups[1].publication).toMatchObject({trayExportSourceSha256:newSha});
+      expect(await prepare()).toMatchObject({duplicate:true});
+      expect(mocks.execute).toHaveBeenCalledTimes(2);
+    }
+    expect(trays).toEqual(before);
+  });
   it('rebuilds substitute geometry using Trays dimensions in the catalog snapshot', async () => {
     const linked = links.get(groups[1].id)!;
     Object.assign(linked.row, { tray_type: 'PROJECT', width_mm: 450, height_mm: 85 });

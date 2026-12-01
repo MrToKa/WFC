@@ -1019,6 +1019,7 @@ describe('complete CAD routes', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: 'Add to routing network' }));
     expect(await screen.findByText('STALE_CAD_ROUTE')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('Routing network update failed for Main riser');
     expect(showToast).toHaveBeenCalledWith(
       expect.objectContaining({
         title: 'Routing network command failed',

@@ -68,6 +68,12 @@ describe('immutable CAD overlay and additive base-network scope',()=>{
     for(const publication of [{baseArtifactId:'other',overlay:payload,traySnapshot},{baseArtifactId:artifactId,overlay:{...payload,baseSnapshotSha256:'d'.repeat(64)},traySnapshot}])
       await expect(readCadOverlay(fake([group(publication)]) as unknown as PoolClient,projectId,artifactId,sha,modelVersionId,prepared,current)).rejects.toMatchObject({code:'CAD_ROUTE_BASE_CHANGED'});
   });
+  it('names the published tray blocking completion after a new base was saved', async () => {
+    vi.stubEnv('WFC_CAD_DESIGN_ENABLED','true');
+    const db = fake([group({baseArtifactId:'old',overlay:payload,traySnapshot})], [{...source[0],name:'CHANGED'}]);
+    await expect(readCadOverlay(db as unknown as PoolClient,projectId,artifactId,sha,modelVersionId,prepared,current))
+      .rejects.toMatchObject({code:'CAD_ROUTE_BASE_CHANGED',message:expect.stringMatching(/CAD001.*Finish network preparation/)});
+  });
   it.each([{...actual,name:'EDITED'},{...actual,purpose:'LV'},{...actual,width_mm:'600'},{...actual,length_mm:'2000'},{...actual,tray_type:'OTHER'}])('rejects changes to the owned published project tray: %j',async tray=>{
     vi.stubEnv('WFC_CAD_DESIGN_ENABLED','true');
     await expect(readCadOverlay(fake([group()],source,[tray]) as unknown as PoolClient,projectId,artifactId,sha,modelVersionId,prepared,current)).rejects.toMatchObject({code:'CAD_ROUTE_CATALOG_CHANGED'});

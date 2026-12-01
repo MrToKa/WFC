@@ -957,6 +957,26 @@ describe('automatic tray workflow', () => {
     expect(api.createPreparation).not.toHaveBeenCalled(); expect(api.mutatePreparation).not.toHaveBeenCalled(); expect(f.capture).not.toHaveBeenCalled();
     expect(createGeometryTrace).toHaveBeenCalledOnce(); expect(vi.mocked(createGeometryTrace).mock.calls[0][2].aggregateId).toBe(aggregate.id);
   });
+  it('synchronizes draft CAD entries before finishing the existing base and publishing its CAD routes', async () => {
+    const f = automaticSetup(), session = f.makeSession(); f.store.sessions.set(session.id, session); f.publishSession(session);
+    const aggregate = structuredClone(f.store.context.currentAggregate!);
+    const draft = { ...f.context.trays[0], geometrySource: 'saved-cad-route' as const, inNetwork: false };
+    f.store.context.trays = [draft];
+    vi.mocked(prepareAssignedCadNetwork).mockImplementation(async (_project, _token, _model, artifactId, snapshotSha256) => {
+      expect(synchronizeAssignedCadTrays).toHaveBeenCalledOnce();
+      f.store.context.trays = [{ ...draft, inNetwork: true }];
+      return { artifactId, snapshotSha256, publishedCount: 1, revalidatedCount: 0, routeCount: 1, duplicate: false };
+    });
+    const { result } = renderHook(() => useProjectPreparation(f.pf, true));
+    await waitFor(() => expect(result.current.canFinishNetwork).toBe(true));
+    await act(() => result.current.finishNetwork());
+    expect(result.current.error).toBeNull();
+    expect(result.current.networkReady).toBe(true);
+    expect(f.store.context.currentAggregate).toEqual(aggregate);
+    expect(prepareAssignedCadNetwork).toHaveBeenCalledOnce();
+    expect(api.createPreparation).not.toHaveBeenCalled();
+    expect(f.capture).not.toHaveBeenCalled();
+  });
   it('settles the exact old runtime command before explicitly finishing the same newly published aggregate', async () => {
     const f = automaticSetup();
     f.store.context.resolutions = [{ id: crypto.randomUUID(), projectTrayId: ids.tray, mode: 'roots', rootObjectIds: ['dbid:1'],

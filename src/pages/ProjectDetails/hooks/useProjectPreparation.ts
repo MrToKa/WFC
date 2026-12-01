@@ -1385,8 +1385,15 @@ export function useProjectPreparation(pf: PF, active: boolean) {
       const observed = await readScopeOnly(signal), aggregate = observed.context.currentAggregate;
       if (!aggregate || !publishedNetworkMatches(observed.context))
         throw new Error('The saved network is not current. Choose Regenerate network after checking the tray assignments.');
+      if (observed.context.trays.some(tray => tray.geometrySource === 'saved-cad-route' && !tray.inNetwork)) {
+        update(value => ({ ...value, progress: 'Updating saved CAD tray entries.' }));
+        await synchronizeAssignedCadTrays(access.projectId!, access.token!, observed.context.scope.modelVersionId, signal);
+        assertCurrent(signal);
+      }
       let fresh = await readCurrent(signal, aggregate.sessionId);
-      if (!publishedNetworkMatches(fresh.context) || fresh.context.currentAggregate?.id !== aggregate.id
+      if (!publishedNetworkMatches(fresh.context))
+        throw new Error('The saved network is not current. Choose Regenerate network after checking the tray assignments.');
+      if (fresh.context.currentAggregate?.id !== aggregate.id
         || !fresh.session || fresh.session.state !== 'published' || fresh.session.id !== aggregate.sessionId
         || fresh.session.publishedAggregateId !== aggregate.id
         || fresh.session.plan.orderedPlanSha256 !== aggregate.orderedPlanSha256)
@@ -1399,7 +1406,7 @@ export function useProjectPreparation(pf: PF, active: boolean) {
       update(value => ({ ...value, progress: null, notice: 'The saved routing network is ready for routing calculations.', unknown: false }));
       latestPf.current.refresh();
     });
-  }, [ensureNetworkTrace, finishAssignedCadNetwork, operate, readCurrent, readScopeOnly, update]);
+  }, [access?.projectId, access?.token, assertCurrent, ensureNetworkTrace, finishAssignedCadNetwork, operate, readCurrent, readScopeOnly, update]);
   const assignTray = useCallback((projectTrayId: string, rootObjectIds: string[]) => {
     if (!latestActive.current) return Promise.resolve();
     const origin = stateRef.current.context?.scope;

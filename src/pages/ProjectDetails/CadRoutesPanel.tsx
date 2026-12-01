@@ -170,6 +170,7 @@ export function CadRoutesPanel({
   const [automaticPoints, setAutomaticPoints] = useState<AutomaticPoints | null>(null);
   const [automaticLoading, setAutomaticLoading] = useState(false);
   const [attachmentMessage, setAttachmentMessage] = useState('');
+  const [routingError, setRoutingError] = useState<{ routeId: string; message: string } | null>(null);
   const colors = useRef(new Map<string, string>());
   const selected = routes.find((route) => route.id === selectedId);
   const isRevision = Boolean(selected?.revisionOfRouteId);
@@ -541,6 +542,7 @@ export function CadRoutesPanel({
       );
       return;
     }
+    setRoutingError(null);
     setBusy(true);
     setMessage('');
     try {
@@ -572,11 +574,13 @@ export function CadRoutesPanel({
             : 'Route withdrawn from the routing network.',
       );
     } catch (error) {
-      reportCommand(
-        'Routing network command failed',
-        error instanceof Error ? error.message : 'Network publication failed.',
-        'error',
-      );
+      const body = error instanceof Error ? error.message : 'Network publication failed.';
+      if (action === 'align') {
+        reportCommand('Routing network command failed', body, 'error');
+      } else {
+        setRoutingError({ routeId: selected.id, message: body });
+        showToast({ title: 'Routing network command failed', body, intent: 'error', timeout: 10000 });
+      }
     } finally {
       setBusy(false);
     }
@@ -1280,6 +1284,22 @@ export function CadRoutesPanel({
           <Button disabled={busy} onClick={() => setRemoveCandidate(selected)}>
             Remove route group
           </Button>
+        ) : null}
+        {routingError && selected?.id === routingError.routeId ? (
+          <div
+            role="alert"
+            style={{
+              backgroundColor: tokens.colorStatusDangerBackground1,
+              border: `1px solid ${tokens.colorStatusDangerBorder1}`,
+              borderRadius: tokens.borderRadiusMedium,
+              color: tokens.colorStatusDangerForeground1,
+              marginBlock: tokens.spacingVerticalS,
+              padding: tokens.spacingVerticalS,
+            }}
+          >
+            <strong>Routing network update failed for {selected.name}</strong>
+            <div>{routingError.message}</div>
+          </div>
         ) : null}
         {isRevision ? (
           <>

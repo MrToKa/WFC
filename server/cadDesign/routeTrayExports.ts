@@ -47,18 +47,40 @@ export async function readCadTrayExport(client:PoolClient,projectId:string,desig
   const proof=link.source_proof as {source?:unknown};
   if(!row||!proof?.source||hash(proof.source)!==link.source_sha256)
     return fail('CAD_ROUTE_TRAY_EXPORT_INTEGRITY','The saved route-list source proof is unavailable. Refresh the project before retrying.');
-  if(hash(cadTrayProjection(row))!==hash(link.projection))
-    return fail('CAD_ROUTE_TRAY_EDITED','The linked Trays row was edited manually. Its values were preserved; resolve those changes before refreshing from the CAD route.');
-  return {link,row,projection:cadTrayProjection(row)};
+  const projection=cadTrayProjection(row);
+  if(hash(projection)!==hash(link.projection)){
+    const saved=link.projection as Partial<Projection> | null;
+    const labels={name:'Name',purpose:'Purpose',trayType:'Type',widthMm:'Width',heightMm:'Height',
+      lengthMm:'Length',lengthSource:'Length source',lengthCalculation:'Length calculation'} satisfies Record<keyof Projection,string>;
+    const fields=(Object.keys(labels) as Array<keyof Projection>)
+      .filter(field=>hash(projection[field])!==hash(saved?.[field] ?? null)).map(field=>labels[field]);
+    const detail=fields.length ? ` (${fields.join(', ')})` : '';
+    return fail('CAD_ROUTE_TRAY_EDITED',`The linked Trays row "${row.name}" differs from the saved CAD export${detail}. Review these values in Trays before refreshing the CAD route.`);
+  }
+  return {link,row,projection};
 }
 /** Both publication phases call this; a list export is never adopted by name. */
-export async function compatibleCadTrayExport(client:PoolClient,projectId:string,designId:string,group:Group,instances:PublicationInstance[],chain:Chain,transitions:PublicationTransition[]=[]) {
+export async function compatibleCadTrayExport(client:PoolClient,projectId:string,designId:string,group:Group,instances:PublicationInstance[],chain:Chain,
+  transitions:PublicationTransition[]=[],canRefreshPublishedSource?:()=>boolean) {
   const saved=await readCadTrayExport(client,projectId,designId,group.id);
   if(!saved)return null;
   const desired=deriveCadTrayExport(projectId,designId,group,instances,chain,transitions);
-  if(saved.link.source_sha256!==desired.sourceSha256)
-    return fail('CAD_ROUTE_TRAY_EXPORT_STALE','The CAD route changed after it was added to the Trays list. Use Add to Trays list again before publishing.');
-  return {...saved,sourceSha256:desired.sourceSha256};
+  if(saved.link.source_sha256===desired.sourceSha256)return {...saved,sourceSha256:desired.sourceSha256,sourceRefresh:null};
+  if(group.status==='published' && canRefreshPublishedSource?.())
+    return {...saved,sourceSha256:desired.sourceSha256,sourceRefresh:{
+      previousSha256:saved.link.source_sha256,proof:{source:desired.source,capturedRouteRevision:group.revision},
+    }};
+  const previous = (saved.link.source_proof as {source:Partial<typeof desired.source>}).source;
+  const labels = {
+    name:'Name',purpose:'Purpose',trayType:'STEP profile',widthMm:'STEP width',heightMm:'STEP height',
+    lengthMm:'Length',centerlineSha256:'Geometry',elements:'Component placements or revisions',routingTransitions:'Connections',
+  } as const;
+  const fields = (Object.keys(labels) as Array<keyof typeof labels>)
+    .filter(field => hash(previous[field] ?? null) !== hash(desired.source[field])).map(field => labels[field]);
+  const detail = fields.length ? ` Changed: ${fields.join(', ')}.` : '';
+  return fail('CAD_ROUTE_TRAY_EXPORT_STALE',group.status==='published'
+    ? `The published CAD route "${group.name}" differs from its saved Trays export.${detail} Review the published route and its Trays entry before finishing the network.`
+    : `The CAD route "${group.name}" differs from its saved Trays export.${detail} Use Add to Trays list for this route before publishing.`);
 }
 const safe=(work:(req:Request,res:Response)=>Promise<void>)=>(req:Request,res:Response,next:NextFunction):void=>{
   void work(req,res).catch((error:unknown)=>{

@@ -288,7 +288,10 @@ describe('Add CAD route to ordinary project Trays list',()=>{
     await save();const client={query:mocks.query} as unknown as Parameters<typeof compatibleCadTrayExport>[0];
     expect((await compatibleCadTrayExport(client,projectId,designId,group,instances,chain()))?.row.id).toBe(row!.id);
     instances[0]={...instances[0],revision:2};
-    await expect(compatibleCadTrayExport(client,projectId,designId,group,instances,chain())).rejects.toMatchObject({code:'CAD_ROUTE_TRAY_EXPORT_STALE'});
+    await expect(compatibleCadTrayExport(client,projectId,designId,group,instances,chain())).rejects.toMatchObject({
+      code:'CAD_ROUTE_TRAY_EXPORT_STALE',
+      message:expect.stringContaining(`CAD route "${group.name}" differs from its saved Trays export. Changed: Component placements or revisions.`),
+    });
   });
 });
 

@@ -108,7 +108,14 @@ async function freeze(client: PoolClient, projectId: string, designId: string, i
     }
     if (!rule || !Array.isArray(rule.allowed_categories) || !rule.allowed_categories.length)
       return refuse('CAD_ROUTE_PURPOSE_REQUIRED', 'Configure routing permissions for every saved CAD route before generating its network.');
-    const exported = await compatibleCadTrayExport(client,projectId,designId,group,instances,chain,transitions);
+    const overlay = cadOverlayPayloadSchema.parse({schemaVersion:'wfc.pf.cad-overlay-payload.v3',projectId,
+      modelVersionId:model.model_version_id,baseSnapshotSha256:base.snapshot_sha256,segments:cadRouteSegments(group,chain)});
+    const previous = group.publication as {baseArtifactId?:string;overlay?:unknown;networkPreparationSourceSha256?:string} | null;
+    const exported = await compatibleCadTrayExport(client,projectId,designId,group,instances,chain,transitions,() => {
+      const sealed = cadOverlayPayloadSchema.safeParse(previous?.overlay);
+      return sealed.success && sealed.data.projectId === overlay.projectId && sealed.data.modelVersionId === overlay.modelVersionId
+        && digest(sealed.data.segments) === digest(overlay.segments);
+    });
     if (group.status === 'draft' && (!exported || exported.row.id !== row.exported_tray_id))
       return refuse('CAD_ROUTE_TRAY_EXPORT_INTEGRITY', 'The saved CAD route needs its exact Trays list link before network generation.');
     if (exported && normalizeCatalogKey(group.name).replace(/^\/+|\/+$/g, '').trim().toUpperCase() !== group.tag)
@@ -126,13 +133,10 @@ async function freeze(client: PoolClient, projectId: string, designId: string, i
       || Number(tray.width_mm) !== traySnapshot.widthMm || Number(tray.height_mm) !== traySnapshot.heightMm || Number(tray.length_mm) !== traySnapshot.lengthMm
       || group.status === 'published' && digest((group.publication as {traySnapshot?:unknown})?.traySnapshot ?? null) !== digest(traySnapshot))
       return refuse('CAD_ROUTE_CATALOG_CHANGED', 'The CAD route and its Trays row differ. Refresh the saved route values before generating its network.');
-    const overlay = cadOverlayPayloadSchema.parse({schemaVersion:'wfc.pf.cad-overlay-payload.v3',projectId,
-      modelVersionId:model.model_version_id,baseSnapshotSha256:base.snapshot_sha256,segments:cadRouteSegments(group,chain)});
     const sourceSha256 = digest({identity:{id:group.id,name:group.name,tag:group.tag,purpose:group.purpose},instances:instances.map(sourceInstance),
       chain:{points:chain.points,endpoints:chain.endpoints,lengthMetres:chain.lengthMetres,...(chain.paths?{paths:chain.paths}:{})},transitions,material,
       tray:cadTrayProjection(tray),exportSourceSha256:exported?.sourceSha256 ?? null});
-    const previous = group.publication as {baseArtifactId?:string;overlay?:unknown;networkPreparationSourceSha256?:string} | null;
-    const unchanged = group.status === 'published' && previous?.baseArtifactId === base.id
+    const unchanged = !exported?.sourceRefresh && group.status === 'published' && previous?.baseArtifactId === base.id
       && previous.networkPreparationSourceSha256 === sourceSha256 && digest(previous.overlay) === digest(overlay);
     routes.push({group,instances,transitions,traySnapshot,trayId,overlay,sourceSha256,unchanged,exported});
     if (routes.length > MAX_SAVED_CAD_ROUTES)
@@ -141,8 +145,9 @@ async function freeze(client: PoolClient, projectId: string, designId: string, i
   const overlay = routes.length ? encodeCadOverlay({schemaVersion:'wfc.pf.cad-overlay-payload.v3',projectId,
     modelVersionId:model.model_version_id,baseSnapshotSha256:base.snapshot_sha256,segments:routes.flatMap(route => route.overlay.segments)}) : null;
   const fingerprint = digest({model,aggregate,trace:trace.data,prepared,current,
-    routes:routes.map(({group,sourceSha256,traySnapshot,overlay}) => ({group:{id:group.id,name:group.name,tag:group.tag,purpose:group.purpose,status:group.status,
-      revision:group.revision,projectTrayId:group.project_tray_id,publication:group.publication},sourceSha256,traySnapshot,overlay}))});
+    routes:routes.map(({group,sourceSha256,traySnapshot,overlay,exported}) => ({group:{id:group.id,name:group.name,tag:group.tag,purpose:group.purpose,status:group.status,
+      revision:group.revision,projectTrayId:group.project_tray_id,publication:group.publication},sourceSha256,traySnapshot,overlay,
+      previousExportSourceSha256:exported?.sourceRefresh?.previousSha256 ?? null}))});
   return {base,model,aggregate,trace:trace.data,routes,overlay,fingerprint,duplicate:routes.every(route => route.unchanged)};
 }
 
@@ -175,6 +180,16 @@ export async function prepareCadDesignNetwork(projectId: string, designId: strin
       return refuse('CAD_ROUTE_CHANGED_DURING_PROOF', 'The saved CAD routes or base network changed during verification. Generate the network again.');
     const verifiedAt = new Date().toISOString();
     for (const route of current.routes) {
+      if (route.exported?.sourceRefresh) {
+        const { previousSha256, proof } = route.exported.sourceRefresh;
+        const refreshed = await client.query(`UPDATE cad_route_tray_exports
+          SET source_sha256=$5,source_proof=$6::jsonb,updated_at=now()
+          WHERE project_id=$1 AND design_id=$2 AND route_group_id=$3 AND tray_id=$4 AND source_sha256=$7
+          RETURNING tray_id`, [projectId,designId,route.group.id,route.trayId,route.exported.sourceSha256,
+          JSON.stringify(proof),previousSha256]);
+        if (refreshed.rows.length !== 1)
+          return refuse('CAD_ROUTE_CHANGED_DURING_PROOF', `The Trays export for "${route.group.name}" changed during verification. Finish network preparation again.`);
+      }
       const publication = {schemaVersion:'wfc.cad.route-publication.v1',baseArtifactId:current.base.id,overlay:route.overlay,
         traySnapshot:route.traySnapshot,trayInBaseCatalog:true,trayExportSourceSha256:route.exported?.sourceSha256 ?? null,
         attachments:[],routingTransitions:route.transitions,mode:'automatic',
