@@ -2,6 +2,7 @@
 services:
   api:
     environment:
+      WFC_ACCOUNT_KEY_HTTP_ORIGIN: ${WFC_ACCOUNT_KEY_HTTP_ORIGIN:-}
       WFC_ACCOUNT_KEY_FILE: /run/secrets/wfc-account-key
     secrets: [wfc-account-key]
   project-assistant:

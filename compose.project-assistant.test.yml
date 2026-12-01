@@ -5,6 +5,7 @@ services:
     build:
       context: ${WFC_ASSISTANT_SOURCE:?Set WFC assistant repository root}
     environment:
+      WFC_ACCOUNT_KEY_HTTP_ORIGIN: ${WFC_ACCOUNT_KEY_HTTP_ORIGIN:-}
       WFC_ACCOUNT_KEY_FILE: /run/secrets/wfc-account-key
       WFC_ASSISTANT_URL: http://project-assistant:8092
     networks: [test, assistant-private]

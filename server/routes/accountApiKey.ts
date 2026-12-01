@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { sealAccountKey } from '../../ai-assistant/lib/account-key.mjs';
 import { pool } from '../db.js';
 import { authenticate } from '../middleware.js';
+import { isPrivateAccountKeyOrigin } from '../../shared/accountKeyTransport.js';
 
 export const accountApiKeyRouter = Router();
 const input = z
@@ -28,9 +29,21 @@ accountApiKeyRouter.use((req, res, next) => {
     ['127.0.0.1', 'localhost', '[::1]'].includes(req.hostname)
   ) {
     next();
-  } else {
-    res.status(403).json({ error: 'Use HTTPS or localhost to manage API keys.' });
+    return;
   }
+  const allowedOrigin = process.env.WFC_ACCOUNT_KEY_HTTP_ORIGIN;
+  const browserOrigin = req.get('origin');
+  if (
+    allowedOrigin &&
+    isPrivateAccountKeyOrigin(allowedOrigin) &&
+    allowedOrigin === 'http://' + req.get('host') &&
+    (browserOrigin === allowedOrigin || (req.method === 'GET' && browserOrigin === undefined))
+  ) {
+    res.set('WFC-Account-Key-Transport', 'lan-http');
+    next();
+    return;
+  }
+  res.status(403).json({ error: 'Use HTTPS or localhost to manage API keys.' });
 });
 
 accountApiKeyRouter.get('/', async (req, res) => {

@@ -69,6 +69,7 @@ services:
       WFC_VIEWER_ALLOW_HTTP_LOOPBACK: ${WFC_VIEWER_ALLOW_HTTP_LOOPBACK:-true}
       WFC_VIEWER_ALLOW_INSECURE_LAN_HTTP: ${WFC_VIEWER_ALLOW_INSECURE_LAN_HTTP:-false}
       WFC_VIEWER_TRUST_PROXY: ${WFC_VIEWER_TRUST_PROXY:-true}
+      WFC_ACCOUNT_KEY_HTTP_ORIGIN: ${WFC_ACCOUNT_KEY_HTTP_ORIGIN:-}
     volumes:
       - model-imports:/var/lib/wfc/model-imports
       - pathfinder-data:/var/lib/wfc/pathfinder

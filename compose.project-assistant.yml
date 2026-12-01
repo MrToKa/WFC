@@ -1,6 +1,7 @@
 services:
   backend:
     environment:
+      WFC_ACCOUNT_KEY_HTTP_ORIGIN: ${WFC_ACCOUNT_KEY_HTTP_ORIGIN:-}
       WFC_ACCOUNT_KEY_FILE: /run/secrets/wfc-account-key
       WFC_ASSISTANT_URL: http://project-assistant:8092
     secrets:
