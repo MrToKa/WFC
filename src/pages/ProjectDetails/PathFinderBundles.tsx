@@ -176,12 +176,14 @@ export function PathFinderBundles({ pf, token, displayOwned, claimViewer, onOpen
       if (current()) { setBusy(false); onBusyChange(false); }
     }
   }
+  const hide = () => { request.current?.abort(); onClear(); };
   return <section aria-label="Cable bundles">
     <Field label="From / To location">
       {control => <>
         <div>
           <Button appearance="primary" disabled={!pf.data?.cables.length || busy || pf.busy || pf.viewerPhase !== 'ready'}
             onClick={() => void show(true)}>Show full network</Button>
+          <Button disabled={!displayOwned || !fullNetwork} onClick={hide}>Hide full network</Button>
         </div>
         <select {...control} value={selected?.key ?? ''} onChange={event => {
           request.current?.abort(); onClear(); setKey(event.target.value); setStatus(''); setOpenError(null);
@@ -192,7 +194,7 @@ export function PathFinderBundles({ pf, token, displayOwned, claimViewer, onOpen
       </>}
     </Field>
     <Button disabled={!selected || busy || pf.busy || pf.viewerPhase !== 'ready'} onClick={() => void show()}>Show bundle</Button>
-    <Button disabled={!displayOwned} onClick={() => { request.current?.abort(); onClear(); }}>Hide bundle</Button>
+    <Button disabled={!displayOwned || fullNetwork} onClick={hide}>Hide bundle</Button>
     {status && <div><Caption1 role="status">{status}</Caption1></div>}
     {openError && <Caption1 role="alert">{openError}</Caption1>}
     {displayOwned && !busy && !pickedCables && <div><Caption1>Click a yellow line to see its cables.</Caption1></div>}

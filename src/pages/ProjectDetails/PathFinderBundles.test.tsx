@@ -68,7 +68,14 @@ describe('Bundles lookup', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Full network');
     act(() => showPath.mock.calls[1][1]?.(0));
     expect(screen.getByRole('heading', { name: 'Cables on selected segment (2)' })).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: 'Hide bundle' }));
-    expect(clear).toHaveBeenCalled(); expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Hide bundle' })).toBeDisabled();
+    const hideNetwork = screen.getByRole('button', { name: 'Hide full network' });
+    expect(hideNetwork).toBeEnabled();
+    clear.mockClear();
+    fireEvent.click(hideNetwork);
+    expect(clear).toHaveBeenCalledOnce();
+    expect(hideNetwork).toBeDisabled();
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.queryByRole('list', { name: 'Cables on selected segment' })).toBeNull();
   });
 });
