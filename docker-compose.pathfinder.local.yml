@@ -1,0 +1,21 @@
+﻿services:
+  api:
+    build:
+      dockerfile: docker/pathfinder.Dockerfile
+      target: api-runtime
+    stop_grace_period: 125s
+    environment:
+      PF_ROOT: /var/lib/wfc/pathfinder
+      PF_ENGINE_DLL: /opt/pathfinder/PathFinder.ModelRunner.dll
+      PF_ENGINE_MODE: oneshot
+      PF_ENGINE_SESSION_PROFILE: bounded
+      PF_ENGINE_GRAPH_CACHE: "0"
+      PF_PREPARATION_CAPACITY_PROFILE: wfc.pf.current-bounded-capture-and-model.v1
+    volumes:
+      - pathfinder-data:/var/lib/wfc/pathfinder
+  web:
+    build:
+      dockerfile: docker/pathfinder.Dockerfile
+      target: web-runtime
+volumes:
+  pathfinder-data:
