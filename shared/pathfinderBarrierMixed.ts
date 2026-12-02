@@ -257,14 +257,22 @@ export const mixedBarrierExpandedCandidateRuntimeProfileSchema = mixedBarrierFul
   schemaVersion: z.literal(MIXED_BARRIER_EXPANDED_CANDIDATE_RUNTIME_PROFILE.schemaVersion),
   routing: literalObject(MIXED_BARRIER_EXPANDED_CANDIDATE_RUNTIME_PROFILE.routing),
 }).strict();
+export const MIXED_BARRIER_EXTENDED_SEARCH_RUNTIME_PROFILE = Object.freeze({ ...MIXED_BARRIER_EXPANDED_CANDIDATE_RUNTIME_PROFILE,
+  schemaVersion: 'wfc.pf.barrier-runtime-profile.v9',
+  routing: Object.freeze({ ...MIXED_BARRIER_EXPANDED_CANDIDATE_RUNTIME_PROFILE.routing, maxWork: 40_000_000, timeoutMilliseconds: 60_000 }),
+} as const);
+export const mixedBarrierExtendedSearchRuntimeProfileSchema = mixedBarrierExpandedCandidateRuntimeProfileSchema.extend({
+  schemaVersion: z.literal(MIXED_BARRIER_EXTENDED_SEARCH_RUNTIME_PROFILE.schemaVersion),
+  routing: literalObject(MIXED_BARRIER_EXTENDED_SEARCH_RUNTIME_PROFILE.routing),
+}).strict();
 export const mixedBarrierSupportedRuntimeProfileSchema = z.union([mixedBarrierRuntimeProfileSchema, mixedBarrierOpeningRuntimeProfileSchema,
-  mixedBarrierLargeSelectionRuntimeProfileSchema, mixedBarrierNearestAnchoredRuntimeProfileSchema, mixedBarrierMeasuredFitRuntimeProfileSchema, mixedBarrierFullPairRuntimeProfileSchema, mixedBarrierExpandedCandidateRuntimeProfileSchema]);
+  mixedBarrierLargeSelectionRuntimeProfileSchema, mixedBarrierNearestAnchoredRuntimeProfileSchema, mixedBarrierMeasuredFitRuntimeProfileSchema, mixedBarrierFullPairRuntimeProfileSchema, mixedBarrierExpandedCandidateRuntimeProfileSchema, mixedBarrierExtendedSearchRuntimeProfileSchema]);
 const blob = z.object({ blobId: uuid, sha256: hash, bytes: positive(BARRIER_LIMITS.captureBytes) }).strict();
 export const mixedBarrierRuntimeContextSchema = z.object({ schemaVersion: z.literal('wfc.pf.barrier-runtime.v2'), binding: mixedBarrierCalculationBindingSchema,
   profile: mixedBarrierSupportedRuntimeProfileSchema, profileSha256: hash,
   storage: z.object({ intentId: uuid, manifest: blob, capture: blob.nullable() }).strict().nullable() }).strict().superRefine((value, context) => {
   const snapshot = value.binding.snapshot;
-  const maximumManifestBytes = ['wfc.pf.barrier-runtime-profile.v4', 'wfc.pf.barrier-runtime-profile.v5', 'wfc.pf.barrier-runtime-profile.v6', 'wfc.pf.barrier-runtime-profile.v7', 'wfc.pf.barrier-runtime-profile.v8'].includes(value.profile.schemaVersion) ? BARRIER_LIMITS.manifestBytes : 256 * 1024;
+  const maximumManifestBytes = ['wfc.pf.barrier-runtime-profile.v4', 'wfc.pf.barrier-runtime-profile.v5', 'wfc.pf.barrier-runtime-profile.v6', 'wfc.pf.barrier-runtime-profile.v7', 'wfc.pf.barrier-runtime-profile.v8', MIXED_BARRIER_EXTENDED_SEARCH_RUNTIME_PROFILE.schemaVersion].includes(value.profile.schemaVersion) ? BARRIER_LIMITS.manifestBytes : 256 * 1024;
   if (!snapshot ? !value.binding.policy.drillThroughWalls || value.storage !== null
     : !value.storage || value.storage.manifest.bytes > maximumManifestBytes || (snapshot.mode === 'mixed-mesh-set') !== (value.storage.capture !== null))
     issue(context, 'Mixed runtime must retain bounded exact stored originals, or an explicit unpublished drilling bypass.');
@@ -338,7 +346,7 @@ export const mixedBarrierExecutionSchema = z.object({ schemaVersion: z.literal('
   const outcomes = { 'clear-selected-scope': 'clear', blocked: 'blocked', indeterminate: 'indeterminate', bypassed: 'bypassed', unavailable: 'unavailable', 'no-barriers-declared': 'no-barriers-declared' } as const;
   if (value.proof && outcomes[value.proof.status] !== value.diagnostics.status) issue(context, 'Final proof and diagnostics must agree.');
   if (['clear', 'bypassed', 'no-barriers-declared'].includes(value.diagnostics.status) && (!value.proof || !canonicalWork(value.diagnostics.work)
-    || BigInt(value.diagnostics.work) > BigInt(BARRIER_RUNTIME_PROFILE.routing.maxWork))) issue(context, 'Success requires its exact final proof within unchanged work bounds.');
+    || BigInt(value.diagnostics.work) > BigInt(value.context.profile.routing.maxWork))) issue(context, 'Success requires its exact final proof within the admitted work budget.');
   if (value.proof && ['clear-selected-scope', 'blocked', 'indeterminate'].includes(value.proof.status) && !value.qualification) issue(context, 'Physical mixed checks require actual qualification evidence and original membership.');
   if (value.proof?.blocking && value.qualification && !value.qualification.evidence.componentMemberships.some(row => same(row, (() => { const { segmentIndex: _i, reason: _r, surfaceWitness: _w, ...member } = value.proof!.blocking!; return member; })()))) issue(context, 'A blocking component must be an exact original-derived qualification member.');
   for (const plan of [value.connectors.from, value.connectors.to]) if (plan && (plan.status !== 'clear' || plan.points.length < 1 || !plan.searchComplete)) issue(context, 'Retained successful connectors cannot be unresolved or partial.');
@@ -377,8 +385,11 @@ const mixedFullPairIdentityPolicies = mixedMeasuredFitIdentityPolicies.extend({
 const mixedExpandedCandidateIdentityPolicies = mixedFullPairIdentityPolicies.extend({
   runtimeProfile: z.literal(MIXED_BARRIER_EXPANDED_CANDIDATE_RUNTIME_PROFILE.schemaVersion),
 }).strict();
+const mixedExtendedSearchIdentityPolicies = mixedExpandedCandidateIdentityPolicies.extend({
+  runtimeProfile: z.literal(MIXED_BARRIER_EXTENDED_SEARCH_RUNTIME_PROFILE.schemaVersion),
+}).strict();
 const mixedIdentityBody = barrierEngineIdentityBodySchema.omit({ schemaVersion: true, policyVersions: true }).extend({ schemaVersion: z.literal('wfc.pf.engine-identity.v3'),
-  policyVersions: z.union([mixedIdentityPolicies, mixedOpeningIdentityPolicies, mixedLargeSelectionIdentityPolicies, mixedNearestAnchoredIdentityPolicies, mixedMeasuredFitIdentityPolicies, mixedFullPairIdentityPolicies, mixedExpandedCandidateIdentityPolicies]) }).strict();
+  policyVersions: z.union([mixedIdentityPolicies, mixedOpeningIdentityPolicies, mixedLargeSelectionIdentityPolicies, mixedNearestAnchoredIdentityPolicies, mixedMeasuredFitIdentityPolicies, mixedFullPairIdentityPolicies, mixedExpandedCandidateIdentityPolicies, mixedExtendedSearchIdentityPolicies]) }).strict();
 export const mixedBarrierEngineIdentityBodySchema = mixedIdentityBody;
 export const mixedBarrierEngineIdentitySchema = mixedIdentityBody.extend({ contentSha256: hash }).strict();
 export type MixedBarrierCaptureCommand = z.infer<typeof mixedBarrierCaptureCommandSchema>;

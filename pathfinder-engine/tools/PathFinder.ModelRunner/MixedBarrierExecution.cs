@@ -34,7 +34,7 @@ internal static partial class Program
         var value = request.Barriers ?? throw new ArgumentException("Mixed runtime is required.");
         BarrierFields(value, "schemaVersion", "binding", "profile", "profileSha256", "storage");
         var profile = value.GetProperty("profile");
-        bool expandedCandidates = BarrierEqual(profile, MixedExpandedCandidateProfile);
+        bool expandedCandidates = BarrierEqual(profile, MixedExpandedCandidateProfile) || BarrierEqual(profile, MixedExtendedSearchProfile);
         bool fullPairs = expandedCandidates || BarrierEqual(profile, MixedFullPairProfile);
         bool measuredFit = fullPairs || BarrierEqual(profile, MixedMeasuredFitProfile);
         bool nearestAnchoredSearch = measuredFit || BarrierEqual(profile, MixedNearestAnchoredProfile);

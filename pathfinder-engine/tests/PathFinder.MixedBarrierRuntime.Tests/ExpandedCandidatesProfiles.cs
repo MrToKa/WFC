@@ -33,6 +33,23 @@ internal static partial class Program
                 changed["profile"]!["routing"]!["maxPairs"] = change.Pairs; ProfileHash(changed);
                 Refused(await OneShot(runner, root, Protected(request, changed)), false);
             });
+        await Check("v9 accepts the doubled work and time budgets with the same measured route", async () => {
+            var extended = current.DeepClone().AsObject();
+            extended["profile"]!["schemaVersion"] = "wfc.pf.barrier-runtime-profile.v9";
+            extended["profile"]!["routing"]!["maxWork"] = 40_000_000;
+            extended["profile"]!["routing"]!["timeoutMilliseconds"] = 60_000;
+            ProfileHash(extended);
+            var prior = await OneShot(runner, root, Protected(request, current));
+            var next = await OneShot(runner, root, Protected(request, extended));
+            Successful(prior, current, opening);
+            Successful(next, extended, opening);
+            Equal(PreparedKey(prior), PreparedKey(next));
+            Equal(RouteHash(Points(prior)), RouteHash(Points(next)));
+
+            extended["profile"]!["routing"]!["maxWork"] = 40_000_001;
+            ProfileHash(extended);
+            Refused(await OneShot(runner, root, Protected(request, extended)), false);
+        });
         await Check("v8 cannot borrow the historical v7 profile digest", async () => {
             var changed = current.DeepClone().AsObject(); changed["profileSha256"] = RetainedPairsContext(opening.Context)["profileSha256"]!.DeepClone();
             Refused(await OneShot(runner, root, Protected(request, changed)), false);

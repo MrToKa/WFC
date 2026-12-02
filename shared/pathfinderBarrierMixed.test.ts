@@ -538,6 +538,19 @@ describe('expanded attachment candidate runtime profile', () => {
     value.diagnostics.pairAttempts=265;
     expect(mixed.mixedBarrierExecutionSchema.safeParse({...value,context:{...current,profile:mixed.MIXED_BARRIER_FULL_PAIR_RUNTIME_PROFILE,profileSha256:digest(mixed.MIXED_BARRIER_FULL_PAIR_RUNTIME_PROFILE)}}).success).toBe(false);
   });
+  it('accepts the doubled search budget under the new profile and retains the old work ceiling', () => {
+    const old = expandedContext();
+    const profile = mixed.MIXED_BARRIER_EXTENDED_SEARCH_RUNTIME_PROFILE;
+    expect(profile.routing).toEqual({ ...old.profile.routing, maxWork: 40_000_000, timeoutMilliseconds: 60_000 });
+    const extended = { ...old, profile, profileSha256: digest(profile) };
+    expect(mixed.verifyMixedBarrierRuntimeContext(extended, hash)).toBe(true);
+    const value = { ...execution(), context: extended };
+    value.diagnostics.work = '40000000';
+    expect(mixed.mixedBarrierExecutionSchema.safeParse(value).success).toBe(true);
+    expect(mixed.mixedBarrierExecutionSchema.safeParse({ ...value, context: old }).success).toBe(false);
+    value.diagnostics.work = '40000001';
+    expect(mixed.mixedBarrierExecutionSchema.safeParse(value).success).toBe(false);
+  });
   it('binds the expanded domain to its own identity and rejects a borrowed digest', () => {
     const {contentSha256:_hash,...old}=identity();const body={...old,policyVersions:{...old.policyVersions,
       runtimeProfile:mixed.MIXED_BARRIER_EXPANDED_CANDIDATE_RUNTIME_PROFILE.schemaVersion,

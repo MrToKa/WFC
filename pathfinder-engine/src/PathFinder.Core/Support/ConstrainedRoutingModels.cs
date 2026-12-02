@@ -59,6 +59,8 @@ namespace AddinRibbon.Routing
         public int MaxCandidatesPerEnd { get; set; } = 16;
         public int MaxPairs { get; set; } = CompleteCandidatePairAllowance;
         public int MaxCollisionQueries { get; set; } = 100000;
+        public const long MaximumSearchWork = 40_000_000;
+        public const int MaximumSearchMilliseconds = 60_000;
         public long MaxWork { get; set; } = 20000000;
         public int TimeoutMilliseconds { get; set; } = 30000;
         public int MaxInputTrays { get; set; } = 4096;
@@ -69,8 +71,8 @@ namespace AddinRibbon.Routing
         internal ConstrainedRoutingLimits Snapshot()
         {
             if (MaxCandidatesPerEnd < 1 || MaxCandidatesPerEnd > ExpandedCandidateLimit || MaxPairs < 1 || MaxPairs > ExpandedCandidatePairAllowance
-                || MaxCollisionQueries < 1 || MaxCollisionQueries > 100000 || MaxWork < 1 || MaxWork > 20000000
-                || TimeoutMilliseconds < 1 || TimeoutMilliseconds > 30000 || MaxInputTrays < 1 || MaxInputTrays > 4096
+                || MaxCollisionQueries < 1 || MaxCollisionQueries > 100000 || MaxWork < 1 || MaxWork > MaximumSearchWork
+                || TimeoutMilliseconds < 1 || TimeoutMilliseconds > MaximumSearchMilliseconds || MaxInputTrays < 1 || MaxInputTrays > 4096
                 || MaxInputPieces < 1 || MaxInputPieces > 50000 || MaxGraphNodes < 2 || MaxGraphNodes > 100000
                 || MaxGraphConnections < 1 || MaxGraphConnections > 300000)
                 throw new ArgumentException("Constrained routing limits must be positive and may only tighten the published ceilings.");

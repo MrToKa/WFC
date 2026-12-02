@@ -34,8 +34,14 @@ internal static partial class Program
                 : observation.Status == MixedBarrierSegmentStatus.Blocked ? RouteCollisionStatus.Blocked : RouteCollisionStatus.Indeterminate,
                 observation.Witness?.ComponentId, observation.Reason, observation.Work);
         };
-        var limits = new ConstrainedRoutingLimits { MaxCandidatesPerEnd = context.ExpandedCandidates ? ConstrainedRoutingLimits.ExpandedCandidateLimit : 16,
-            MaxPairs = context.ExpandedCandidates ? ConstrainedRoutingLimits.ExpandedCandidatePairAllowance : context.FullPairs ? 264 : 64 };
+        var routing = context.Value.GetProperty("profile").GetProperty("routing");
+        var limits = new ConstrainedRoutingLimits
+        {
+            MaxCandidatesPerEnd = routing.GetProperty("maxCandidatesPerEnd").GetInt32(),
+            MaxPairs = routing.GetProperty("maxPairs").GetInt32(),
+            MaxWork = routing.GetProperty("maxWork").GetInt64(),
+            TimeoutMilliseconds = routing.GetProperty("timeoutMilliseconds").GetInt32(),
+        };
         ConstrainedSecondaryEvaluation? secondary = null; LocalApproachRouteEvaluation local;
         var localOptions = context.NearestAnchoredSearch ? new LocalConnectorOptions { UseNearestAnchoredSearch = true } : null;
         var purposeTrays = PurposeRouting.Filter(prepared.Segments, request.AllowedPurposeRouteCodes, token);

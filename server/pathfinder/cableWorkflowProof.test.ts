@@ -12,7 +12,7 @@ import { syntheticBarrierEngineIdentity } from './calculationFixtures.js';
 import { readBarrierWriteEvidence } from './barrierWrites.js';
 import { mixedBarrierEngineIdentityBodySchema, MIXED_BARRIER_OPENING_RUNTIME_PROFILE, MIXED_BARRIER_LARGE_SELECTION_RUNTIME_PROFILE,
   MIXED_BARRIER_POLICY, MIXED_BARRIER_COLLISION_VERSION, MIXED_BARRIER_VERIFIER_VERSION, INTER_TRAY_OPENING_MANEUVER_POLICY,
-  MIXED_BARRIER_MEASURED_FIT_RUNTIME_PROFILE, MIXED_BARRIER_FULL_PAIR_RUNTIME_PROFILE, MIXED_BARRIER_EXPANDED_CANDIDATE_RUNTIME_PROFILE,
+  MIXED_BARRIER_MEASURED_FIT_RUNTIME_PROFILE, MIXED_BARRIER_FULL_PAIR_RUNTIME_PROFILE, MIXED_BARRIER_EXPANDED_CANDIDATE_RUNTIME_PROFILE, MIXED_BARRIER_EXTENDED_SEARCH_RUNTIME_PROFILE,
   NEAREST_ANCHORED_LOCAL_SEARCH_POLICY, MEASURED_BEND_MESH_FITTING_PROFILE, MEASURED_BEND_MESH_FITTING_POLICY,
   MIXED_BARRIER_QUERY_DOMAIN, createMixedBarrierRuntimePolicy, mixedBarrierRuntimeContextSchema, mixedBarrierExecutionSchema } from '../../shared/pathfinderBarrierMixed.js';
 
@@ -130,7 +130,7 @@ function savedDisplayFixture(jobState: 'complete' | 'failed' = 'failed') {
 }
 
 const planningProfiles = [MIXED_BARRIER_MEASURED_FIT_RUNTIME_PROFILE, MIXED_BARRIER_FULL_PAIR_RUNTIME_PROFILE,
-  MIXED_BARRIER_EXPANDED_CANDIDATE_RUNTIME_PROFILE] as const;
+  MIXED_BARRIER_EXPANDED_CANDIDATE_RUNTIME_PROFILE, MIXED_BARRIER_EXTENDED_SEARCH_RUNTIME_PROFILE] as const;
 function planningIdentity(profile: string, implementation = 'c'.repeat(64)) {
   const { schemaVersion: _schema, contentSha256: _sha, ...base } = syntheticBarrierEngineIdentity();
   const body = mixedBarrierEngineIdentityBodySchema.parse({ ...base, schemaVersion: 'wfc.pf.engine-identity.v3', coreModuleSha256: implementation,

@@ -17,7 +17,7 @@ import { exactObstacleRemarksTransition } from './obstacleRemarks.js';
 import { RETAINED_PROPOSAL_BYTES, RETAINED_WRITE_RECEIPT_BYTES } from './retainedProposalLimits.js';
 import { verifyBarrierEngineIdentity } from '../../shared/pathfinderEngineIdentity.js';
 import { verifyMixedBarrierEngineIdentity, MIXED_BARRIER_MEASURED_FIT_RUNTIME_PROFILE,
-  MIXED_BARRIER_FULL_PAIR_RUNTIME_PROFILE, MIXED_BARRIER_EXPANDED_CANDIDATE_RUNTIME_PROFILE } from '../../shared/pathfinderBarrierMixed.js';
+  MIXED_BARRIER_FULL_PAIR_RUNTIME_PROFILE, MIXED_BARRIER_EXPANDED_CANDIDATE_RUNTIME_PROFILE, MIXED_BARRIER_EXTENDED_SEARCH_RUNTIME_PROFILE } from '../../shared/pathfinderBarrierMixed.js';
 
 type Data = Record<string, any>;
 type Verified = { raw: Data; dependencies: DependencySnapshot; result: EngineResponse; seal: NonNullable<Awaited<ReturnType<typeof verifyRevisionResultForProposal>>> };
@@ -30,7 +30,7 @@ const decimalEqual = (a: unknown, b: unknown): boolean => {
 /** Only these canonical profiles expand search choices without changing the
  * recorded geometry fitting, collision predicates or final route proof. */
 const savedPlanningProfiles = [MIXED_BARRIER_MEASURED_FIT_RUNTIME_PROFILE,
-  MIXED_BARRIER_FULL_PAIR_RUNTIME_PROFILE, MIXED_BARRIER_EXPANDED_CANDIDATE_RUNTIME_PROFILE] as const;
+  MIXED_BARRIER_FULL_PAIR_RUNTIME_PROFILE, MIXED_BARRIER_EXPANDED_CANDIDATE_RUNTIME_PROFILE, MIXED_BARRIER_EXTENDED_SEARCH_RUNTIME_PROFILE] as const;
 
 /** Local comparison for an already-written exact path. Supported upgrades
  * affect planning/resources, not the saved physical scene or write authority. */
