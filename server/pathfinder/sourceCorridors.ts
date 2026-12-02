@@ -16,6 +16,7 @@ export type SourceCorridorPlan = {
   paths: SourcePath[];
   reversed: boolean;
   fitsRemainingCohort: (prefix: string[]) => boolean;
+  projectedOccupancy?: (code: string) => number | null;
 };
 export type SourceCorridor = { prefix: string[]; adopted: number };
 
@@ -34,16 +35,36 @@ export const leadsFromTo = (from: string, to: string, counts: Map<string, number
 export const fitsSourceCorridor = (tray: { status: string; occupancyPercent?: number | null; diagnosticCodes?: string[] }): boolean =>
   tray.status === TRAY_CAPACITY_FITS && typeof tray.occupancyPercent === 'number' && tray.occupancyPercent <= TRAY_FULL_OCCUPANCY_PERCENT
   && !tray.diagnosticCodes?.some(isTrayOverflowDiagnostic);
-export function physicalRouteCodes(value: string | string[] | null): string[] {
+/** Only the unambiguous prefix can guide a new cable if an older route revisits a tray. */
+export function sourceRoutePrefix(value: string | string[] | null, reversed: boolean): string[] {
   if (typeof value === 'string' && Buffer.byteLength(value) > SOURCE_CORRIDOR_LIMITS.routeTextBytes) return [];
   const parts = Array.isArray(value) ? value : value?.split('/') ?? [];
   const codes = parts.map(code => code.trim()).filter(Boolean)
     .map(code => '/' + code.replace(/^\/+/, '').toUpperCase());
   if (codes[0] === SECONDARY_ROUTE_CODE) codes.shift();
   if (codes.at(-1) === SECONDARY_ROUTE_CODE) codes.pop();
-  if (codes.length > SOURCE_CORRIDOR_LIMITS.routeCodes || codes.some(code => !isNativeRouteCode(code) || code === SECONDARY_ROUTE_CODE)
-    || new Set(codes).size !== codes.length) return [];
-  return codes;
+  if (codes.length > SOURCE_CORRIDOR_LIMITS.routeCodes || codes.some(code => !isNativeRouteCode(code) || code === SECONDARY_ROUTE_CODE)) return [];
+  if (reversed) codes.reverse();
+  const visited = new Set<string>();
+  for (const code of codes) {
+    if (visited.has(code)) break;
+    visited.add(code);
+  }
+  return [...visited];
+}
+
+export function sharedPrefixLength(left: string[], right: string[]): number {
+  let length = 0;
+  while (length < left.length && length < right.length && left[length] === right[length]) length++;
+  return length;
+}
+
+/** Maximise the prefix shared with every guide first, then with the remaining branches. */
+export function compareSharedPrefixes(a: number[], b: number[]): number {
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return a[i] - b[i];
+  }
+  return 0;
 }
 
 export const followsSourceCorridor = (codes: string[], prefix: string[]): boolean =>

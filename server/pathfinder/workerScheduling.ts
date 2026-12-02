@@ -13,6 +13,9 @@ export async function nextCalculationItem(c:PoolClient,job:{project_id:string;id
       SELECT id AS cable_id, nullif(upper(btrim(normalize(from_location))), '') AS from_key,
         nullif(upper(btrim(normalize(to_location))), '') AS to_key
       FROM cables WHERE project_id=$1
+    ), fanouts AS (
+      SELECT from_key FROM endpoints WHERE from_key IS NOT NULL AND to_key <> from_key
+      GROUP BY from_key HAVING count(DISTINCT to_key) > 1
     ), source_counts AS (
       SELECT key, count(*) AS cable_count FROM (
         SELECT from_key AS key FROM endpoints WHERE from_key IS NOT NULL
@@ -24,9 +27,10 @@ export async function nextCalculationItem(c:PoolClient,job:{project_id:string;id
     LEFT JOIN endpoints e ON e.cable_id=i.cable_id
     LEFT JOIN source_counts f ON f.key=e.from_key
     LEFT JOIN source_counts t ON t.key=e.to_key
-    CROSS JOIN LATERAL (SELECT coalesce(t.cable_count,0) > coalesce(f.cable_count,0) AS by_to) source
+    LEFT JOIN fanouts outgoing ON outgoing.from_key=e.from_key
+    CROSS JOIN LATERAL (SELECT outgoing.from_key IS NULL AND coalesce(t.cable_count,0) > coalesce(f.cable_count,0) AS by_to) source
     WHERE i.project_id=$1 AND i.job_id=$2 AND i.state='waiting'
-    ORDER BY greatest(f.cable_count,t.cable_count) DESC NULLS LAST,
+    ORDER BY (CASE WHEN source.by_to THEN t.cable_count ELSE f.cable_count END) DESC NULLS LAST,
       CASE WHEN source.by_to THEN e.to_key ELSE e.from_key END,
       CASE WHEN source.by_to THEN e.from_key ELSE e.to_key END,
       i.dependencies#>>'{cableInputs,mto}',i.dependencies#>>'{cablePurposeRouting,purpose}',i.cable_id

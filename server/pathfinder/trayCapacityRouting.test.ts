@@ -86,6 +86,25 @@ beforeEach(() => {
 });
 
 describe('transaction-local tray capacity inputs', () => {
+  it('prices a source bundle before its first route and keeps its guide when another destination is busier', async () => {
+    const f = fixture();
+    Object.assign(f.cables[0], {from_location: 'PANEL', to_location: 'DROP', routing: null});
+    Object.assign(f.cables[1], {from_location: 'panel', to_location: 'HUB', routing: null});
+    Object.assign(f.cables[2], {from_location: 'OTHER', to_location: 'HUB', routing: null});
+    f.cables.push({...f.cables[2], id: id(13), cable_id: 13, from_location: 'THIRD'});
+    bulkMandates(f);
+    const first = (await f.read())!;
+    const placed = first.evaluate(['/T1']).trays[0];
+    expect(first.groupCableIds).toEqual([cableId]);
+    expect(first.parallelPowerTrayOccupancies.find(tray => tray.routeCode === '/T1')!.occupiedPercent)
+      .toBeGreaterThan(placed.occupancyPercent!);
+    Object.assign(f.mandates[0], {item_state: 'complete', item_status: 'calculated'});
+    f.proposals.push({cable_id: cableId, result: {status: 'calculated', route: {routeCodes: ['/T1','/T2']}}});
+    const second = (await f.read(siblingId))!;
+    expect(second.sourceCorridorPlan).toMatchObject({reversed: false, paths: [{kind: 'adopted', codes: ['/T1','/T2']}]});
+    expect(second.evaluate(['/T1']).trays[0].occupancyPercent)
+      .toBe(first.parallelPowerTrayOccupancies.find(tray => tray.routeCode === '/T1')!.occupiedPercent);
+  });
   it('collects both protected branches in the direction away from the most connected location', async () => {
     const f = fixture();
     f.cables[0].from_location = 'consumer';

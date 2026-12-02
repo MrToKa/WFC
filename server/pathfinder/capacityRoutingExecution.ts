@@ -4,7 +4,7 @@ import { engineResponseSchema, isNativeRouteCode, MAX_CAPACITY_SEARCH_ATTEMPTS, 
 import { TRAY_CAPACITY_TOLERANCE_PERCENTAGE_POINTS } from '../../shared/pathfinderTrayCapacity.js';
 import type { EngineInvocation } from './engineSession.js';
 import type { TrayCapacityRoutingContext } from './trayCapacityRouting.js';
-import { fitsSourceCorridor, followsSourceCorridor, physicalRouteCodes, sourceCorridorExclusions, sourceCorridors,
+import { fitsSourceCorridor, followsSourceCorridor, compareSharedPrefixes, sharedPrefixLength, sourceRoutePrefix, sourceCorridorExclusions, sourceCorridors,
   SOURCE_CORRIDOR_LIMITS } from './sourceCorridors.js';
 import { PathFinderError } from './errors.js';
 import type { z } from 'zod';
@@ -87,55 +87,119 @@ export async function executeCapacityRouting(input:{request:EngineInvocation;con
     const plan = context.sourceCorridorPlan;
     if (!plan || !baseline.route?.success || request.operation !== 'calculate'
       || Object.hasOwn(request, 'manualRouteConstraint')) return;
-    const directedCodes = (routeCodes: string[]) => {
-      const codes = physicalRouteCodes(routeCodes);
-      return plan.reversed ? codes.reverse() : codes;
-    };
+    const directedCodes = (routeCodes: string[]) => sourceRoutePrefix(routeCodes, plan.reversed);
     const codes = directedCodes(baseline.route.routeCodes);
     const options = sourceCorridors(plan, codes);
-    if (!options.length) return;
+    if (!codes.length) return;
     const current = options.find(option => followsSourceCorridor(codes, option.prefix));
-    if (current && options.length === 1) return;
-    const largestAdopted = Math.max(...options.map(option => option.adopted));
+    const largestAdopted = Math.max(0, ...options.map(option => option.adopted));
     const fitsCohort = (prefix: string[]) => largestAdopted === 0 && plan.fitsRemainingCohort(prefix);
-    let bestScore = current ? scoreCorridor(assessment, current.adopted, fitsCohort(current.prefix), baseline.route.lengthMeters) : null;
-    if (bestScore && bestScore.adopted > 0 && bestScore.adopted === largestAdopted
-      && options.every(option => option === current || option.adopted < largestAdopted)) return;
+    const optionScore = (capacity: Placement, option: typeof options[number], length: number) => {
+      const score = scoreCorridor(capacity, option.adopted, fitsCohort(option.prefix), length);
+      if (score && !largestAdopted && plan.projectedOccupancy) {
+        score.loads = capacity.trays.map(tray => (option.prefix.includes(tray.routeCode)
+          ? plan.projectedOccupancy!(tray.routeCode) : null) ?? tray.occupancyPercent!).sort((a, b) => b - a);
+      }
+      return score;
+    };
+    let bestScore = current ? optionScore(assessment, current, baseline.route.lengthMeters) : null;
     const { parallelPowerTrayOccupancies: _parallel, ...base } = request;
     let selection: { value: EngineResponse; query: EngineInvocation; capacity: Placement } | undefined;
     const seen = new Set<string>();
-    for (const option of options.sort((a, b) => b.adopted - a.adopted)) {
-      if (option === current || (bestScore && option.adopted < bestScore.adopted)) continue;
-      const avoid = sourceCorridorExclusions(codes, option.prefix, options);
-      if (!avoid.length || option.prefix.some(code => excluded.has(code))) continue;
+    let deadlineReached = false;
+    const trial = async (avoid: string[], penalize?: string) => {
       const exclusions = [...new Set([...excluded, ...avoid])].sort();
-      const key = exclusions.join('');
-      if (exclusions.length > CAPACITY_SEARCH_LIMITS.excludedRouteCodes || seen.has(key)) continue;
+      const key = JSON.stringify([exclusions, penalize]);
+      if (exclusions.length > CAPACITY_SEARCH_LIMITS.excludedRouteCodes || seen.has(key)) return null;
       const remaining = Math.floor(input.request.timeoutMilliseconds - (performance.now() - started));
-      if (remaining < MIN_ENGINE_TIMEOUT_MILLISECONDS || attempts >= CAPACITY_SEARCH_LIMITS.attempts
-        || seen.size >= SOURCE_CORRIDOR_LIMITS.nativeTrials) break;
+      if (deadlineReached || remaining < MIN_ENGINE_TIMEOUT_MILLISECONDS || attempts >= CAPACITY_SEARCH_LIMITS.attempts
+        || seen.size >= SOURCE_CORRIDOR_LIMITS.nativeTrials) return null;
       signal.throwIfAborted();
-      const query = { ...base, requestId: randomUUID(), timeoutMilliseconds: remaining, excludedRouteCodes: exclusions };
-      if (Buffer.byteLength(JSON.stringify(query)) > MAX_ENGINE_INPUT_BYTES) continue;
+      const weights = penalize ? context.routeCostMultipliers.map(row =>
+        row.routeCode === penalize ? { ...row, multiplier: 1000 } : row) : undefined;
+      if (penalize && !weights?.some(row => row.routeCode === penalize)) return null;
+      const query = { ...base, ...(weights ? { routeCostMultipliers: weights } : {}), requestId: randomUUID(), timeoutMilliseconds: remaining, excludedRouteCodes: exclusions };
+      if (Buffer.byteLength(JSON.stringify(query)) > MAX_ENGINE_INPUT_BYTES) return null;
       seen.add(key);
       attempts++;
       let value: EngineResponse;
       try { value = await input.execute(query, signal); }
       catch (cause) {
         signal.throwIfAborted();
-        if (cause instanceof PathFinderError && cause.code === 'ENGINE_DEADLINE') break;
+        if (cause instanceof PathFinderError && cause.code === 'ENGINE_DEADLINE') {
+          deadlineReached = true;
+          return null;
+        }
         throw cause;
       }
       input.validate(value);
-      if (value.status !== 'calculated' || !value.route?.success) continue;
-      const actual = directedCodes(value.route.routeCodes);
+      if (value.status !== 'calculated' || !value.route?.success) return null;
+      // Do not gain a longer shared prefix by skipping a terminal tray and
+      // substituting a longer secondary approach to the equipment.
+      const original = baseline.route!;
+      const tolerance = (base.options as { connectionToleranceMeters?: number } | undefined)?.connectionToleranceMeters ?? 0;
+      if ((value.route.fromRequiresSecondary && value.route.fromDistanceMeters > original.fromDistanceMeters + tolerance)
+        || (value.route.toRequiresSecondary && value.route.toDistanceMeters > original.toDistanceMeters + tolerance)) return null;
+      return { value, query, capacity: context.evaluate(value.route.routeCodes) };
+    };
+    for (const option of options.sort((a, b) => b.adopted - a.adopted)) {
+      if (option === current || (bestScore && option.adopted < bestScore.adopted)) continue;
+      const avoid = sourceCorridorExclusions(codes, option.prefix, options);
+      if (!avoid.length || option.prefix.some(code => excluded.has(code))) continue;
+      const candidate = await trial(avoid);
+      if (!candidate) continue;
+      const { value, capacity } = candidate;
+      const actual = directedCodes(value.route!.routeCodes);
       if (!followsSourceCorridor(actual, option.prefix)) continue;
-      const capacity = context.evaluate(value.route.routeCodes);
-      const score = scoreCorridor(capacity, option.adopted, fitsCohort(option.prefix), value.route.lengthMeters);
+      const score = optionScore(capacity, option, value.route!.lengthMeters);
       if (score && (!bestScore || compareCorridors(score, bestScore) < 0)) {
         bestScore = score;
-        selection = { value, query, capacity };
+        selection = candidate;
       }
+    }
+    // Different destinations can branch without ever meeting on another tray.
+    // Preserve a selected fixed feeder while extending the shared source prefix.
+    let chosen = selection ? directedCodes(selection.value.route!.routeCodes) : codes;
+    const fixed = plan.paths.filter(path => path.kind === 'fixed');
+    const adopted = plan.paths.filter(path => path.kind === 'adopted');
+    const fixedOption = options.find(option => followsSourceCorridor(chosen, option.prefix)
+      && fixed.some(path => followsSourceCorridor(path.codes, option.prefix)));
+    const guides = adopted.length ? adopted : options.length > 1 ? [] : fixed;
+    const profile = (route: string[]) => guides.map(path => sharedPrefixLength(route, path.codes)).sort((a, b) => a - b);
+    let shared = profile(chosen);
+    while (guides.length && seen.size < SOURCE_CORRIDOR_LIMITS.nativeTrials) {
+      const divergences = new Set(guides.flatMap(path => {
+        const at = sharedPrefixLength(chosen, path.codes);
+        return at < chosen.length && at < path.codes.length ? [chosen[at]] : [];
+      }));
+      let improved = false;
+      for (const code of divergences) {
+        // A divergent tray can still be needed later to reach the destination.
+        for (const hard of [true, false]) {
+          const retained = (selection?.query.excludedRouteCodes as string[] | undefined) ?? [];
+          const candidate = await trial(hard ? [...retained, code] : retained, hard ? undefined : code);
+          if (!candidate) continue;
+          const actual = directedCodes(candidate.value.route!.routeCodes);
+          if (fixedOption && !followsSourceCorridor(actual, fixedOption.prefix)) continue;
+          const next = profile(actual);
+          if (compareSharedPrefixes(next, shared) <= 0) continue;
+          const placement = candidate.capacity;
+          if (placement.policyIssue || placement.blockedRouteCodes.length || placement.unavailableRouteCodes.length
+            || !placement.trays.length) continue;
+          // In advisory mode an overfull common exit contributes the same load
+          // to both routes. It must not hide a feasible choice between feeders.
+          const incumbent = selection?.capacity ?? assessment;
+          if (placement.trays.some(tray => !fitsSourceCorridor(tray) && (restricted || tray.occupancyPercent == null
+            || !incumbent.trays.some(other => other.routeCode === tray.routeCode && other.occupancyPercent === tray.occupancyPercent)))) continue;
+          selection = candidate;
+          chosen = actual;
+          shared = next;
+          improved = true;
+          break;
+        }
+        if (improved) break;
+      }
+      if (!improved) break;
     }
     if (!selection) return;
     response = selection.value;
