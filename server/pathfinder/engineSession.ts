@@ -49,6 +49,7 @@ export const engineSessionPolicy = Object.freeze({
   startupMilliseconds: 5000,
   rssBytes: 512 * 1024 * 1024,
   rssIntervalMilliseconds: 100,
+  supervisorExitMilliseconds: 1000,
   joinMilliseconds: 10000,
 });
 export function assertEngineSessionIdleMilliseconds(actual: unknown, expected: number = engineSessionPolicy.idleMilliseconds): void {
@@ -337,7 +338,20 @@ export function createSessionEngineExecutor(
         ended = false;
       try {
         const reaped = (async () => {
-          if (!current.exited) await dependencies.kill(current.child);
+          if (!current.exited) {
+            // EOF interrupts an active request and lets the supervisor reap its
+            // worker. Killing both together can orphan the worker under PID 1.
+            current.child.stdin.end();
+            let grace: NodeJS.Timeout | undefined;
+            try {
+              await Promise.race([current.closed.promise, new Promise<void>((resolve) => {
+                grace = timer(resolve, engineSessionPolicy.supervisorExitMilliseconds);
+              })]);
+            } finally {
+              clearTimeout(grace);
+            }
+            if (!current.exited) await dependencies.kill(current.child);
+          }
           await current.closed.promise;
           while (!ended && !(await dependencies.groupGone(current.pid)))
             await new Promise<void>((resolve) => setTimeout(resolve, 20));

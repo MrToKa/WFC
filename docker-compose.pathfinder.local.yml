@@ -1,5 +1,6 @@
 ﻿services:
   api:
+    init: true
     build:
       dockerfile: docker/pathfinder.Dockerfile
       target: api-runtime

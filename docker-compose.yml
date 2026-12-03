@@ -69,6 +69,7 @@ services:
       - wfc-internal
 
   api:
+    init: true
     build:
       context: .
       dockerfile: Dockerfile

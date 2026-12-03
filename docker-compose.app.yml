@@ -31,6 +31,7 @@ services:
     networks: [application]
 
   backend:
+    init: true
     image: wfc/backend:local
     build:
       context: .

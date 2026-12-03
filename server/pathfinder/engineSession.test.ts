@@ -67,6 +67,7 @@ type Setup = {
   reply?: (child: Fake, input: Record<string, unknown>, ordinal: number) => void;
   rss?: () => Promise<number>;
   reap?: boolean;
+  ignoreEof?: boolean;
   hash?: () => Promise<string>;
   groupGone?: () => Promise<boolean>;
 };
@@ -86,6 +87,13 @@ function setup(options: Setup = {}) {
       child.requests = [];
       children.push(child);
       child.stdin = new Writable({
+        final(callback) {
+          if (!options.ignoreEof && options.reap !== false && !child.dead) {
+            child.dead = true;
+            child.emit('close', 0, null);
+          }
+          callback();
+        },
         write(chunk: Buffer, _encoding, callback) {
           const size = chunk.readUInt32BE(),
             input = JSON.parse(chunk.subarray(4).toString()) as Record<string, unknown>;
@@ -392,7 +400,8 @@ describe('private bounded session transport', () => {
     expect(children).toHaveLength(2);
   });
   it('rotates after 64 dispatches and before remaining lifetime cannot cover a request', async () => {
-    const { client, children } = setup();
+    const { client, children, dependencies } = setup();
+    const forceKill = vi.spyOn(dependencies, 'kill');
     for (let n = 0; n < 64; n++) await client.execute(request(), new AbortController().signal);
     expect(children).toHaveLength(1);
     expect(children[0].dead).toBe(true);
@@ -402,6 +411,20 @@ describe('private bounded session transport', () => {
     vi.setSystemTime(Date.now() + engineSessionPolicy.lifetimeMilliseconds);
     await client.execute(request(), new AbortController().signal);
     expect(children).toHaveLength(3);
+    expect(forceKill).not.toHaveBeenCalled();
+  });
+  it('forces a stuck supervisor to stop after the EOF grace period', async () => {
+    vi.useFakeTimers();
+    const { client, children, dependencies } = setup({ ignoreEof: true });
+    const forceKill = vi.spyOn(dependencies, 'kill');
+    await client.execute(request(), new AbortController().signal);
+    const closing = client.close();
+    await vi.advanceTimersByTimeAsync(engineSessionPolicy.supervisorExitMilliseconds - 1);
+    expect(children[0].stdin.writableEnded).toBe(true);
+    expect(forceKill).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await closing;
+    expect(forceKill).toHaveBeenCalledOnce();
   });
   it('retires an idle lane', async () => {
     vi.useFakeTimers();
@@ -469,7 +492,7 @@ describe('private bounded session transport', () => {
     expect(children).toHaveLength(1);
   });
   it.each(['kill','groupGone'] as const)('normalizes an unknown %s join failure before any replacement can start', async phase => {
-    const h=setup({reply:(child,input,ordinal)=>{
+    const h=setup({ignoreEof:phase==='kill',reply:(child,input,ordinal)=>{
       if(phase==='groupGone'){
         const response=answer(input,ordinal);response.session.retireAfterResponse=true;
         child.stdout.write(frame(response));child.dead=true;child.emit('close',0,null);
@@ -567,14 +590,21 @@ describe('private bounded session transport', () => {
   it('observes later over-budget RSS and discards the interrupted lane', async () => {
     vi.useFakeTimers();
     let reads = 0;
-    const { client, children } = setup({
-      rss: async () => (++reads === 1 ? 1024 : engineSessionPolicy.rssBytes + 1),
-      reply: () => undefined,
+    const { client, children, dependencies } = setup({
+      rss: async () => (++reads === 2 ? engineSessionPolicy.rssBytes + 1 : 1024),
+      reply: (child, input, ordinal) => {
+        if (reads > 2) child.stdout.write(frame(answer(input, ordinal)));
+      },
     });
+    const forceKill = vi.spyOn(dependencies, 'kill');
     const outcome = client.execute(request(), new AbortController().signal).catch((e) => e);
     await vi.advanceTimersByTimeAsync(101);
     expect(await outcome).toMatchObject({ code: 'ENGINE_SESSION_RSS_LIMIT' });
     expect(children[0].dead).toBe(true);
+    await client.execute(request(), new AbortController().signal);
+    expect(children).toHaveLength(2);
+    expect(children.map(child => child.requests.length)).toEqual([1, 1]);
+    expect(forceKill).not.toHaveBeenCalled();
   });
   it('bounds cumulative stderr across requests', async () => {
     const { client, children } = setup();

@@ -354,7 +354,8 @@ foreach ($container in $containers) {
     if ($name -eq 'project-assistant') { $service.command = @($container.Config.Cmd) }
     if ($container.Config.StopSignal) { $service.stop_signal = $container.Config.StopSignal }
     if ($container.Config.StopTimeout) { $service.stop_grace_period = "$($container.Config.StopTimeout)s" }
-    if ($container.HostConfig.Init) { $service.init = $true }
+    if ($container.HostConfig.Init -or $name -eq 'api') { $service.init = $true }
+    if ($name -eq 'api' -and -not $container.HostConfig.Init) { $alreadyCurrent = $false }
     if ($container.HostConfig.ReadonlyRootfs) { $service.read_only = $true }
     $tmpfs = @($container.HostConfig.Tmpfs.PSObject.Properties | ForEach-Object {
         if ($_.Name) {
