@@ -56,6 +56,20 @@ internal static partial class TestProgram
         }
         var session = new global::SessionExecutionContext(); session.Prepare(cacheRoot, input, null, CancellationToken.None);
         Check("compact-planning-context-has-current-reuse", session.TryReusePlanning(cacheRoot, digest, Corpus.Project, Corpus.Model, null, CancellationToken.None, out _));
+        session.CheckedSegments.Search((_, _, _) => new(AddinRibbon.Routing.RouteCollisionStatus.Clear, null, "physical", 1),
+            new(1, 0, 0), new(2, 0, 0), new(0, 0, 0), new(3, 0, 0), default);
+        session.SelectPlanningSource(cacheRoot, digest, null, default);
+        Check("identical fitted geometry and rules retain the interior segment", session.CheckedSegments.Count == 1);
+        session.SelectPlanningSource(cacheRoot, digest, new ModelBuildRules { ExcludedObjectIds = ["segment-1"] }, default);
+        Check("changed preparation rules discard the same segment", session.CheckedSegments.Count == 0);
+        session.Prepare(cacheRoot, input, null, default);
+        using (session.BeginGraphPreparation(cacheRoot, disk.Prepared.Key, Guid.NewGuid().ToString(), 0, default))
+            session.CheckedSegments.Search((_, _, _) => new(AddinRibbon.Routing.RouteCollisionStatus.Clear, null, "physical", 1),
+                new(1, 0, 0), new(2, 0, 0), new(0, 0, 0), new(3, 0, 0), default);
+        using (session.BeginGraphPreparation(cacheRoot, disk.Prepared.Key, Guid.NewGuid().ToString(), 0, default))
+            Check("same merged CAD geometry retains its checked segments", session.CheckedSegments.Count == 1);
+        using (session.BeginGraphPreparation(cacheRoot, new string('b', 64), Guid.NewGuid().ToString(), 0, default))
+            Check("changed merged CAD geometry invalidates segments even with identical source bytes", session.CheckedSegments.Count == 0);
         session.SelectPlanningSource(cacheRoot, new string('0', 64), null, CancellationToken.None);
         Check("changed-expected-source-only-evicts-never-authorizes", !session.TryReusePlanning(cacheRoot, digest, Corpus.Project, Corpus.Model, null, CancellationToken.None, out _));
         var otherLimits = new FittedModelCache(Path.Combine(work, "other-limits"), new ModelLimits { MaximumObjects = 1_000_001 });

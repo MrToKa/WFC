@@ -161,6 +161,20 @@ internal static partial class Program
             Refused(await session.Query(Protected(baseline, wall.Context)));
             Successful(await session.Query(Protected(baseline, opening.Context)), opening.Context, opening); await session.Finish();
         });
+        await Check("session search reuse preserves full route, obstacle attribution, direct decision and output counters", async () => {
+            using var session = await Session.Start(runner, root);
+            foreach (var request in new[] { Protected(baseline, opening.Context), Protected(baseline, opening.Context),
+                Protected(baseline, wall.Context), Protected(baseline, wall.Context), Protected(baseline, opening.Context) }) {
+                request["reverse"] = true;
+                request["directSecondaryPolicy"] = "nearest-eligible-tray-or.v1";
+                var cold = JsonNode.Parse((await OneShot(runner, root, request)).GetRawText())!.AsObject();
+                var warm = JsonNode.Parse((await session.Query(request)).GetRawText())!.AsObject();
+                // This flag describes how the fitted geometry was obtained, independently of any segment check.
+                cold["prepared"]?.AsObject().Remove("loadedFromDisk"); warm["prepared"]?.AsObject().Remove("loadedFromDisk");
+                Need(JsonNode.DeepEquals(cold, warm), "One-shot and session routing outputs diverged.");
+            }
+            await session.Finish();
+        });
         await Check("warm session authenticates capture bytes before reusing mixed qualification", async () => {
             var stored = Store(root, Ring()); using var session = await Session.Start(runner, root);
             Successful(await session.Query(Protected(baseline, stored.Context)), stored.Context, stored);

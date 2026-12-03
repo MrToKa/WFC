@@ -71,6 +71,7 @@ internal sealed class GraphPreparationLease : IDisposable
     private readonly CancellationToken token;
     private readonly Stopwatch clock = Stopwatch.StartNew();
     private bool disposed;
+    internal SessionCheckedSegments? CheckedSegments { get; set; }
 
     internal GraphPreparationLease(GraphPreparationCache cache, GraphPreparationStore? store, GraphPreparationRequest request,
         string identity, string requestId, double preparationMilliseconds, double restoreMilliseconds, string restore,
@@ -113,7 +114,7 @@ internal sealed class GraphPreparationLease : IDisposable
         {
             request.Dispose();
             GraphPreparationTrace.Observe(requestId, preparationMilliseconds, restoreMilliseconds, calculationMilliseconds,
-                publicationMilliseconds, restore, publication, request.Diagnostics);
+                publicationMilliseconds, restore, publication, request.Diagnostics, CheckedSegments);
         }
     }
 }

@@ -34,6 +34,7 @@ internal static partial class Program
                 : observation.Status == MixedBarrierSegmentStatus.Blocked ? RouteCollisionStatus.Blocked : RouteCollisionStatus.Indeterminate,
                 observation.Witness?.ComponentId, observation.Reason, observation.Work);
         };
+        if (!bypass && session is not null) oracle = session.CheckedSegments.Bind(oracle, terminalFrom, terminalTo);
         var routing = context.Value.GetProperty("profile").GetProperty("routing");
         var limits = new ConstrainedRoutingLimits
         {

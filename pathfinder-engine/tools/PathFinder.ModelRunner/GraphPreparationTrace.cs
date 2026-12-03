@@ -10,7 +10,7 @@ internal static class GraphPreparationTrace
     private static int rows;
     internal static void Observe(string requestId, double preparationMilliseconds, double restoreMilliseconds,
         double calculationMilliseconds, double publicationMilliseconds, string restore, string publication,
-        GraphPreparationDiagnostics diagnostics)
+        GraphPreparationDiagnostics diagnostics, SessionCheckedSegments? checkedSegments)
     {
         if (Environment.GetEnvironmentVariable("PF_ENGINE_GRAPH_DIAGNOSTICS") != "1" || !Monitor.TryEnter(Gate)) return;
         try
@@ -26,7 +26,8 @@ internal static class GraphPreparationTrace
             {
                 schemaVersion = "wfc.pf.graph-phases.v1", requestId, processId = Environment.ProcessId,
                 preparationMilliseconds, restoreMilliseconds, calculationMilliseconds, publicationMilliseconds,
-                restore, publication, diagnostics
+                restore, publication, diagnostics, checkedSegmentHits = checkedSegments?.Hits ?? 0,
+                checkedSegmentMisses = checkedSegments?.Misses ?? 0
             });
             using var output = new FileStream(path, FileMode.OpenOrCreate, FileAccess.Write, FileShare.Read);
             if (output.Length + row.Length + 1 > MaximumBytes) return;

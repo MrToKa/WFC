@@ -29,6 +29,24 @@ namespace AddinRibbon.Routing
 
     public delegate RouteCollisionObservation RouteCollisionQuery(RoutePoint from, RoutePoint to, CancellationToken cancellationToken);
 
+    /// <summary>A registered search callback may reuse a checked segment. The delegate
+    /// itself remains the independent oracle used for every fresh or final query.</summary>
+    public sealed class SearchCollisionOracle
+    {
+        private readonly RouteCollisionQuery fresh, search, bound;
+        private SearchCollisionOracle(RouteCollisionQuery fresh, RouteCollisionQuery search)
+        { this.fresh = fresh; this.search = search; bound = Check; }
+        private RouteCollisionObservation Check(RoutePoint from, RoutePoint to, CancellationToken token)
+        { return fresh(from, to, token); }
+        public static RouteCollisionQuery Bind(RouteCollisionQuery fresh, RouteCollisionQuery search)
+        { return new SearchCollisionOracle(fresh, search).bound; }
+        internal static RouteCollisionQuery ForSearch(RouteCollisionQuery oracle)
+        {
+            var registered = oracle?.Target as SearchCollisionOracle;
+            return registered != null && ReferenceEquals(oracle, registered.bound) ? registered.search : oracle;
+        }
+    }
+
     /// <summary>One actual ordered final-polyline query. Search diagnostics and
     /// aggregate counters are deliberately separate from this immutable evidence.</summary>
     public sealed class FinalRouteCollisionObservation
@@ -208,7 +226,7 @@ namespace AddinRibbon.Routing
                 // Final route and standalone connector checks always use FreshQuery.
                 return status == RouteCollisionStatus.Clear ? reusedClear : reusedBlocked;
             }
-            var result = InvokeOracle(oracle, from, to);
+            var result = InvokeOracle(SearchCollisionOracle.ForSearch(oracle), from, to);
             if ((result.Status == RouteCollisionStatus.Clear || result.Status == RouteCollisionStatus.Blocked)
                 && (searchSegments == null || searchSegments.Count < Math.Min(Limits.MaxCollisionQueries, 100000)))
             {
