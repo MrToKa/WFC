@@ -2,53 +2,56 @@ import type { PoolClient } from 'pg';
 import {mapCableRow,type CableWithTypeRow,type PublicCable} from '../models/cable.js';
 import { executionRoutingReasons } from '../../shared/cableRoutingControl.js';
 import { normalizeLocation } from './matching.js';
+import { readBundleEndpoints, readBundleEndpointVersion, type BundleEndpoint } from './bundleEndpointRows.js';
+import type { CapacityCatalog } from './capacityCatalog.js';
 
 export type BundleRoute = { kind:'free' } | { kind:'required'; routeCodes:string[] } | { kind:'conflict' };
-type Pair = {key:string; reverse:boolean};
-type Endpoint = {normalized_alias:string;location_id:string;object_key:string|null};
+type Pair = Readonly<{key:string; reverse:boolean}>;
+type Endpoint = BundleEndpoint;
+type CableGrouping = Pick<PublicCable, 'id' | 'mto' | 'purpose' | 'fromLocation' | 'toLocation'>;
+type Aliases = Map<string, Endpoint | null>;
+type BundleIndex = { pairs: ReadonlyMap<string, Pair>; positions: ReadonlyMap<string, readonly number[]> };
+type GroupSnapshot = { projectId: string; cables: CableGrouping[]; names: string[]; aliases: Aliases; index: BundleIndex; version: string | null };
+export type BundlePairCache = { current?: GroupSnapshot };
+export const createBundlePairCache = (): BundlePairCache => ({});
+export type BundlePlanCache = { catalog: CapacityCatalog; pairs: BundlePairCache };
+// Retain a single bounded project snapshot per owner. The database can still
+// route larger projects via the ordinary uncached path.
+const MAX_CACHE_ROWS = 10000;
+const MAX_CACHE_CHARACTERS = 2 * 1024 * 1024;
+function sameGrouping(left: CableGrouping, right: CableGrouping) {
+  return left.id === right.id && left.fromLocation === right.fromLocation && left.toLocation === right.toLocation
+    && left.mto === right.mto && left.purpose === right.purpose;
+}
+function sameAliases(left: Aliases, right: Aliases) {
+  if (left.size !== right.size) return false;
+  for (const [name, row] of left) {
+    const other = right.get(name);
+    if (other === undefined || row?.location_id !== other?.location_id || row?.object_key !== other?.object_key) return false;
+  }
+  return true;
+}
 type StoredRoute = {cable_id:string;automatic_from_job:boolean;execution_locked:boolean;manual_protected:boolean;
   execution_routing:string|null;manual_routing:string|null;automatic_routing:string|null;job_routing:string|null};
 
 // Equipment identity is scoped to the current model and preparation. A fixed-world
 // point alone has no equipment identity; a confirmed model selection may supply one.
-export async function readBundlePairs(client:PoolClient,projectId:string,cables:PublicCable[]):Promise<Map<string,Pair>> {
-  const names=[...new Set(cables.flatMap(c=>[c.fromLocation,c.toLocation]).filter((name):name is string=>!!name).map(normalizeLocation))];
-  const {rows}=await client.query<Endpoint>(`/* endpoint-bundle:endpoints */
-    WITH heads AS MATERIALIZED (
-      SELECT r.id,r.location_id,r.model_version_id,r.aggregate_id,r.record,r.object_revision_id,r.record_sha256
-      FROM pf_endpoint_binding_heads h JOIN pf_endpoint_binding_revisions r
-        ON (r.project_id,r.location_id,r.id,r.binding_revision)=(h.project_id,h.location_id,h.binding_id,h.binding_revision)
-      JOIN pf_locations l ON (l.project_id,l.id)=(r.project_id,r.location_id)
-      JOIN project_model_selections s ON s.project_id=r.project_id AND s.active_model_version_id=r.model_version_id
-      JOIN model_versions m ON (m.project_id,m.id)=(r.project_id,r.model_version_id) AND m.state='ready' AND m.health='healthy'
-      JOIN pf_project_preparations prep ON (prep.project_id,prep.current_aggregate_id)=(r.project_id,r.aggregate_id)
-        AND prep.current_artifact_id::text=r.record->>'artifactId'
-      WHERE h.project_id=$1 AND r.record->>'status'='confirmed' AND r.record->>'locationRevision'=l.revision::text
-        AND r.record->>'contentSha256'=r.record_sha256 AND r.record->>'id'=r.id::text
-    ), selections AS (
-      SELECT DISTINCT ON (h.id) h.id,
-        CASE WHEN c.request#>>'{command,selection,mode}'='fixed-world' AND h.record->>'mode'='fixed-world'
-               AND c.request#>'{command,selection,pointProjectMetres}'=h.record->'pointProjectMetres'
-               THEN c.request#>>'{command,selection,displaySdkObjectId}'
-             WHEN c.request#>>'{command,selection,mode}'='object-derived' AND h.record->>'mode'='object-derived'
-               THEN c.request#>>'{command,selection,sdkObjectId}' END AS sdk
-      FROM pf_endpoint_binding_commands c JOIN heads h ON c.receipt#>>'{receipt,binding,binding,id}'=h.id::text
-      WHERE c.project_id=$1 AND c.kind='confirm' AND c.request->>'schemaVersion'='wfc.pf.cable-endpoint-command-owner.v1'
-        AND c.receipt->>'status'='saved' AND c.receipt#>>'{receipt,locationId}'=h.location_id::text
-        AND c.receipt#>>'{receipt,binding,binding,contentSha256}'=h.record_sha256
-        AND c.request#>>'{command,expectedCurrent,modelVersionId}'=h.model_version_id::text
-        AND c.request#>>'{command,expectedCurrent,aggregateId}'=h.aggregate_id::text
-      ORDER BY h.id,c.created_at DESC,c.actor_id DESC,c.idempotency_key DESC
-    )
-    SELECT a.normalized_alias,a.location_id,CASE
-      WHEN coalesce(p.sdk,h.record#>>'{autoMatchEvidence,sdkObjectId}') ~ '^[1-9][0-9]{0,9}$'
-        THEN concat(h.model_version_id,':',h.aggregate_id,':sdk:',coalesce(p.sdk,h.record#>>'{autoMatchEvidence,sdkObjectId}'))
-      WHEN h.object_revision_id IS NOT NULL AND h.record->>'mode'='object-derived'
-        THEN concat(h.model_version_id,':',h.aggregate_id,':object:',h.object_revision_id) END AS object_key
-    FROM pf_location_aliases a LEFT JOIN heads h ON h.location_id=a.location_id LEFT JOIN selections p ON p.id=h.id
-    WHERE a.project_id=$1 AND a.normalized_alias=ANY($2::text[])`,[projectId,names]);
+export async function readBundleIndex(client: PoolClient, projectId: string, cables: PublicCable[], cache?: BundlePairCache): Promise<BundleIndex> {
+  const previous = cache?.current;
+  const sameCables = previous?.projectId === projectId && previous.cables.length === cables.length
+    && cables.every((cable, i) => sameGrouping(cable, previous.cables[i]));
+  const names = sameCables ? previous.names : [...new Set(cables.flatMap(c => [c.fromLocation, c.toLocation])
+    .filter((name): name is string => !!name).map(normalizeLocation))];
+  if (sameCables && previous.version && await readBundleEndpointVersion(client,projectId) === previous.version) {
+    return previous.index;
+  }
+  const {rows,version} = await readBundleEndpoints(client,projectId,names,!!cache && cables.length <= MAX_CACHE_ROWS);
   const aliases=new Map<string,Endpoint|null>();
   for(const row of rows) aliases.set(row.normalized_alias,aliases.has(row.normalized_alias)?null:row);
+  if (sameCables && sameAliases(aliases, previous.aliases)) {
+    if (cache) cache.current = {...previous,version};
+    return previous.index;
+  }
   const endpoint=(name:string|null)=>{
     if(!name) return null;
     const key=normalizeLocation(name),row=aliases.get(key);
@@ -56,8 +59,8 @@ export async function readBundlePairs(client:PoolClient,projectId:string,cables:
     const location=row?'location:'+row.location_id:'tag:'+key;
     return {physical:row?.object_key?'model:'+row.object_key:location,location};
   };
-  const pairs=new Map<string,Pair>();
-  for(const cable of cables){
+  const pairs = new Map<string, Pair>(), positions = new Map<string, number[]>();
+  for (const [position, cable] of cables.entries()) {
     const start=endpoint(cable.fromLocation),end=endpoint(cable.toLocation);
     if(!start||!end||cable.mto==='MV') continue;
     const purpose=cable.purpose?.trim()??'';
@@ -67,9 +70,33 @@ export async function readBundlePairs(client:PoolClient,projectId:string,cables:
     // other possible loop on that item. Keep the actual pair in that case.
     const sameObject=start.physical===end.physical,from=sameObject?start.location:start.physical,to=sameObject?end.location:end.physical;
     const reverse=from>to;
-    pairs.set(cable.id,{key:JSON.stringify([nativeClass,purpose,reverse?to:from,reverse?from:to]),reverse});
+    const key = JSON.stringify([nativeClass, purpose, reverse ? to : from, reverse ? from : to]);
+    pairs.set(cable.id, {key, reverse});
+    const members = positions.get(key);
+    if (members) members.push(position);
+    else positions.set(key, [position]);
   }
-  return pairs;
+  const index = {pairs, positions};
+  if (cache) {
+    cache.current = undefined;
+    if (cables.length <= MAX_CACHE_ROWS && rows.length <= MAX_CACHE_ROWS) {
+      let characters = 0;
+      for (const row of rows) characters += row.normalized_alias.length + row.location_id.length + (row.object_key?.length ?? 0);
+      for (const c of cables) {
+        characters += c.id.length + (c.fromLocation?.length ?? 0) + (c.toLocation?.length ?? 0)
+          + (c.purpose?.length ?? 0) + (pairs.get(c.id)?.key.length ?? 0);
+      }
+      if (characters <= MAX_CACHE_CHARACTERS) {
+        cache.current = {projectId, names, aliases, index, version,
+          cables: cables.map(({id,mto,purpose,fromLocation,toLocation}) => ({id,mto,purpose,fromLocation,toLocation}))};
+      }
+    }
+  }
+  return index;
+}
+
+export async function readBundlePairs(client: PoolClient, projectId: string, cables: PublicCable[], cache?: BundlePairCache): Promise<ReadonlyMap<string,Pair>> {
+  return (await readBundleIndex(client, projectId, cables, cache)).pairs;
 }
 
 export function bundleCodes(input:string|string[]):string[]|null {
@@ -81,7 +108,7 @@ export function bundleCodes(input:string|string[]):string[]|null {
 }
 
 export async function readBundleRoute(client:PoolClient,projectId:string,jobId:string,cableId:string,
-  group:PublicCable[],pairs:Map<string,Pair>):Promise<BundleRoute> {
+  group:PublicCable[],pairs:ReadonlyMap<string,Pair>):Promise<BundleRoute> {
   const target=pairs.get(cableId);
   if(!target||group.length<2)return {kind:'free'};
   const {rows}=await client.query<StoredRoute>(`/* endpoint-bundle:routes */ SELECT c.id AS cable_id,
@@ -138,16 +165,18 @@ export async function readBundleRoute(client:PoolClient,projectId:string,jobId:s
 
 /** Individual cable commits can never move a whole established bundle
  * atomically. A singleton job and a batch therefore use the same consensus. */
-export async function readEndpointBundlePlan(client:PoolClient,input:{projectId:string;jobId:string;cableId:string}):
+export async function readEndpointBundlePlan(client:PoolClient,input:{projectId:string;jobId:string;cableId:string},cache?:BundlePlanCache):
   Promise<{bundleRoute:BundleRoute;groupCableIds:string[]}> {
   const {projectId,jobId,cableId}=input;
-  const {rows}=await client.query<CableWithTypeRow>(`/* endpoint-bundle:cables */ SELECT c.*,ct.name AS type_name,
+  const current=cache ? await cache.catalog.read(client,projectId) : undefined;
+  const rows=current?.cableRows ?? (await client.query<CableWithTypeRow>(`/* endpoint-bundle:cables */ SELECT c.*,ct.name AS type_name,
     ct.purpose AS type_purpose,ct.diameter_mm AS type_diameter_mm,ct.weight_kg_per_m AS type_weight_kg_per_m
     FROM cables c JOIN cable_types ct ON (ct.project_id,ct.id)=(c.project_id,c.cable_type_id)
-    WHERE c.project_id=$1 ORDER BY c.cable_id,c.id LIMIT 100001`,[projectId]);
+    WHERE c.project_id=$1 ORDER BY c.cable_id,c.id LIMIT 100001`,[projectId])).rows;
   if(rows.length>100000)return {bundleRoute:{kind:'conflict'},groupCableIds:[cableId]};
-  const cables=rows.map(mapCableRow),pairs=await readBundlePairs(client,projectId,cables),key=pairs.get(cableId)?.key;
+  const cables=current?.cables ?? rows.map(mapCableRow);
+  const {pairs,positions}=await readBundleIndex(client,projectId,cables,cache?.pairs),key=pairs.get(cableId)?.key;
   if(!key)return {bundleRoute:{kind:'free'},groupCableIds:[cableId]};
-  const group=cables.filter(c=>pairs.get(c.id)?.key===key);
+  const group=positions.get(key)!.map(index=>cables[index]);
   return {bundleRoute:await readBundleRoute(client,projectId,jobId,cableId,group,pairs),groupCableIds:group.map(c=>c.id)};
 }

@@ -223,6 +223,9 @@ describe('exact same-endpoint computation reuse across actual one-item worker sl
     expect(f.engine.execute).toHaveBeenCalledTimes(2);
     expect(f.proposals.map(value => value.cableId)).toEqual([f.items[0].cable_id, f.items[2].cable_id, f.items[1].cable_id]);
     expect(f.proposals.map(value => value.result.trayCapacity.groupCableCount)).toEqual([2, 2, 1]);
+    const batchCaches = seams.capacity.mock.calls.map(call => call[2]);
+    expect(batchCaches[0]?.catalog).toBeDefined();
+    expect(new Set(batchCaches).size).toBe(1);
     expect(f.proposals[0].result.requestId).toBe(f.proposals[1].result.requestId);
     expect(f.assessedCables).toContain(f.items[0].cable_id);
     expect(f.assessedCables).not.toContain(f.items[2].cable_id);

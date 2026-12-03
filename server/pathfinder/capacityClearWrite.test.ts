@@ -32,7 +32,7 @@ function positiveFixture(){
 describe('current positive automatic-pair capacity fence',()=>{
   it('checks the actual complete route and exact job under the transaction at the configured tolerance',async()=>{
     const f=positiveFixture();expect(await readCurrentPositiveCapacity(f.client,f.input)).toBe(true);
-    expect(readTrayCapacityRouting).toHaveBeenCalledWith(f.client,{projectId:f.dependencies.projectId,cableId:f.dependencies.cableId,jobId:f.input.jobId,bundleRouting:false});
+    expect(readTrayCapacityRouting).toHaveBeenCalledWith(f.client,{projectId:f.dependencies.projectId,cableId:f.dependencies.cableId,jobId:f.input.jobId,bundleRouting:false},undefined);
     expect(f.evaluate).toHaveBeenCalledWith(f.result.route!.routeCodes);
   });
   it.each(['blocked list','blocked assessment'] as const)('refuses newly overfilled placement from %s',async kind=>{
@@ -106,7 +106,7 @@ describe('audited capacity no-path withdrawal',()=>{
     vi.mocked(readTrayCapacityRouting).mockResolvedValue({evaluate} as never);
     const evidence=await readCurrentCapacityClearEvidence(client,{dependencies:f.dependencies,result:f.result,jobId:'b7700000-0000-4000-8000-000000000004'});
     expect(evidence).toEqual(f.evidence);expect(evaluate).toHaveBeenCalledWith(['/A']);
-    expect(readTrayCapacityRouting).toHaveBeenCalledWith(client,{projectId:f.dependencies.projectId,cableId:f.dependencies.cableId,jobId:'b7700000-0000-4000-8000-000000000004',bundleRouting:false});
+    expect(readTrayCapacityRouting).toHaveBeenCalledWith(client,{projectId:f.dependencies.projectId,cableId:f.dependencies.cableId,jobId:'b7700000-0000-4000-8000-000000000004',bundleRouting:false},undefined);
     evaluate.mockReturnValue({...f.evidence.verifiedExclusions,occupancySha256:'e'.repeat(64)});
     expect(await readCurrentCapacityClearEvidence(client,{dependencies:f.dependencies,result:f.result,jobId:'b7700000-0000-4000-8000-000000000004'})).toBeNull();
   });

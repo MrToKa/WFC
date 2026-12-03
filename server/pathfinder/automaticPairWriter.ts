@@ -1,5 +1,6 @@
 import { routeObstacleRemarks, clearRouteObstacleRemarks } from './obstacleRemarks.js';
 import { requireCurrentBundleRoute } from './bundleWriteFence.js';
+import { createCapacityBatchCache } from './capacityBatchCache.js';
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { AUTOMATIC_PAIR_LIMITS, automaticPairHistorySchema, automaticPairProvenanceSchema, automaticPairCapacityClearProvenanceSchema, automaticPairWriteRequestSchema,
@@ -40,6 +41,7 @@ export type AutomaticPairWriterAdapters = { collect?: typeof collectDependencies
   verifiedCurrent?: (client: PoolClient, dependencies: BarrierDependencySnapshot, result: unknown, signal?: AbortSignal) => Promise<VerifiedSameEndpointCurrent | null> };
 /** A separate exact-result writer. Calculation-only workers never gain writes merely by publishing AutoLength. */
 export function createAutomaticPairWriter(pool: Pool, adapters: AutomaticPairWriterAdapters = {}) {
+  let batch: {projectId:string;jobId:string;cache:ReturnType<typeof createCapacityBatchCache>}|undefined;
   const collect = adapters.collect ?? collectDependenciesForVersion, barrierFence = adapters.barrierFence ?? requireCurrentBarrierWriteScope,
     sealResult = adapters.seal ?? verifyRevisionResultForProposal, proof = adapters.proof ?? readAutomaticPairReceiptProof,
     mandateFence = adapters.mandateFence ?? requireCurrentAutomaticPairMandate, ownership = adapters.ownership ?? readAutomaticPairOwnership;
@@ -126,11 +128,18 @@ export function createAutomaticPairWriter(pool: Pool, adapters: AutomaticPairWri
       if (!applicable.applicable) return fail('PROPOSAL_NOT_APPLICABLE');
       const verified=capacityClear ? null : readVerifiedSameEndpointCurrent(await adapters.verifiedCurrent?.(client,dependencies,p.result,signal));
       let capacityEvidence: CapacityClearEvidence | null = null;
-      const currentCapacity = () => (adapters.capacityEvidence ?? readCurrentCapacityClearEvidence)(client,
-        { dependencies, result: p.result, jobId: m.jobId }, signal);
+      let cache: ReturnType<typeof createCapacityBatchCache>|undefined;
+      if(m.source.kind==='explicit-job' && m.source.bulkSubmission) {
+        if(batch?.projectId!==m.projectId || batch.jobId!==m.jobId)
+          batch={projectId:m.projectId,jobId:m.jobId,cache:createCapacityBatchCache()};
+        cache=batch.cache;
+      }
+      const capacityInput={dependencies,result:p.result,jobId:m.jobId};
+      const currentCapacity = () => adapters.capacityEvidence ? adapters.capacityEvidence(client,capacityInput,signal)
+        : readCurrentCapacityClearEvidence(client,capacityInput,signal,cache);
       const positiveRestricted = !capacityClear && dependencies.settings.trayCapacity?.enabled === true;
-      const currentPositiveCapacity = () => (adapters.currentPositiveCapacity ?? readCurrentPositiveCapacity)(client,
-        { dependencies, result: p.result, jobId: m.jobId }, signal);
+      const currentPositiveCapacity = () => adapters.currentPositiveCapacity ? adapters.currentPositiveCapacity(client,capacityInput,signal)
+        : readCurrentPositiveCapacity(client,capacityInput,signal,cache);
       const currentScope=async()=>{
         if (capacityEvidence && !sameAutomaticPairValue(await currentCapacity(), capacityEvidence)) return fail('AUTOMATIC_PAIR_CAPACITY_CHANGED');
         if (positiveRestricted && !await currentPositiveCapacity()) return fail('AUTOMATIC_PAIR_CAPACITY_CHANGED');
@@ -148,7 +157,7 @@ export function createAutomaticPairWriter(pool: Pool, adapters: AutomaticPairWri
         return { status: 'review-required', receiptId: null, code: 'AUTOMATIC_PAIR_BASELINE_CHANGED' };
       const owned = await ownership(client, { projectId: m.projectId, cableId: m.cableId, currentSnapshot: before }, () => signal?.throwIfAborted());
       if (owned.kind === 'review-required' || !sameAutomaticPairValue(owned, m.ownership)) return { status: 'review-required', receiptId: null, code: 'AUTOMATIC_PAIR_OWNERSHIP_CHANGED' };
-      if(dependencies.settings.endpointBundling) await requireCurrentBundleRoute(client,m.projectId,m.jobId,m.cableId,result);
+      if(dependencies.settings.endpointBundling) await requireCurrentBundleRoute(client,m.projectId,m.jobId,m.cableId,result,cache);
       if (capacityClear) {
         if (owned.kind !== 'automatic' && owned.kind !== 'policy') return { status: 'refused', receiptId: null, code: 'AUTOMATIC_PAIR_EMPTY_NO_PATH' };
         capacityEvidence = await currentCapacity();

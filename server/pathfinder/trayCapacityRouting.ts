@@ -6,11 +6,13 @@ import { AUTOMATIC_PAIR_LIMITS, automaticPairMandateHashInput, automaticPairMand
 import { assessTrayCapacity, effectiveTrayCapacityMinimum, TRAY_CAPACITY_DIAGNOSTICS_VERSION,
   TRAY_CAPACITY_TOLERANCE_PERCENTAGE_POINTS, trayCapacityDiagnosticsSchema,
   type TrayCapacityDiagnostics } from '../../shared/pathfinderTrayCapacity.js';
-import { drawingRoutingContainsTray, type TrayDrawingPlacementData } from '../../shared/trayDrawingInputs.js';
+import type { TrayDrawingPlacementData } from '../../shared/trayDrawingInputs.js';
 import { trayBundleOverrideSchema } from '../../shared/trayDrawingSnapshot.js';
 import { mapProjectRow, type ProjectRow } from '../models/project.js';
-import { mapTrayRow, type TrayRow } from '../models/tray.js';
-import { mapCableRow, type CableWithTypeRow, type PublicCable } from '../models/cable.js';
+import type { PublicCable } from '../models/cable.js';
+import { readFullCapacityCatalog } from './capacityCatalog.js';
+import { TrayMembershipCache } from './trayMembershipCache.js';
+import type { CapacityBatchCache } from './capacityBatchCache.js';
 import { readDrawingPolicy } from './drawingPolicy.js';
 import { normalizeLocation } from './matching.js';
 import { cableExecutionFacts } from './cableRoutingControlRepository.js';
@@ -20,7 +22,7 @@ import { SECONDARY_ROUTE_CODE } from '../../shared/pathfinderDirectSecondary.js'
 import { isNativeRouteCode, MAX_NATIVE_ROUTE_CODE_LENGTH } from './jobContracts.js';
 import { countSourceLocations, fitsSourceCorridor, leadsFromTo, sourceRoutePrefix, SOURCE_CORRIDOR_LIMITS,
   type SourceCorridorPlan, type SourcePath } from './sourceCorridors.js';
-import { bundleCodes, readBundlePairs, readBundleRoute, type BundleRoute } from './cableRouteBundles.js';
+import { bundleCodes, readBundleIndex, readBundleRoute, type BundleRoute } from './cableRouteBundles.js';
 
 const LIMIT = 100000;
 const ASSESSMENT_CODES = 128;
@@ -74,25 +76,18 @@ export type TrayCapacityRoutingContext = {
  * Explicit bulk runs release eligible old placements and reserve a common route for each compatible group. */
 export async function readTrayCapacityRouting(client: PoolClient, input: {
   projectId: string; jobId: string; cableId: string; bundleRouting?: boolean;
-}): Promise<TrayCapacityRoutingContext | null> {
+}, cache?: CapacityBatchCache): Promise<TrayCapacityRoutingContext | null> {
   const { projectId, jobId, cableId } = input;
   const row = (await client.query<ProjectRow>('/* tray-capacity:project */ SELECT p.* FROM projects p WHERE p.id=$1', [projectId])).rows[0];
   if (!row) return null;
   const restrictionEnabled = row.cable_layout_settings?.autoRerouteForFreeSpace === true;
   const project = mapProjectRow(row), minimum = project.cableLayout.minFreeSpacePercent;
   const effectiveMinimum = effectiveTrayCapacityMinimum(minimum);
-  const trayRows = (await client.query<TrayRow>('/* tray-capacity:trays */ SELECT * FROM trays WHERE project_id=$1 ORDER BY name,id LIMIT 100001', [projectId])).rows;
-  const cableRows = (await client.query<CableWithTypeRow & { cable_write_revision: string; control_revision: string | null;
-    manual_protected: boolean | null; execution_locked: boolean | null; effective_routing: string | null }>(`/* tray-capacity:cables */
-    SELECT c.*,c.cable_write_revision::text,
-    ct.name AS type_name,ct.purpose AS type_purpose,ct.diameter_mm AS type_diameter_mm,ct.weight_kg_per_m AS type_weight_kg_per_m,
-    k.revision::text AS control_revision,k.manual_protected,k.execution_locked,
-    CASE WHEN k.execution_locked THEN k.execution_routing WHEN k.manual_protected THEN k.manual_routing ELSE c.routing END AS effective_routing
-    FROM cables c JOIN cable_types ct ON ct.id=c.cable_type_id AND ct.project_id=c.project_id
-    LEFT JOIN pf_cable_routing_controls k ON k.project_id=c.project_id AND k.cable_id=c.id
-    WHERE c.project_id=$1 ORDER BY c.cable_id,c.id LIMIT 100001`, [projectId])).rows;
-  const trays = trayRows.slice(0, LIMIT).map(mapTrayRow), cables = cableRows.slice(0, LIMIT).map(mapCableRow);
-  const pairs = input.bundleRouting ? await readBundlePairs(client, projectId, cables) : null;
+  const { trayRows, cableRows, trays, cables } = await (cache
+    ? cache.catalog.read(client, projectId)
+    : readFullCapacityCatalog(client, projectId));
+  const bundleIndex = input.bundleRouting ? await readBundleIndex(client, projectId, cables, cache?.pairs) : null;
+  const pairs = bundleIndex?.pairs;
   const routeGroup = (cable: PublicCable) => pairs?.get(cable.id)?.key ?? groupKey(cable);
   const bulkRouteGroup = (cable: PublicCable) => pairs?.get(cable.id)?.key ?? bulkGroupKey(cable);
   const routingForPeer = (routing: string | null, donorId: string, peerId: string) => {
@@ -233,7 +228,7 @@ export async function readTrayCapacityRouting(client: PoolClient, input: {
     }
   }
   const bundleKey = source ? pairs?.get(source.id)?.key : undefined;
-  const bundleGroup = bundleKey ? cables.filter(cable => pairs?.get(cable.id)?.key === bundleKey) : [];
+  const bundleGroup = bundleKey ? (bundleIndex?.positions.get(bundleKey) ?? []).map(i => cables[i]) : [];
   const bundleRoute = !pairs ? undefined : cableRows.length > LIMIT ? { kind: 'conflict' as const }
     : await readBundleRoute(client, projectId, jobId, cableId, bundleGroup, pairs);
   // Only observed paths with different From legs can establish a shared To corridor.
@@ -291,7 +286,13 @@ export async function readTrayCapacityRouting(client: PoolClient, input: {
   const byCode = new Map<string, typeof trays>();
   for (const tray of trays) { const key = routeKey(tray.name), old = byCode.get(key); if (old) old.push(tray); else byCode.set(key, [tray]); }
   const overrides = new Map(overrideRows.map(value => [value.tray_id, value.value]));
-  const cableList = [...occupancy.values()].filter(value => !groupIds.has(value.id) || !replaceableRouting.has(value.id));
+  const cablesOnTray = (cache?.membership ?? new TrayMembershipCache()).snapshot(occupancy, groupIds, replaceableRouting);
+  const materialsByType = new Map<string, typeof materialRows>();
+  for (const material of materialRows) {
+    const type = material.tray_type.trim().toLowerCase(), matches = materialsByType.get(type);
+    if (matches) matches.push(material);
+    else materialsByType.set(type, [material]);
+  }
   const measure = (code: string, members: PublicCable[]): TrayCapacityDiagnostics['trays'][number] => {
     const matches = byCode.get(routeKey(code));
     if (policyIssue || !matches || matches.length !== 1) {
@@ -300,10 +301,10 @@ export async function readTrayCapacityRouting(client: PoolClient, input: {
         diagnosticCodes: [policyIssue ?? (matches ? 'CAPACITY_TRAY_AMBIGUOUS' : 'CAPACITY_TRAY_NOT_FOUND')] };
       return value;
     }
-    const tray = matches[0], onTray = [...new Map([...cableList.filter(value => drawingRoutingContainsTray(value.routing, tray.name)), ...members]
+    const tray = matches[0], onTray = [...new Map([...cablesOnTray(tray.name), ...members]
       .map(value => [value.id, value])).values()]
       .sort((a, b) => a.cableId - b.cableId || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-    const materials = materialRows.filter(value => value.tray_type.trim().toLowerCase() === (tray.type ?? '').trim().toLowerCase());
+    const materials = materialsByType.get((tray.type ?? '').trim().toLowerCase()) ?? [];
     const purpose = tray.purpose ? normalizeCatalogKey(tray.purpose) : null;
     const drawingRule = drawingPolicy.rules.find(value => value.purposeKey === purpose);
     const modes = drawingRule?.categoryModes ?? { ...DEFAULT_DRAWING_MODES };

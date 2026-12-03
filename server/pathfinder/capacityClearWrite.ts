@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { canonicalPurposeJson, policyHashSchema, policyRevisionSchema, policyUuidSchema } from '../../shared/pathfinderPurposePolicy.js';
 import { trayCapacityDiagnosticsSchema, effectiveTrayCapacityMinimum } from '../../shared/pathfinderTrayCapacity.js';
 import { engineResponseSchema, type BarrierDependencySnapshot } from './jobContracts.js';
+import type { CapacityBatchCache } from './capacityBatchCache.js';
 import { readTrayCapacityRouting } from './trayCapacityRouting.js';
 import { readLocationImpactJobAuthority } from './locationImpactRepository.js';
 import { readRecalculationJobAuthority } from './recalculationRepository.js';
@@ -52,11 +53,11 @@ export function validCapacityClearEvidence(dependencies: BarrierDependencySnapsh
 /** Recheck all excluded trays under the caller's project lock before withdrawing
  * an old automatic route. The evidence records occupancy, never geometry success. */
 export async function readCurrentCapacityClearEvidence(client: PoolClient, input: { dependencies: BarrierDependencySnapshot;
-  result: unknown; jobId: string }, signal?: AbortSignal): Promise<CapacityClearEvidence | null> {
+  result: unknown; jobId: string }, signal?: AbortSignal, cache?: CapacityBatchCache): Promise<CapacityClearEvidence | null> {
   const { dependencies, result: raw, jobId } = input;
   signal?.throwIfAborted(); if (!isCapacityNoPathResult(dependencies, raw)) return null;
   const result = raw as Row;
-  const context = await readTrayCapacityRouting(client, { projectId: dependencies.projectId, jobId, cableId: dependencies.cableId, bundleRouting:Boolean(dependencies.settings.endpointBundling) });
+  const context = await readTrayCapacityRouting(client, { projectId: dependencies.projectId, jobId, cableId: dependencies.cableId, bundleRouting:Boolean(dependencies.settings.endpointBundling) },cache);
   signal?.throwIfAborted(); if (!context) return null;
   const evidence = { schemaVersion: 'wfc.pf.capacity-clear-evidence.v1' as const, projectId: dependencies.projectId, cableId: dependencies.cableId,
     dependencySha256: digest(dependencies), engineResultSha256: digest(raw), verifiedExclusions: context.evaluate(result.trayCapacity.excludedRouteCodes) };
@@ -66,7 +67,7 @@ export async function readCurrentCapacityClearEvidence(client: PoolClient, input
  * geometry and the immutable native result remain the ordinary writer's concern.
  * Unknown placement inputs retain the worker's existing warning behavior. */
 export async function readCurrentPositiveCapacity(client: PoolClient, input: { dependencies: BarrierDependencySnapshot;
-  result: unknown; jobId: string }, signal?: AbortSignal): Promise<boolean> {
+  result: unknown; jobId: string }, signal?: AbortSignal, cache?: CapacityBatchCache): Promise<boolean> {
   signal?.throwIfAborted();
   const { dependencies, jobId } = input, policy = dependencies.settings.trayCapacity;
   if (policy?.enabled !== true) return true;
@@ -78,7 +79,7 @@ export async function readCurrentPositiveCapacity(client: PoolClient, input: { d
     if (calculationMode !== 'calculate' || dependencies.schemaVersion !== 'pathfinder.dependencies.v8'
       || result.status !== 'calculated' || result.route?.success !== true) return false;
   } catch { return false; }
-  const context = await readTrayCapacityRouting(client, { projectId: dependencies.projectId, jobId, cableId: dependencies.cableId, bundleRouting:Boolean(dependencies.settings.endpointBundling) });
+  const context = await readTrayCapacityRouting(client, { projectId: dependencies.projectId, jobId, cableId: dependencies.cableId, bundleRouting:Boolean(dependencies.settings.endpointBundling) },cache);
   signal?.throwIfAborted();
   if (!context || context.policy.enabled !== true || context.minimumFreeSpacePercent !== policy.minimumFreeSpacePercent
     || context.effectiveMinimumFreeSpacePercent !== effectiveTrayCapacityMinimum(policy.minimumFreeSpacePercent)
