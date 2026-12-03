@@ -16,7 +16,7 @@ RUN npm run build && npm run server:build
 FROM mcr.microsoft.com/dotnet/runtime:9.0-bookworm-slim AS dotnet-runtime
 
 FROM node:24-bookworm-slim@sha256:a5f4366e834695d5f363b920c104953a535d3a9864d1bdf74566a0ebe01daee5 AS api-runtime
-ENV NODE_ENV=production DOTNET_ROOT=/usr/share/dotnet DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_GENERATE_ASPNET_CERTIFICATE=false \
+ENV PF_ENGINE_GRAPH_CACHE=1 NODE_ENV=production DOTNET_ROOT=/usr/share/dotnet DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_GENERATE_ASPNET_CERTIFICATE=false \
     PF_BARRIER_VERIFIER_DLL=/opt/pathfinder-barrier-verifier/PathFinder.BarrierVerifier.dll
 WORKDIR /app
 COPY --from=dotnet-runtime /usr/share/dotnet /usr/share/dotnet

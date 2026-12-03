@@ -24,13 +24,13 @@ test('compose supplies the recorded execution settings to the API',async()=>{
   const source=await fs.readFile(new URL('../../docker/pathfinder.compose.yml',import.meta.url),'utf8');
   assert.match(source,/PF_ENGINE_MODE: \$\{PF_ENGINE_MODE:-oneshot\}/);
   assert.match(source,/PF_ENGINE_SESSION_PROFILE: \$\{PF_ENGINE_SESSION_PROFILE:-bounded\}/);
-  assert.match(source,/PF_ENGINE_GRAPH_CACHE: \$\{PF_ENGINE_GRAPH_CACHE:-0\}/);
+  assert.match(source,/PF_ENGINE_GRAPH_CACHE: \$\{PF_ENGINE_GRAPH_CACHE:-1\}/);
 });
 test('resolved runtime choices must agree with recorded configuration',()=>{
-  assert.doesNotThrow(()=>assertCalculationEngineEnvironment({PF_ENGINE_MODE:'oneshot',PF_ENGINE_GRAPH_CACHE:'0',PF_ENGINE_SESSION_PROFILE:'bounded'},{}));
+  assert.doesNotThrow(()=>assertCalculationEngineEnvironment({PF_ENGINE_MODE:'oneshot',PF_ENGINE_GRAPH_CACHE:'1',PF_ENGINE_SESSION_PROFILE:'bounded'},{}));
   assert.doesNotThrow(()=>assertCalculationEngineEnvironment({PF_ENGINE_MODE:'session',PF_ENGINE_GRAPH_CACHE:'0',PF_ENGINE_SESSION_PROFILE:'interactive'},{engineMode:'session',graphPreparationCache:false,engineSessionProfile:'interactive'}));
   assert.throws(()=>assertCalculationEngineEnvironment({PF_ENGINE_MODE:'oneshot',PF_ENGINE_GRAPH_CACHE:'1'},{engineMode:'session'}),/PF_ENGINE_ENVIRONMENT_CHANGED/);
-  assert.throws(()=>assertCalculationEngineEnvironment({PF_ENGINE_MODE:'session',PF_ENGINE_GRAPH_CACHE:'1',PF_ENGINE_SESSION_PROFILE:'bounded'},{engineMode:'session'}),/PF_ENGINE_ENVIRONMENT_CHANGED/);
+  assert.throws(()=>assertCalculationEngineEnvironment({PF_ENGINE_MODE:'session',PF_ENGINE_GRAPH_CACHE:'0',PF_ENGINE_SESSION_PROFILE:'bounded'},{engineMode:'session'}),/PF_ENGINE_ENVIRONMENT_CHANGED/);
 });
 test('configuration refuses unknown fields before touching a runtime',async()=>{
   for(const choices of [null,[],{}, {apiImage:'replacement'}, {engineMode:'session',jwtSecret:'foreign'}])

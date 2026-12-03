@@ -87,7 +87,7 @@ export function calculationEngineSettings(env) {
 }
 export function assertCalculationEngineEnvironment(env,settings){
   calculationEngineEnvironment(settings);
-  if(env.PF_ENGINE_MODE!==(settings.engineMode??'oneshot')||env.PF_ENGINE_GRAPH_CACHE!==(settings.graphPreparationCache===true?'1':'0')
+  if(env.PF_ENGINE_MODE!==(settings.engineMode??'oneshot')||env.PF_ENGINE_GRAPH_CACHE!==(settings.graphPreparationCache===false?'0':'1')
     ||env.PF_ENGINE_SESSION_PROFILE!==(settings.engineSessionProfile??'bounded'))
     fail('PF_ENGINE_ENVIRONMENT_CHANGED');
 }
@@ -142,7 +142,7 @@ export async function configureCalculationEngine(state,choices){
   calculationEngineEnvironment(choices);validateState(state,state.runtime);await configuration(state);await ownership(state);
   const settings=await readSettings(state);
   await writeEnv(state,{...settings,...choices},{replace:true});await save(state);
-  return{mode:choices.engineMode??settings.engineMode??'oneshot',profile:choices.engineSessionProfile??settings.engineSessionProfile??'bounded',graphPreparationCache:choices.graphPreparationCache??settings.graphPreparationCache??false,
+  return{mode:choices.engineMode??settings.engineMode??'oneshot',profile:choices.engineSessionProfile??settings.engineSessionProfile??'bounded',graphPreparationCache:choices.graphPreparationCache??settings.graphPreparationCache??true,
     owner:state.owner,project:state.project};
 }
 export async function load(runtime = DEFAULT_RUNTIME) {
