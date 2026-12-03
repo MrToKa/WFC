@@ -29,6 +29,7 @@ RUN npm run build \
 FROM node:24-bookworm-slim@sha256:a5f4366e834695d5f363b920c104953a535d3a9864d1bdf74566a0ebe01daee5 AS api-runtime
 
 ENV NODE_ENV=production DOTNET_ROOT=/usr/share/dotnet DOTNET_CLI_TELEMETRY_OPTOUT=1 \
+    PF_ENGINE_MODE=session \
     PF_ENGINE_DLL=/opt/pathfinder/PathFinder.ModelRunner.dll \
     PF_BARRIER_VERIFIER_DLL=/opt/pathfinder/barriers/PathFinder.BarrierVerifier.dll PF_ROOT=/var/lib/wfc/pathfinder
 WORKDIR /app
