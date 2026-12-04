@@ -39,19 +39,19 @@ export function AssistantPanel({
   )
     return null;
   return (
-    <Accordion
-      id="project-assistant"
-      collapsible
-      openItems={chat === 'open' ? ['chat'] : []}
-      onToggle={(_, data) => {
-        setChat(data.openItems.length ? 'open' : 'closed');
-      }}
-    >
-      <AccordionItem value="chat" className={styles.panel}>
-        <AccordionHeader button={{ "aria-controls": "project-assistant-chat" }}>Assistant</AccordionHeader>
-        <div id="project-assistant-chat" hidden={chat !== 'open'}>
-          {chat !== 'initial' && (
-            <AssistantKeyGate key={JSON.stringify([user.id, token])} token={token}>
+    <AssistantKeyGate key={JSON.stringify([user.id, token])} token={token}>
+      <Accordion
+        id="project-assistant"
+        collapsible
+        openItems={chat === 'open' ? ['chat'] : []}
+        onToggle={(_, data) => {
+          setChat(data.openItems.length ? 'open' : 'closed');
+        }}
+      >
+        <AccordionItem value="chat" className={styles.panel}>
+          <AccordionHeader button={{ "aria-controls": "project-assistant-chat" }}>Assistant</AccordionHeader>
+          <div id="project-assistant-chat" hidden={chat !== 'open'}>
+            {chat !== 'initial' && (
               <Suspense fallback={<Spinner size="small" label="Зареждане на разговора" />}>
                 {projectId ? (
                   <Workspace
@@ -71,10 +71,10 @@ export function AssistantPanel({
                   />
                 )}
               </Suspense>
-            </AssistantKeyGate>
-          )}
-        </div>
-      </AccordionItem>
-    </Accordion>
+            )}
+          </div>
+        </AccordionItem>
+      </Accordion>
+    </AssistantKeyGate>
   );
 }

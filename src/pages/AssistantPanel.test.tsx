@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { AssistantPanel } from './AssistantPanel';
 vi.mock('@/context/AuthContext', () => ({
@@ -9,7 +9,7 @@ vi.mock('@/api/accountApiKey', () => ({ accountKeyStatus: key }));
 vi.mock('./Assistant', () => ({ AssistantWorkspace: () => <textarea aria-label="draft" /> }));
 it('loads on demand and preserves a draft when collapsed and reopened', async () => {
   render(<AssistantPanel projectId="project" writable />);
-  const button = screen.getByRole('button', { name: 'Assistant' });
+  const button = await screen.findByRole('button', { name: 'Assistant' });
   expect(button).toHaveAttribute('aria-expanded', 'false');
   expect(screen.queryByLabelText('draft')).toBeNull();
   fireEvent.click(button);
@@ -46,9 +46,29 @@ it('sends a page request without a project selector', async () => {
     fetchMock.mockRestore();
   }
 });
-it('directs an account without a personal key to its settings and hides the composer', async () => {
+it('keeps the entire panel hidden until a personal key is configured', async () => {
   key.mockResolvedValueOnce(false);
-  render(<AssistantPanel page="/materials" initiallyOpen />);
-  expect(await screen.findByRole('link', { name: 'Account overview' })).toHaveAttribute('href', '/account');
+  await act(async () => {
+    render(<AssistantPanel page="/materials" initiallyOpen />);
+  });
+  expect(screen.queryByRole('button', { name: 'Assistant' })).toBeNull();
   expect(screen.queryByRole('textbox')).toBeNull();
+
+  fireEvent.focus(window);
+  expect(await screen.findByRole('button', { name: 'Assistant' })).toBeVisible();
+
+  key.mockResolvedValueOnce(false);
+  fireEvent.focus(window);
+  await waitFor(() => {
+    expect(screen.queryByRole('button', { name: 'Assistant' })).toBeNull();
+  });
+  expect(screen.queryByRole('textbox')).toBeNull();
+});
+
+it('keeps the panel hidden when the personal key status cannot be verified', async () => {
+  key.mockRejectedValueOnce(new Error('Unavailable'));
+  await act(async () => {
+    render(<AssistantPanel projectId="project" writable />);
+  });
+  expect(screen.queryByRole('button', { name: 'Assistant' })).toBeNull();
 });
