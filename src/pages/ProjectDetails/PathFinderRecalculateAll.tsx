@@ -39,6 +39,26 @@ function RecalculationTime({ label, value }: { label: string; value: string | nu
   return <Caption1 block>{label}: <time dateTime={date.toISOString()}>{jobDateTime.format(date)}</time></Caption1>;
 }
 
+function RecalculationElapsedTime({ startedAt, finishedAt, running }: {
+  startedAt: string; finishedAt: string | null; running: boolean;
+}) {
+  const start = Date.parse(startedAt);
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!running || !Number.isFinite(start)) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [running, start]);
+
+  const end = running ? now : Date.parse(finishedAt ?? '');
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
+  const seconds = Math.max(0, Math.floor((end - start) / 1000));
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor(seconds / 60) % 60;
+  const duration = [hours, minutes, seconds % 60].map(part => String(part).padStart(2, '0')).join(':');
+  return <Caption1 block aria-live="off">Elapsed time: {duration}</Caption1>;
+}
+
 export function backgroundCalculationCounts(job: PathFinderJob) {
   const items = job.items ?? [];
   const saved = items.filter(item => ['written', 'already-written'].includes(item.automaticUpdate?.status ?? '')).length;
@@ -193,6 +213,9 @@ function BackgroundPass({ projectId, accountId, token, preferences, disabled, bl
   const networkBlocked = job?.status === 'complete' && job.total > 0 && job.items?.length === job.total
     && job.items.every(item => item.state === 'blocked' && item.status === 'routing_preparation_required');
   const running = Boolean(jobId && (!job || ['queued', 'running'].includes(job.status) || (counts?.pendingUpdates ?? 0) > 0));
+  const finishedAt = job && !running && ['complete', 'cancelled', 'failed'].includes(job.status)
+    ? job.finishedAt === undefined ? job.updatedAt : job.finishedAt
+    : null;
   useEffect(() => {
     if (!jobId) return;
     const controller = new AbortController(); let timer: ReturnType<typeof setTimeout> | undefined;
@@ -383,10 +406,12 @@ function BackgroundPass({ projectId, accountId, token, preferences, disabled, bl
         : job ? <Caption1 block>{job.status === 'cancelled' || (job.status === 'complete' && job.cancelRequested) ? 'Background recalculation stopped.'
           : job.status === 'complete' ? 'Background recalculation finished.' : `Background recalculation ${job.status}.`}</Caption1> : null}
       {job && !submitting && <RecalculationTime label="Started" value={job.startedAt ?? job.createdAt} />}
-      {job && !submitting && !stopping && !running && ['complete', 'cancelled', 'failed'].includes(job.status) &&
+      {job && !submitting && <RecalculationElapsedTime key={job.id}
+        startedAt={job.startedAt ?? job.createdAt} finishedAt={finishedAt} running={running} />}
+      {job && !submitting && !stopping && finishedAt &&
         <RecalculationTime
           label={job.status === 'cancelled' || job.cancelRequested ? 'Stopped' : job.status === 'failed' ? 'Failed' : 'Finished'}
-          value={job.finishedAt === undefined ? job.updatedAt : job.finishedAt}
+          value={finishedAt}
         />}
       {job?.preparation && running && <div>
         <ProgressBar value={job.preparation.total ? job.preparation.prepared / job.preparation.total : undefined} />

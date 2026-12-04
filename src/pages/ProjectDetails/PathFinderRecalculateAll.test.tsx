@@ -79,11 +79,12 @@ describe('filtered background recalculation', () => {
 });
 
 describe('whole-project background pass', () => {
-  it.each([['complete', 'Finished'], ['cancelled', 'Stopped']] as const)(
-    'shows the server start time and a separate terminal time for a %s job', async (status, label) => {
+  it.each([['complete', 'Finished'], ['cancelled', 'Stopped'], ['failed', 'Failed']] as const)(
+    'updates elapsed time while running and keeps the server duration for a %s job', async (status, label) => {
       vi.useFakeTimers();
       const props = setup();
       const startedAt = '2026-11-29T20:31:00.000Z', finishedAt = '2026-11-29T22:36:03.000Z';
+      vi.setSystemTime(new Date('2026-11-29T22:36:00.000Z'));
       localStorage.setItem(storageKey, id(20));
       vi.mocked(fetchPathFinderJob).mockResolvedValueOnce({ ...makeJob('running'), startedAt, finishedAt: null })
         .mockResolvedValue({ ...makeJob(status), startedAt, finishedAt });
@@ -91,8 +92,14 @@ describe('whole-project background pass', () => {
       await act(async () => {});
       expect(screen.getByText('Started:').querySelector('time')).toHaveAttribute('dateTime', startedAt);
       expect(screen.queryByText(`${label}:`)).not.toBeInTheDocument();
-      await act(async () => vi.advanceTimersByTimeAsync(2000));
+      expect(screen.getByText('Elapsed time: 02:05:00')).toBeVisible();
+      await act(async () => vi.advanceTimersByTimeAsync(1000));
+      expect(screen.getByText('Elapsed time: 02:05:01')).toBeVisible();
+      expect(fetchPathFinderJob).toHaveBeenCalledOnce();
+      await act(async () => vi.advanceTimersByTimeAsync(1000));
       expect(screen.getByText(`${label}:`).querySelector('time')).toHaveAttribute('dateTime', finishedAt);
+      await act(async () => vi.advanceTimersByTimeAsync(5000));
+      expect(screen.getByText('Elapsed time: 02:05:03')).toBeVisible();
     },
   );
   it('submits all cables exactly once with fresh registry and automatic output policy, without waiting for the engine', async () => {
