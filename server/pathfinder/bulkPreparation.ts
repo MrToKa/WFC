@@ -19,6 +19,7 @@ export const bulkPreparationSql = `
     prepared integer NOT NULL DEFAULT 0, total integer NOT NULL DEFAULT 0, stage text NOT NULL DEFAULT 'reading', failure text,
     created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
   );
+  ALTER TABLE pf_bulk_preparations ADD COLUMN IF NOT EXISTS filtered boolean;
   CREATE INDEX IF NOT EXISTS pf_bulk_preparations_due ON pf_bulk_preparations(available_at,created_at,id)
     WHERE state IN ('waiting','preparing');`;
 
@@ -76,13 +77,13 @@ function status(row: Row) {
 export async function readPendingPreparation(
   client: PoolClient,
   project: string,
-  actor: string,
+  actor: string | null,
   id: string,
 ) {
   const row = (
     await client.query<Row>(
       `SELECT id,project_id,state,stage,attempt,prepared,total,failure,created_at,updated_at
-    FROM pf_bulk_preparations WHERE project_id=$1 AND id=$2 AND actor_id=$3 AND state<>'submitted'`,
+    FROM pf_bulk_preparations WHERE project_id=$1 AND id=$2 AND ($3::uuid IS NULL OR actor_id=$3) AND state<>'submitted'`,
       [project, id, actor],
     )
   ).rows[0];
@@ -124,8 +125,8 @@ export function createBulkPreparationQueue(
         }
         const inserted = await client.query(
           `INSERT INTO pf_bulk_preparations
-        (id,project_id,actor_id,login_id,expires_at,request_sha256,request,registry_revision,state)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,'waiting') ON CONFLICT (id) DO NOTHING`,
+        (id,project_id,actor_id,login_id,expires_at,request_sha256,request,registry_revision,state,filtered)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,'waiting',$9) ON CONFLICT (id) DO NOTHING`,
           [
             id,
             project,
@@ -135,6 +136,7 @@ export function createBulkPreparationQueue(
             digest,
             input,
             input.expectedRegistryRevision,
+            input.cableIds !== undefined,
           ],
         );
         const row = (

@@ -1,12 +1,12 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cancelPathFinderJob, fetchLegacyBulkCalculationJob, fetchPathFinderJob, PathFinderApiError, submitAllPathFinderCalculations, type PathFinderCable, type PathFinderJob, type PathFinderState } from '@/api/pathfinder';
+import { cancelPathFinderJob, fetchLatestBulkCalculationJob, fetchLegacyBulkCalculationJob, fetchPathFinderJob, PathFinderApiError, submitAllPathFinderCalculations, type PathFinderCable, type PathFinderJob, type PathFinderState } from '@/api/pathfinder';
 import { barrierCalculationFixture } from '@/test/pathfinderBarrierFixtures';
 import { calculationAvailabilitySchema, missingCalculationLocationsMessage, notEvaluatedCalculationAvailability } from '../../../shared/pathfinderCalculationAvailability';
 import { AUTOMATIC_PAIR_POLICY } from '../../../shared/pathfinderAutomaticPair';
 import { collectFilteredCableIds } from '@/api/pathfinderCableWorkflow';
 import { backgroundCalculationCounts, PathFinderRecalculateAll, PathFinderRecalculationIssueList, useFilteredCableRecalculation } from './PathFinderRecalculateAll';
-vi.mock('@/api/pathfinder', async original => ({ ...await original<typeof import('@/api/pathfinder')>(), cancelPathFinderJob: vi.fn(), fetchLegacyBulkCalculationJob: vi.fn(), fetchPathFinderJob: vi.fn(), submitAllPathFinderCalculations: vi.fn() }));
+vi.mock('@/api/pathfinder', async original => ({ ...await original<typeof import('@/api/pathfinder')>(), cancelPathFinderJob: vi.fn(), fetchLatestBulkCalculationJob: vi.fn(), fetchLegacyBulkCalculationJob: vi.fn(), fetchPathFinderJob: vi.fn(), submitAllPathFinderCalculations: vi.fn() }));
 vi.mock('@/api/pathfinderCableWorkflow', async original => ({ ...await original<typeof import('@/api/pathfinderCableWorkflow')>(), collectFilteredCableIds: vi.fn() }));
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const storageKey = `wfc.recalculate-all:${id(1)}:${id(2)}`;
@@ -22,8 +22,30 @@ function setup() {
   vi.mocked(fetchPathFinderJob).mockResolvedValue(makeJob('running'));
   return props;
 }
-beforeEach(() => { vi.clearAllMocks(); localStorage.clear(); });
+beforeEach(() => { vi.clearAllMocks(); localStorage.clear(); vi.mocked(fetchLatestBulkCalculationJob).mockResolvedValue(null); });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+
+it('shows the latest project recalculation in a browser with no local history', async () => {
+  const props = setup();
+  vi.mocked(fetchLatestBulkCalculationJob).mockResolvedValue({ id: id(20), filtered: false, canStop: true });
+  vi.mocked(fetchPathFinderJob).mockResolvedValue(makeJob('complete', [item('calculated', 'written')]));
+  render(<PathFinderRecalculateAll {...props} />);
+  await screen.findByText('Background recalculation finished.');
+  expect(screen.getByText(/saved: 1/)).toBeVisible();
+  expect(submitAllPathFinderCalculations).not.toHaveBeenCalled();
+});
+
+it('replaces an older browser-local job with the latest project job', async () => {
+  const props = setup();
+  localStorage.setItem(storageKey, id(19));
+  vi.mocked(fetchLatestBulkCalculationJob).mockResolvedValue({ id: id(20), filtered: false, canStop: true });
+  vi.mocked(fetchPathFinderJob).mockImplementation(async (_projectId, _token, jobId) =>
+    jobId === id(19) ? { ...makeJob('complete'), id: id(19) }
+      : makeJob('complete', [item('calculated', 'written')]));
+  render(<PathFinderRecalculateAll {...props} />);
+  expect(await screen.findByText(/saved: 1/)).toBeVisible();
+  expect(fetchPathFinderJob).toHaveBeenCalledWith(id(1), 'token', id(20), expect.any(AbortSignal));
+});
 
 const filteredQuery = { filter: 'all', search: 'JB_Prod12_01', limit: 100, secondaryDistanceMeters: 2, preferVerticalApproach: true } as const;
 const filterContext = 'b'.repeat(64);

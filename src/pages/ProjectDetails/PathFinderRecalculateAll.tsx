@@ -1,6 +1,6 @@
-import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button, Caption1, ProgressBar, Spinner, Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow, makeStyles, tokens } from '@fluentui/react-components';
-import { bulkCalculationRequestSchema, cancelPathFinderJob, fetchLegacyBulkCalculationJob, fetchPathFinderJob, PathFinderApiError, submitAllPathFinderCalculations, type PathFinderCalculationSubmission, type PathFinderCable, type PathFinderJob, type PathFinderPreferences, type PathFinderState } from '@/api/pathfinder';
+import { bulkCalculationRequestSchema, cancelPathFinderJob, fetchLatestBulkCalculationJob, fetchLegacyBulkCalculationJob, fetchPathFinderJob, PathFinderApiError, submitAllPathFinderCalculations, type PathFinderCalculationSubmission, type PathFinderCable, type PathFinderJob, type PathFinderPreferences, type PathFinderState } from '@/api/pathfinder';
 import { missingCalculationLocationsMessage, type CalculationAvailability } from '../../../shared/pathfinderCalculationAvailability';
 import { AUTOMATIC_PAIR_POLICY } from '../../../shared/pathfinderAutomaticPair';
 import { BULK_CALCULATION_SUBMISSION_LIMITS, calculationSubmissionRefusalMessage } from '../../../shared/pathfinderCalculationSubmission';
@@ -187,11 +187,14 @@ function BackgroundPass({ projectId, accountId, token, preferences, disabled, bl
   const [issueSelection, setIssueSelection] = useState<IssueSelection | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [stopping, setStopping] = useState(false);
+  const [canStopObservedJob, setCanStopObservedJob] = useState(true);
+  const [discoveryError, setDiscoveryError] = useState(false);
   const [stopError, setStopError] = useState<string | null>(null);
   const stopInFlight = useRef(false);
   const lifetime = useRef(new AbortController());
   const submittingRef = useRef(false), changed = useRef(onChanged), refresh = useRef(refreshState), lastSaved = useRef(0);
   const reviewReady = useRef(onReviewReady);
+  const discoveredJob = useRef<string | null>(null);
   const filteredJob = useRef(Boolean(stored?.startsWith(filteredJobPrefix)));
   reviewReady.current = onReviewReady;
   changed.current = onChanged; refresh.current = refreshState;
@@ -235,7 +238,7 @@ function BackgroundPass({ projectId, accountId, token, preferences, disabled, bl
         if (!again) {
           changed.current();
           if (next.status === 'complete' && !next.cancelRequested && !stopInFlight.current
-            && progress.review > 0 && !filteredJob.current) reviewReady.current?.(next.id);
+            && progress.review > 0 && !filteredJob.current && discoveredJob.current !== next.id) reviewReady.current?.(next.id);
         }
       } catch (cause) {
         if (controller.signal.aborted) return;
@@ -253,14 +256,42 @@ function BackgroundPass({ projectId, accountId, token, preferences, disabled, bl
     void poll();
     return () => { controller.abort(); if (timer) clearTimeout(timer); };
   }, [projectId, token, jobId, storageKey]);
-  const observeJob = (id: string | null, filtered = false) => {
+  const observeJob = useCallback((id: string | null, filtered = false) => {
+    discoveredJob.current = null;
+    setCanStopObservedJob(true);
     lastSaved.current = 0;
     filteredJob.current = filtered;
     setDisplayFiltered(filtered);
     setIssueSelection(null);
     setStopError(null);
     setJob(null); setJobId(id); setPending(null);
-  };
+  }, []);
+  useEffect(() => {
+    if (pending) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    const discover = async () => {
+      const deadline = pathFinderRequestDeadline(controller.signal, 30_000, () => new Error('Latest recalculation read timed out.'));
+      try {
+        const latest = await deadline.wait(() => fetchLatestBulkCalculationJob(projectId, token, deadline.signal));
+        if (controller.signal.aborted || submittingRef.current || stopInFlight.current) return;
+        setDiscoveryError(false);
+        if (!latest) return;
+        if (latest.id !== jobId) {
+          observeJob(latest.id, latest.filtered);
+          discoveredJob.current = latest.id;
+        }
+        setCanStopObservedJob(latest.canStop);
+      } catch {
+        if (!controller.signal.aborted) setDiscoveryError(true);
+      } finally {
+        deadline.dispose();
+        if (!controller.signal.aborted) timer = setTimeout(() => void discover(), 5000);
+      }
+    };
+    void discover();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [projectId, token, jobId, pending, observeJob]);
   const readStoredSubmission = (value: string | null) => {
     const request = pendingRequest(value, projectId);
     observeJob(storedJobId(value), Boolean(value?.startsWith(filteredJobPrefix) || (request && request !== 'legacy' && request.cableIds)));
@@ -319,7 +350,7 @@ function BackgroundPass({ projectId, accountId, token, preferences, disabled, bl
       if (!signal.aborted) setError('Could not check the previous recalculation. Try again when the connection is available.');
     } finally { submittingRef.current = false; if (!signal.aborted) setSubmitting(false); }
   };
-  const canStop = job != null && running && !job.cancelRequested
+  const canStop = canStopObservedJob && job != null && running && !job.cancelRequested
     && (job.status === 'queued' || job.status === 'running' || job.status === 'complete');
   const stop = async () => {
     if (!canStop || !job || stopInFlight.current) return;
@@ -347,7 +378,7 @@ function BackgroundPass({ projectId, accountId, token, preferences, disabled, bl
     const signal = lifetime.current.signal;
     try {
       const existing = localStorage.getItem(storageKey);
-      if (existing && (!jobId || storedJobId(existing) !== jobId)) { readStoredSubmission(existing); return; }
+      if (pendingRequest(existing, projectId)) { readStoredSubmission(existing); return; }
       setDisplayFiltered(Boolean(selection));
       const frozen = structuredClone(preferences);
       const current = await refresh.current();
@@ -397,6 +428,7 @@ function BackgroundPass({ projectId, accountId, token, preferences, disabled, bl
   const progress = <>
     {pending ? <Button disabled={submitting} onClick={() => void recover()}>{pending === 'legacy' ? 'Find previous recalculation' : 'Retry same recalculation request'}</Button> : null}
     {canStop ? <Button type="button" disabled={stopping} onClick={() => void stop()}>Stop recalculation</Button> : null}
+    {discoveryError && <Caption1 block>Could not check the latest project recalculation. Trying again automatically.</Caption1>}
     {stopError && !job?.cancelRequested ? <Caption1 block role="alert">{stopError}</Caption1> : null}
     <div role="status" aria-live="polite">
       {submitting ? <Spinner size="tiny" label={findingMatches ? 'Finding all cables that match the filters…' : 'Starting background recalculation…'} />

@@ -78,6 +78,9 @@ pathfinderRouter.post('/jobs',createJobSubmissionHandler(
 pathfinderRouter.get('/jobs/bulk-submission',async (req,res) => {
   try {const {projectId} = identity(req); res.json(await getPathFinderRuntime().jobs.legacyBulkSubmission(projectId,principal(req)));} catch(error){failure(res,error);}
 });
+pathfinderRouter.get('/jobs/latest-bulk-submission',async (req,res) => {
+  try {const {projectId} = identity(req); res.json(await getPathFinderRuntime().jobs.latestBulkSubmission(projectId,principal(req)));} catch(error){failure(res,error);}
+});
 pathfinderRouter.get('/jobs/:jobId',async (req,res) => {
   try {
     const {projectId}=identity(req), who=principal(req), id=uuid.parse(req.params.jobId), runtime=getPathFinderRuntime();

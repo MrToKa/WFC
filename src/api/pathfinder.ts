@@ -254,6 +254,12 @@ export async function cancelPathFinderJob(projectId: string, token: string, jobI
     throw new PathFinderApiError('INVALID_RESPONSE', 502);
   }
 }
+export async function fetchLatestBulkCalculationJob(projectId: string, token: string, signal?: AbortSignal) {
+  const value = z.object({ id: uuid, filtered: z.boolean(), canStop: z.boolean() }).nullable().safeParse(
+    await pathFinderRequest(projectId, token, '/jobs/latest-bulk-submission', 'GET', undefined, signal));
+  if (!value.success) throw new PathFinderApiError('INVALID_RESPONSE', 502);
+  return value.data;
+}
 export async function fetchLegacyBulkCalculationJob(projectId: string, token: string, signal?: AbortSignal): Promise<string | null> {
   const value = z.object({ jobId: uuid.nullable() }).strict().safeParse(
     await pathFinderRequest(projectId, token, '/jobs/bulk-submission', 'GET', undefined, signal));

@@ -285,6 +285,21 @@ export function createPathFinderJobs(pool:Pool,registry:PathFinderRepository) {
         return {jobId,duplicate:false,registryRevision:batch.registryRevision};
       },{persistedLogin:!!preparation});
     },
+    async latestBulkSubmission(projectId:string,who:JobPrincipal) {
+      return principalTransaction(pool,projectId,who,async client=>{
+        const latest=(await client.query<{id:string;filtered:boolean;canStop:boolean}>(`
+          SELECT id, filtered, can_stop AS "canStop" FROM (
+            SELECT b.id, b.created_at, COALESCE(b.filtered, b.request ? 'cableIds', false) AS filtered,
+              b.state='submitted' OR b.actor_id=$2 AS can_stop
+            FROM pf_bulk_preparations b WHERE b.project_id=$1
+            UNION ALL
+            SELECT j.id, j.created_at, false, true FROM pf_jobs j
+            WHERE j.project_id=$1 AND j.kind='calculate' AND j.bulk_submission_sha256 IS NOT NULL
+              AND NOT EXISTS (SELECT 1 FROM pf_bulk_preparations b WHERE b.project_id=j.project_id AND b.id=j.id)
+          ) bulk_jobs ORDER BY created_at DESC,id DESC LIMIT 1`,[projectId,who.userId])).rows[0];
+        return latest ?? null;
+      },{sharedProject:true});
+    },
     async legacyBulkSubmission(projectId:string,who:JobPrincipal) {
       return principalTransaction(pool,projectId,who,async client=>{
         // Old clients did not persist a correlation ID. Require retained proof
@@ -320,7 +335,7 @@ export function createPathFinderJobs(pool:Pool,registry:PathFinderRepository) {
             AND b.request_sha256=j.bulk_submission_sha256
           WHERE j.project_id=$1 AND j.id=$2`,[projectId,jobId])).rows[0];
         if (!row) {
-          const preparation=await readPendingPreparation(client,projectId,who.userId,jobId);
+          const preparation=await readPendingPreparation(client,projectId,null,jobId);
           if (preparation) return preparation;
           throw new PathFinderError('JOB_NOT_FOUND',404);
         }
