@@ -1,3 +1,4 @@
+import { trayCapacityRestrictionEnabled } from '../../shared/pathfinderTrayCapacity.js';
 import { toNumberOrNull } from './cableType.js';
 
 export type ProjectChangeLogEntry = {
@@ -411,7 +412,7 @@ const toCableLayoutSettings = (value: unknown): PublicCableLayout => {
     ),
     minFreeSpacePercent: parseFreeSpacePercent(record.minFreeSpacePercent),
     maxFreeSpacePercent: parseFreeSpacePercent(record.maxFreeSpacePercent),
-    autoRerouteForFreeSpace: record.autoRerouteForFreeSpace === true,
+    autoRerouteForFreeSpace: trayCapacityRestrictionEnabled(record.autoRerouteForFreeSpace, record.minFreeSpacePercent),
     mv: parseCategorySettings(record.mv),
     power: parseCategorySettings(record.power),
     vfd: parseCategorySettings(record.vfd),

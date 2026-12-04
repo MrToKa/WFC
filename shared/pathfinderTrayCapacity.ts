@@ -29,6 +29,9 @@ export type TrayCapacityDiagnostics = z.infer<typeof trayCapacityDiagnosticsSche
 export type TrayCapacityAssessment = { status: z.infer<typeof trayCapacityStatusSchema>; freeSpacePercent: number | null;
   occupancyPercent: number | null; diagnosticCodes: string[] };
 
+export const trayCapacityRestrictionEnabled = (setting: unknown, minimum: unknown): boolean =>
+  setting === true || (setting === undefined && typeof minimum === 'number' && minimum >= 1 && minimum <= 100);
+
 export const effectiveTrayCapacityMinimum = (minimum: number | null | undefined): number | null =>
   typeof minimum === 'number' && Number.isFinite(minimum) && minimum >= 0 && minimum <= TRAY_FULL_OCCUPANCY_PERCENT
     ? Math.max(0, minimum - TRAY_CAPACITY_TOLERANCE_PERCENTAGE_POINTS) : null;

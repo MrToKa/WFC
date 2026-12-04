@@ -2,6 +2,7 @@ import type { PoolClient } from 'pg';
 import type { EngineOptions, ProjectSettings } from './jobContracts.js';
 import { PathFinderError } from './errors.js';
 import { createHash } from 'node:crypto';
+import { TRAY_CAPACITY_TOLERANCE_PERCENTAGE_POINTS, trayCapacityRestrictionEnabled } from '../../shared/pathfinderTrayCapacity.js';
 import { canonicalPurposeJson } from '../../shared/pathfinderPurposePolicy.js';
 
 /** Project Details is authoritative even when an old job/client supplies different options. */
@@ -13,9 +14,9 @@ export async function projectRoutingSettings(client:PoolClient,projectId:string,
   const layout=row.cable_layout_settings;
   const layoutSha256=createHash('sha256').update(canonicalPurposeJson(layout??null)).digest('hex');
   const minimum=layout?.minFreeSpacePercent;
-  const trayCapacity:ProjectSettings['trayCapacity']=layout?.autoRerouteForFreeSpace===true?{enabled:true,
+  const trayCapacity:ProjectSettings['trayCapacity']=trayCapacityRestrictionEnabled(layout?.autoRerouteForFreeSpace, minimum)?{enabled:true,
     minimumFreeSpacePercent:typeof minimum==='number'&&Number.isFinite(minimum)&&minimum>=1&&minimum<=100?minimum:null,
-    tolerancePercentagePoints:3,layoutSha256}:undefined;
+    tolerancePercentagePoints:TRAY_CAPACITY_TOLERANCE_PERCENTAGE_POINTS,layoutSha256}:undefined;
   return {settings:{revision:row.pf_settings_revision,connectionGap:row.connection_gap,secondaryTrayLength:row.secondary_tray_length,
     endConnectionLength:row.end_connection_length,additionalBendingPercent:row.additional_bending_percent,
     routingBalance:{mode:'destination-groups-v1',layoutSha256},...(trayCapacity?{trayCapacity}:{})},options:{...requested,connectionToleranceMeters:gap}};

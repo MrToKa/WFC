@@ -4,7 +4,7 @@ import { canonicalPurposeJson, normalizeCatalogKey } from '../../shared/pathfind
 import { DEFAULT_DRAWING_MODES } from '../../shared/pathfinderDrawingPolicy.js';
 import { AUTOMATIC_PAIR_LIMITS, automaticPairMandateHashInput, automaticPairMandateSchema } from '../../shared/pathfinderAutomaticPair.js';
 import { assessTrayCapacity, effectiveTrayCapacityMinimum, TRAY_CAPACITY_DIAGNOSTICS_VERSION,
-  TRAY_CAPACITY_TOLERANCE_PERCENTAGE_POINTS, trayCapacityDiagnosticsSchema,
+  TRAY_CAPACITY_TOLERANCE_PERCENTAGE_POINTS, trayCapacityDiagnosticsSchema, trayCapacityRestrictionEnabled,
   type TrayCapacityDiagnostics } from '../../shared/pathfinderTrayCapacity.js';
 import type { TrayDrawingPlacementData } from '../../shared/trayDrawingInputs.js';
 import { trayBundleOverrideSchema } from '../../shared/trayDrawingSnapshot.js';
@@ -80,8 +80,9 @@ export async function readTrayCapacityRouting(client: PoolClient, input: {
   const { projectId, jobId, cableId } = input;
   const row = (await client.query<ProjectRow>('/* tray-capacity:project */ SELECT p.* FROM projects p WHERE p.id=$1', [projectId])).rows[0];
   if (!row) return null;
-  const restrictionEnabled = row.cable_layout_settings?.autoRerouteForFreeSpace === true;
   const project = mapProjectRow(row), minimum = project.cableLayout.minFreeSpacePercent;
+  const restrictionEnabled = trayCapacityRestrictionEnabled(row.cable_layout_settings?.autoRerouteForFreeSpace,
+    row.cable_layout_settings?.minFreeSpacePercent);
   const effectiveMinimum = effectiveTrayCapacityMinimum(minimum);
   const { trayRows, cableRows, trays, cables } = await (cache
     ? cache.catalog.read(client, projectId)

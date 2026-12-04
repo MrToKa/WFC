@@ -35,7 +35,9 @@ describe('Project Details routing settings authority',()=>{
     expect(b.settings.trayCapacity?.layoutSha256).not.toBe(a.settings.trayCapacity?.layoutSha256);
     expect(engineProjectSettings(a.settings)).not.toHaveProperty('trayCapacity');
   });
-  it('keeps old/off settings unchanged and never invents a missing minimum',async()=>{
+  it('defaults to requiring a saved minimum and preserves an explicit opt-out',async()=>{
+    const defaults=await projectRoutingSettings(database({...row,cable_layout_settings:{minFreeSpacePercent:20}}),'project',defaultOptions);
+    expect(defaults.settings.trayCapacity).toMatchObject({enabled:true,minimumFreeSpacePercent:20,tolerancePercentagePoints:3});
     expect((await projectRoutingSettings(database({...row,cable_layout_settings:{autoRerouteForFreeSpace:false,minFreeSpacePercent:30}}),'project',defaultOptions)).settings).not.toHaveProperty('trayCapacity');
     expect((await projectRoutingSettings(database({...row,cable_layout_settings:{autoRerouteForFreeSpace:true}}),'project',defaultOptions)).settings.trayCapacity?.minimumFreeSpacePercent).toBeNull();
   });
