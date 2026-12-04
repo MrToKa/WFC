@@ -256,7 +256,7 @@ function BackgroundPass({ projectId, accountId, token, preferences, disabled, bl
     void poll();
     return () => { controller.abort(); if (timer) clearTimeout(timer); };
   }, [projectId, token, jobId, storageKey]);
-  const observeJob = useCallback((id: string | null, filtered = false) => {
+  const observeJob = useCallback((id: string | null, filtered = false, keepPending = false) => {
     discoveredJob.current = null;
     setCanStopObservedJob(true);
     lastSaved.current = 0;
@@ -264,10 +264,10 @@ function BackgroundPass({ projectId, accountId, token, preferences, disabled, bl
     setDisplayFiltered(filtered);
     setIssueSelection(null);
     setStopError(null);
-    setJob(null); setJobId(id); setPending(null);
+    setJob(null); setJobId(id);
+    if (!keepPending) setPending(null);
   }, []);
   useEffect(() => {
-    if (pending) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     const discover = async () => {
@@ -278,7 +278,7 @@ function BackgroundPass({ projectId, accountId, token, preferences, disabled, bl
         setDiscoveryError(false);
         if (!latest) return;
         if (latest.id !== jobId) {
-          observeJob(latest.id, latest.filtered);
+          observeJob(latest.id, latest.filtered, true);
           discoveredJob.current = latest.id;
         }
         setCanStopObservedJob(latest.canStop);
@@ -291,7 +291,7 @@ function BackgroundPass({ projectId, accountId, token, preferences, disabled, bl
     };
     void discover();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [projectId, token, jobId, pending, observeJob]);
+  }, [projectId, token, jobId, observeJob]);
   const readStoredSubmission = (value: string | null) => {
     const request = pendingRequest(value, projectId);
     observeJob(storedJobId(value), Boolean(value?.startsWith(filteredJobPrefix) || (request && request !== 'legacy' && request.cableIds)));
@@ -451,7 +451,7 @@ function BackgroundPass({ projectId, accountId, token, preferences, disabled, bl
         {job.preparation.attempt > 1 && <Caption1 block>Preparation attempt {job.preparation.attempt}.</Caption1>}
       </div>}
       {job?.preparation && job.failure && <Caption1 block role="alert">{calculationSubmissionRefusalMessage(job.failure)} ({job.failure})</Caption1>}
-      {!submitting && !pending && job && !job.preparation && counts ? <>
+      {!submitting && job && !job.preparation && counts ? <>
         <ProgressBar value={job.total ? job.completed / job.total : 1} />
         <Caption1 block>Processed: {job.completed} / {job.total}. Calculated: {counts.calculated}; saved: {counts.saved}; saving: {counts.saving}; need review: {counts.review}; skipped or failed: {counts.blocked}; not saved by this run: {counts.unsaved}{counts.unchanged > 0 ? `; unchanged: ${counts.unchanged}` : ''}.</Caption1>
         {blockedReasons.length > 0 ? <><Caption1 block>Current calculation issues</Caption1><ul aria-label="Skipped or failed calculations">

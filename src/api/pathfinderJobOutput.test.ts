@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fetchPathFinderJob } from './pathfinder';
+import { fetchLatestBulkCalculationJob, fetchPathFinderJob } from './pathfinder';
 const id = (n: number) => `1e740000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const item = { cableId: id(3), status: 'calculated', state: 'complete', message: null };
 const job = (update?: unknown) => ({ id: id(2), projectId: id(1), status: 'complete', total: 1, completed: 1, cancelRequested: false,
@@ -22,5 +22,16 @@ describe('exact job automatic output transport', () => {
     { status: 'refused', receiptId: null, reasonCode: 'A'.repeat(97) }])('rejects malformed output evidence: %j', async update => {
     vi.mocked(fetch).mockResolvedValueOnce(Response.json(job(update)));
     await expect(fetchPathFinderJob(id(1), 'token', id(2))).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+  });
+});
+
+describe('project bulk recalculation discovery', () => {
+  it.each([{ id: id(2), filtered: false, canStop: false }, null])('reads the server-selected job: %j', async latest => {
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ job: latest }));
+    await expect(fetchLatestBulkCalculationJob(id(1), 'token')).resolves.toEqual(latest);
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining(`/api/projects/${id(1)}/pathfinder/jobs/latest-bulk-submission`),
+      expect.objectContaining({ method: 'GET', cache: 'no-store', headers: { Authorization: 'Bearer token' } }),
+    );
   });
 });

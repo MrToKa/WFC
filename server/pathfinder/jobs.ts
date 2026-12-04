@@ -290,13 +290,18 @@ export function createPathFinderJobs(pool:Pool,registry:PathFinderRepository) {
         const latest=(await client.query<{id:string;filtered:boolean;canStop:boolean}>(`
           SELECT id, filtered, can_stop AS "canStop" FROM (
             SELECT b.id, b.created_at, COALESCE(b.filtered, b.request ? 'cableIds', false) AS filtered,
-              b.state='submitted' OR b.actor_id=$2 AS can_stop
-            FROM pf_bulk_preparations b WHERE b.project_id=$1
+              b.actor_id=$2 AS can_stop, b.state IN ('waiting','preparing') AS active
+            FROM pf_bulk_preparations b WHERE b.project_id=$1 AND b.state<>'submitted'
             UNION ALL
-            SELECT j.id, j.created_at, false, true FROM pf_jobs j
+            SELECT j.id, COALESCE(b.created_at, j.created_at), COALESCE(b.filtered, false), true,
+              j.state IN ('queued','running') OR EXISTS (
+                SELECT 1 FROM pf_automatic_pair_dispatch d WHERE d.project_id=j.project_id AND d.job_id=j.id
+                  AND (d.status IN ('pending','running') OR (d.status='unknown' AND NOT j.cancel_requested))
+              )
+            FROM pf_jobs j LEFT JOIN pf_bulk_preparations b ON b.project_id=j.project_id AND b.id=j.id
+              AND b.request_sha256=j.bulk_submission_sha256
             WHERE j.project_id=$1 AND j.kind='calculate' AND j.bulk_submission_sha256 IS NOT NULL
-              AND NOT EXISTS (SELECT 1 FROM pf_bulk_preparations b WHERE b.project_id=j.project_id AND b.id=j.id)
-          ) bulk_jobs ORDER BY created_at DESC,id DESC LIMIT 1`,[projectId,who.userId])).rows[0];
+          ) bulk_jobs ORDER BY active DESC, created_at DESC, id DESC LIMIT 1`,[projectId,who.userId])).rows[0];
         return latest ?? null;
       },{sharedProject:true});
     },

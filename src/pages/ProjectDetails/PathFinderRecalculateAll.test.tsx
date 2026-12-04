@@ -47,6 +47,19 @@ it('replaces an older browser-local job with the latest project job', async () =
   expect(fetchPathFinderJob).toHaveBeenCalledWith(id(1), 'token', id(20), expect.any(AbortSignal));
 });
 
+it('shows another login’s running recalculation while preserving local request recovery', async () => {
+  const props = setup();
+  localStorage.setItem(storageKey, 'pending');
+  vi.mocked(fetchLatestBulkCalculationJob).mockResolvedValue({ id: id(20), filtered: false, canStop: false });
+  vi.mocked(fetchPathFinderJob).mockResolvedValue({ ...makeJob('running'), completed: 1 });
+  render(<PathFinderRecalculateAll {...props} />);
+  expect(await screen.findByText(/Processed: 1 \/ 3/)).toBeVisible();
+  expect(screen.getByText('Recalculating cables in the background…')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Find previous recalculation' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Stop recalculation' })).toBeNull();
+  expect(submitAllPathFinderCalculations).not.toHaveBeenCalled();
+});
+
 const filteredQuery = { filter: 'all', search: 'JB_Prod12_01', limit: 100, secondaryDistanceMeters: 2, preferVerticalApproach: true } as const;
 const filterContext = 'b'.repeat(64);
 function FilteredAction() {

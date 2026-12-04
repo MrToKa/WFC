@@ -175,7 +175,7 @@ async function read(response: Response, maximumBytes = 32 * 1024 * 1024, strict 
   try { const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); return strict ? parsePurposeJson(text, { maximumBytes }) : JSON.parse(text); } catch { throw new PathFinderApiError('INVALID_RESPONSE', 502); }
 }
 export async function pathFinderRequest(projectId: string, token: string, path: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE', body?: unknown, signal?: AbortSignal): Promise<Record<string, unknown>> {
-  if (!uuid.safeParse(projectId).success || !token || !/^\/(?:state|locations(?:\/[0-9a-f-]{36}(?:\/binding)?)?|artifacts|match|jobs(?:\/(?:[0-9a-f-]{36}|bulk-submission))?|lookups(?:\/(?:plan|[0-9a-f-]{36}))?|previews(?:\/[0-9a-f-]{36})?|proposals(?:\/[0-9a-f-]{36}(?:\/(?:apply|review|reverse|close-pending-apply))?)?)$/.test(path)) throw new PathFinderApiError('INVALID_REQUEST', 400);
+  if (!uuid.safeParse(projectId).success || !token || !/^\/(?:state|locations(?:\/[0-9a-f-]{36}(?:\/binding)?)?|artifacts|match|jobs(?:\/(?:[0-9a-f-]{36}|bulk-submission|latest-bulk-submission))?|lookups(?:\/(?:plan|[0-9a-f-]{36}))?|previews(?:\/[0-9a-f-]{36})?|proposals(?:\/[0-9a-f-]{36}(?:\/(?:apply|review|reverse|close-pending-apply))?)?)$/.test(path)) throw new PathFinderApiError('INVALID_REQUEST', 400);
   const response = await fetch(`${getApiBaseUrl()}/api/projects/${projectId}/pathfinder${path}`, { method, signal, cache: 'no-store', credentials: 'same-origin', redirect: 'error',
     headers: { Authorization: `Bearer ${token}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
   const value = await read(response);
@@ -255,10 +255,10 @@ export async function cancelPathFinderJob(projectId: string, token: string, jobI
   }
 }
 export async function fetchLatestBulkCalculationJob(projectId: string, token: string, signal?: AbortSignal) {
-  const value = z.object({ id: uuid, filtered: z.boolean(), canStop: z.boolean() }).nullable().safeParse(
+  const value = z.object({ job: z.object({ id: uuid, filtered: z.boolean(), canStop: z.boolean() }).nullable() }).safeParse(
     await pathFinderRequest(projectId, token, '/jobs/latest-bulk-submission', 'GET', undefined, signal));
   if (!value.success) throw new PathFinderApiError('INVALID_RESPONSE', 502);
-  return value.data;
+  return value.data.job;
 }
 export async function fetchLegacyBulkCalculationJob(projectId: string, token: string, signal?: AbortSignal): Promise<string | null> {
   const value = z.object({ jobId: uuid.nullable() }).strict().safeParse(
