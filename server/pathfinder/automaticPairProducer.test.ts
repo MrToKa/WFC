@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import { automaticPairFailureOutcome, createAutomaticPairProducer } from './automaticPairProducer.js';
 import { PathFinderError } from './errors.js';
 
@@ -20,6 +21,51 @@ describe('bounded automatic pair service', () => {
   it('bounds each tick to five claims', async () => {
     const f = fixture(); f.dispatch.claim.mockReset().mockResolvedValue(f.claim); await f.producer.tick(); expect(f.writer.apply).toHaveBeenCalledTimes(5);
     expect(f.dispatch.reconcileNext).toHaveBeenCalledOnce(); expect(f.dispatch.reconcileNext).toHaveBeenCalledWith(f.writer.inspectInTransaction, expect.any(AbortSignal));
+  });
+  it('wakes on a result, drains several batches immediately and then goes idle', async () => {
+    const f = fixture();
+    const queue: typeof f.claim[] = [];
+    f.dispatch.claim.mockReset().mockImplementation(async () => queue.shift() ?? null);
+    try {
+      f.producer.start();
+      await nextTurn();
+      expect(f.dispatch.claim).toHaveBeenCalledOnce();
+      const cables = Array.from({ length: 13 }, (_, index) => ({ ...f.claim, cableId: String(index) }));
+      queue.push(...cables);
+      f.producer.wake();
+      await vi.waitFor(() => expect(f.dispatch.finish).toHaveBeenCalledTimes(cables.length), { interval: 5, timeout: 500 });
+      for (const [index, cable] of cables.entries())
+        expect(f.dispatch.finish).toHaveBeenNthCalledWith(index + 1, cable, { status: 'written', receiptId: 'R' });
+      const claims = f.dispatch.claim.mock.calls.length;
+      await nextTurn();
+      expect(f.dispatch.claim).toHaveBeenCalledTimes(claims);
+    } finally { await f.producer.stop(); }
+  });
+  it('remembers a wake arriving while the last empty claim is still in flight', async () => {
+    const f = fixture();
+    let finishEmpty!: () => void;
+    f.dispatch.claim.mockReset()
+      .mockImplementationOnce(() => new Promise(resolve => { finishEmpty = () => resolve(null); }))
+      .mockResolvedValueOnce(f.claim).mockResolvedValue(null);
+    try {
+      f.producer.start();
+      await nextTurn();
+      expect(f.dispatch.claim).toHaveBeenCalledOnce();
+      f.producer.wake(); f.producer.wake();
+      finishEmpty();
+      await vi.waitFor(() => expect(f.dispatch.finish).toHaveBeenCalledOnce(), { interval: 5, timeout: 500 });
+      expect(f.writer.apply).toHaveBeenCalledOnce();
+    } finally { await f.producer.stop(); }
+  });
+  it('discovers ready work even when the wake was missed', async () => {
+    const f = fixture();
+    f.dispatch.claim.mockReset().mockResolvedValueOnce(null).mockResolvedValueOnce(f.claim).mockResolvedValue(null);
+    try {
+      f.producer.start();
+      await nextTurn();
+      expect(f.writer.apply).not.toHaveBeenCalled();
+      await vi.waitFor(() => expect(f.dispatch.finish).toHaveBeenCalledOnce(), { interval: 20, timeout: 2500 });
+    } finally { await f.producer.stop(); }
   });
   it('offers exhausted commands only to business-read-only reconciliation and never directly to apply', async () => {
     const f = fixture(); f.dispatch.claim.mockReset().mockResolvedValue(null); await f.producer.tick();

@@ -198,8 +198,9 @@ function fixture(options: { count?: number; engineFailure?: boolean; unknownComm
   const metadataRead=vi.fn(async()=>({fingerprint:'unchanged-shared-metadata',common:{inputs:{},status:'ready',bindingContext:{}} as BarrierCommonCalculationCollection}));
   const replicaCollect=vi.fn(async(client:PoolClient,projectId:string,cableId:string)=>seams.collect(client,projectId,cableId));
   const reuse=createVerifiedSameEndpointReuse({request:buildCableEngineRequest,readMetadata:metadataRead,collect:replicaCollect});
-  const worker = createPathFinderWorker(pool, {} as PathFinderJobs, () => engine, async () => f.dependencies.engineIdentity,reuse); active.push(worker);
-  return { worker, engine, job, items, proposals, outputs,autoLengths, collections, events,metadataRead,replicaCollect,reuse,capacityObservations,assessedCables, get slices() { return slices; } };
+  const resultCommitted = vi.fn();
+  const worker = createPathFinderWorker(pool, {} as PathFinderJobs, () => engine, async () => f.dependencies.engineIdentity,reuse,resultCommitted); active.push(worker);
+  return { worker, resultCommitted, engine, job, items, proposals, outputs,autoLengths, collections, events,metadataRead,replicaCollect,reuse,capacityObservations,assessedCables, get slices() { return slices; } };
 }
 beforeEach(() => { vi.resetAllMocks(); seams.identity.mockResolvedValue(syntheticBarrierEngineIdentity()); seams.blockedSides.mockReturnValue([]); });
 afterEach(async () => { for (const worker of active.splice(0)) await worker.stop().catch(() => undefined); });
@@ -212,6 +213,7 @@ describe('exact same-endpoint computation reuse across actual one-item worker sl
       await vi.waitFor(() => expect(f.job.state, f.job.failure ?? undefined).toBe('complete'));
       await f.worker.stop();
       expect(f.proposals.map(proposal => proposal.status)).toEqual(['calculated']);
+      expect(f.resultCommitted).toHaveBeenCalledOnce();
       expect(f.engine.execute).toHaveBeenCalledTimes(nativeCalls);
     });
 
@@ -412,12 +414,14 @@ describe('exact same-endpoint computation reuse across actual one-item worker sl
     f.worker.start();await vi.waitFor(()=>expect(f.job.state).toBe('failed'));await f.worker.stop();
     expect(f.engine.execute).toHaveBeenCalledOnce();expect(f.proposals).toHaveLength(1);expect(f.job.completed).toBe(1);
     expect(f.autoLengths).toHaveLength(1);expect(f.autoLengths[0].cableId).toBe(f.items[0].cable_id);
+    expect(f.resultCommitted).toHaveBeenCalledOnce();
     expect(seams.publish).toHaveBeenCalledTimes(2);expect(seams.physical).toHaveBeenCalledOnce();expect(seams.snapshot).toHaveBeenCalledOnce();
     expect(f.replicaCollect).toHaveBeenCalledTimes(2);
   });
   it('does not seed source work whose completion acknowledgement is unknown', async () => {
     const f = fixture({ count: 2, unknownCommit: true }); f.worker.start(); await vi.waitFor(() => expect(f.job.state).toBe('complete')); await f.worker.stop();
     expect(f.events).toContain('unknown-commit'); expect(f.engine.execute).toHaveBeenCalledTimes(2);
+    expect(f.resultCommitted).toHaveBeenCalledOnce();
     expect(new Set(f.proposals.map(proposal => proposal.result.requestId)).size).toBe(2);
   });
   it.each(['location', 'logical pair', 'settings', 'category'] as const)('runs native calculation again for a changed recipient %s', async change => {

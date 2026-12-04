@@ -47,7 +47,12 @@ import { createManualRoutingWorker } from './manualRoutingWorker.js';
 let runtime:ReturnType<typeof createRuntime>|undefined;
 function createRuntime() {
   const sameEndpointReuse=createVerifiedSameEndpointReuse({request:buildCableEngineRequest});
-  const registry = createPathFinderRepository(pool),jobs = createPathFinderJobs(pool,registry),apply = createPathFinderApply(pool),worker = createPathFinderWorker(pool,jobs,undefined,undefined,sameEndpointReuse);
+  const registry = createPathFinderRepository(pool),jobs = createPathFinderJobs(pool,registry),apply = createPathFinderApply(pool);
+  const automaticPairDispatch=createAutomaticPairDispatch(pool),automaticPairWriter=createAutomaticPairWriter(pool,{
+    verifiedCurrent:(client,dependencies,result,signal)=>sameEndpointReuse.current(client,dependencies,undefined,result,signal),
+  });
+  const automaticPairProducer=createAutomaticPairProducer(automaticPairDispatch,automaticPairWriter);
+  const worker=createPathFinderWorker(pool,jobs,undefined,undefined,sameEndpointReuse,automaticPairProducer.wake);
   const recalculations=createRecalculationRepository(pool,jobs);
   const bulkPreparations=createBulkPreparationQueue(pool,jobs.create,()=>new Pool({connectionString:config.databaseUrl,max:1,connectionTimeoutMillis:5000,statement_timeout:15000,query_timeout:20000}));
   const producer=createRecalculationProducer(recalculations,{beforeTick:createCalculationEngineObserver(pool,()=>worker.failureCode)});
@@ -56,10 +61,6 @@ function createRuntime() {
   const locationImpactProducer=createLocationImpactProducer(locationImpacts);
   const initialFillAttempts=createInitialFillAttempts(pool),initialFillWriter=createInitialFillWriter(pool);
   const initialFillProducer=createInitialFillProducer(initialFillAttempts,initialFillWriter),initialFillProgress=createInitialFillProgress(pool);
-  const automaticPairDispatch=createAutomaticPairDispatch(pool),automaticPairWriter=createAutomaticPairWriter(pool,{
-    verifiedCurrent:(client,dependencies,result,signal)=>sameEndpointReuse.current(client,dependencies,undefined,result,signal),
-  });
-  const automaticPairProducer=createAutomaticPairProducer(automaticPairDispatch,automaticPairWriter);
   const manualRoutingWorker=createManualRoutingWorker(pool,{execute:(request,signal)=>worker.executeManualRoute(request,signal)});
   const controlConfiguration=process.env.PF_PRODUCER_CONTROL_KEY?{
     key:process.env.PF_PRODUCER_CONTROL_KEY,owner:process.env.PF_PRODUCER_OWNER,project:process.env.PF_PRODUCER_PROJECT,

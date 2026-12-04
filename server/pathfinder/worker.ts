@@ -172,7 +172,7 @@ export async function retireSupersededCableItem(client:PoolClient,job:Row,cableI
   if(changed.rows.length)await client.query('UPDATE pf_jobs SET completed=completed+1,updated_at=NOW() WHERE id=$1 AND owner_token=$2',[job.id,job.owner_token]);
   return true;
 }
-async function executeJob(pool:Pool,job:Row,stopping:AbortSignal,ownedEngine:EngineExecutor,reuse:VerifiedSameEndpointReuse,capacityCache?:CapacityBatchCache):Promise<void> {
+async function executeJob(pool:Pool,job:Row,stopping:AbortSignal,ownedEngine:EngineExecutor,reuse:VerifiedSameEndpointReuse,capacityCache?:CapacityBatchCache,onResultCommitted?:()=>void):Promise<void> {
   const timing=createCalculationPhaseTimings(job.id);
   const engine:EngineExecutor={execute:(request,signal)=>timing.measure('native',()=>ownedEngine.execute(request,signal)),close:()=>ownedEngine.close()};
   const snapshot=(id:string,expectedHash:string)=>timing.measure('snapshot-read',()=>readSnapshot(id,expectedHash));
@@ -625,6 +625,7 @@ async function executeJob(pool:Pool,job:Row,stopping:AbortSignal,ownedEngine:Eng
           centreHeadsAppended=true;
         }
       },'settlement');
+      onResultCommitted?.();
       // Already retired atomically with the heads; no post-commit race with the
       // heartbeat or the generation invalidated by our own successful mutation.
       if(centreHeadsAppended)return;
@@ -660,7 +661,7 @@ async function executeJob(pool:Pool,job:Row,stopping:AbortSignal,ownedEngine:Eng
 /** One DB advisory-lock owner serializes .NET/cache access across backend processes. */
 export function createPathFinderWorker(pool:Pool,_jobs:PathFinderJobs,engineFactory:()=>EngineExecutor=createConfiguredEngineExecutor,
   identityReader:(options?:{force?:boolean})=>Promise<CalculationEngineIdentity>=barrierCalculationEngineIdentity,
-  sharedReuse?:VerifiedSameEndpointReuse) {
+  sharedReuse?:VerifiedSameEndpointReuse,onResultCommitted?:()=>void) {
   const controller = new AbortController(); let work:Promise<void>|undefined,fatalStop:unknown,unavailableCode:string|undefined;
   const preparation = createPreparationEngineLane();
   const manualRouting = createPreparationEngineLane(true);
@@ -745,7 +746,7 @@ export function createPathFinderWorker(pool:Pool,_jobs:PathFinderJobs,engineFact
                   else if (!batch || batch.jobId !== job.id || batch.projectId !== job.project_id) {
                     batch = { jobId: job.id, projectId: job.project_id, cache: createCapacityBatchCache() };
                   }
-                  await executeJob(pool,job,controller.signal,engine!,reuse,batch?.cache);
+                  await executeJob(pool,job,controller.signal,engine!,reuse,batch?.cache,onResultCommitted);
                 } else {
                   batch = undefined;
                   await delay(1000,undefined,{signal:controller.signal});
