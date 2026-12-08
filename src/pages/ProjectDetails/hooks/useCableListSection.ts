@@ -1,4 +1,5 @@
 import { excelImportErrorToast, excelImportSuccessToast } from '@/utils/excelImportFeedback';
+import { isBlankCableRouting } from '../../../../shared/cableRoutingControl';
 import { describeRoutingImportConflict } from '../../../../shared/cableRoutingImport';
 import { PATHFINDER_CALCULATION_AUTHORITY_MS } from '../../../../shared/pathfinderCalculationAuthority';
 import type { CableImportDialogState } from '../CableImportDialog';
@@ -927,7 +928,7 @@ export const useCableListSection = ({
           break;
         }
         case 'routing': {
-          const normalized = draft.routing.trim();
+          const normalized = isBlankCableRouting(draft.routing) ? '' : draft.routing.trim();
           const current = (
             cable.routingControl
               ? (cable.routingControl.manualRouting ?? '')

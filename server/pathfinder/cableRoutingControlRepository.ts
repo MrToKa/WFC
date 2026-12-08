@@ -6,7 +6,7 @@ import { autoLengthSourceSchema } from './autoLengthStore.js';
 import type { CableRoutingReadView } from '../../shared/cableRoutingView.js';
 import type { JobPrincipal } from './jobContracts.js';
 import { applyCableRoutingMutation, automaticRoutingWriteAllowed, cableRoutingControlSchema, emptyRoutingControl,
-  executionRoutingReasons, latchExecutionRouting, normalizeRouting, releaseExecutionRouting, type CableExecutionFacts, type CableRoutingControl,
+  executionRoutingReasons, isBlankCableRouting, latchExecutionRouting, normalizeRouting, releaseExecutionRouting, type CableExecutionFacts, type CableRoutingControl,
   type CableRoutingMutation } from '../../shared/cableRoutingControl.js';
 import { policyRevisionSchema } from '../../shared/pathfinderPurposePolicy.js';
 import { PathFinderError } from './errors.js';
@@ -100,16 +100,16 @@ export async function applyCableRoutingControlInTransaction(client: Queryable, i
   const importNoop = input.mutation?.kind === 'import' && (!input.mutation.present || !input.mutation.protect && normalizeRouting(input.mutation.routing) === null);
   const manualNoop=input.mutation?.kind==='manual'&&!mutation.changed&&input.unlockReason===undefined;
   let currentAutomatic: string | null = null;
-  const importsProvisional = input.mutation?.kind === 'import' && input.mutation.present && Boolean(input.mutation.routing?.trim());
-  if(input.mutation && !mutation.blockedReasons.length && !importNoop && !manualNoop && !next.executionLocked && !next.manualProtected && !importsProvisional) {
+  const importedRouting = input.mutation?.kind === 'import' && input.mutation.present && !isBlankCableRouting(input.mutation.routing)
+    ? input.mutation.routing?.trim() ?? null : null;
+  if(input.mutation && !mutation.blockedReasons.length && !importNoop && !manualNoop && !next.executionLocked && !next.manualProtected && importedRouting === null) {
     const value=(row:Row,camel:string,snake:string)=>row[camel]??row[snake]??null;
     const inputsChanged=[['fromLocation','from_location'],['toLocation','to_location'],['mto','mto'],['cableTypeId','cable_type_id']]
       .some(([camel,snake])=>value(input.before,camel,snake)!==value(input.after,camel,snake));
     if(!inputsChanged)currentAutomatic=await(await import('./currentAutomaticRouting.js')).readCurrentAutomaticRouting(client,input.projectId,input.cableId);
   }
   const effective = mutation.blockedReasons.length || importNoop || manualNoop ? input.before.routing ?? null : next.executionLocked ? next.executionRouting : input.mutation
-    ? next.manualProtected ? next.manualRouting : input.mutation.kind === 'import' && input.mutation.present && input.mutation.routing?.trim()
-      ? input.mutation.routing.trim() : currentAutomatic
+    ? next.manualProtected ? next.manualRouting : importedRouting ?? currentAutomatic
     : input.after.routing ?? input.before.routing ?? null;
   // A first execution report must freeze the route accepted by the imminent
   // cable UPDATE. Persisting its latch here would make the BEFORE UPDATE fence

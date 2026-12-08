@@ -82,7 +82,7 @@ describe('cable routing review and inline submission', () => {
       expectedRoutingControlRevision: '8',
     });
   });
-  it('clears manual protection with the route, carrying both revision fences', async () => {
+  it.each(['', ' - '])('clears manual protection for routing %j, carrying both revision fences', async (routing) => {
     const manual = {
       ...cable,
       routingControl: { ...emptyRoutingControl(), manualRouting: '/M', manualProtected: true },
@@ -90,13 +90,18 @@ describe('cable routing review and inline submission', () => {
     api.fetchCables.mockResolvedValue({ cables: [manual] });
     const { result } = mount();
     await waitFor(() => expect(result.current.cables).toHaveLength(1));
-    act(() => result.current.handleCableDraftChange(cable.id, 'routing', ''));
+    act(() => result.current.handleCableDraftChange(cable.id, 'routing', routing));
     await act(() => result.current.handleCableTextFieldBlur(manual, 'routing'));
     expect(api.updateCable).toHaveBeenCalledWith(
       'token',
       'project',
       'cable',
-      expect.objectContaining({ routing: '', manualRoutingProtected: false }),
+      {
+        routing: '',
+        manualRoutingProtected: false,
+        expectedCableWriteRevision: '15',
+        expectedRoutingControlRevision: '8',
+      },
     );
   });
   it('uploads for preview only, then commits exactly the reviewed file and revision', async () => {

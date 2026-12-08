@@ -24,6 +24,9 @@ describe('routing and execution edit form', () => {
     const unchecked = changeCableFormField(edited, 'manualRoutingProtected', 'false');
     expect(buildCableInput(unchecked).input.manualRoutingProtected).toBe(false);
     expect(changeCableFormField(edited, 'routing', '').manualRoutingProtected).toBe('false');
+    const reset = changeCableFormField(edited, 'routing', ' - ');
+    expect(reset.manualRoutingProtected).toBe('false');
+    expect(buildCableInput(reset).input).toMatchObject({ routing: '', manualRoutingProtected: false });
     expect(
       changeCableFormField(unchecked, 'routing', unchecked.routing).manualRoutingProtected,
     ).toBe('false');

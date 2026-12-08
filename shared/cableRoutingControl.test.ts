@@ -29,6 +29,15 @@ describe('explicit cable routing intentions', () => {
     const cleared = applyCableRoutingMutation({ ...input, control: edited, mutation: { kind: 'manual', routing: '' } }).control;
     expect(effectiveCableRouting(cleared, null)).toBeNull();
   });
+  it('clears manual protection for a standalone dash and permits automatic routing', () => {
+    const result = applyCableRoutingMutation({
+      control: manual(), facts, automaticRouting: null, mutation: { kind: 'manual', routing: ' - ' },
+    });
+    expect(result.control).toEqual(emptyRoutingControl());
+    expect(result.changed).toBe(true);
+    expect(automaticRoutingWriteAllowed(result.control, facts)).toBe(true);
+    expect(routingSegments('/BC-01')).toEqual(['BC-01']);
+  });
   it.each([false, true])('filled import accepts value and never removes existing protection (%s)', protect => {
     expect(applyCableRoutingMutation({ control: manual(), facts, automaticRouting: null, mutation: { kind: 'import', present: true, routing: '/B004', protect } }).control)
       .toMatchObject({ manualRouting: '/B004', manualProtected: true });

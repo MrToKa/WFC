@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isBlankCableRouting } from '../shared/cableRoutingControl.js';
 import { trayAutoLengthReferenceSchema, trayLengthSourceSchema } from '../shared/trayAutoLength.js';
 import { CABLE_LIST_COLUMN_IDS } from './models/cableListColumns.js';
 import { CABLE_MTO_VALUES } from './models/cable.js';
@@ -470,7 +471,10 @@ export const updateStandardMaterialSchema = createStandardMaterialSchema
 const cableStringField = z.string().trim().max(500).optional();
 const cableMtoField = z.enum(CABLE_MTO_VALUES).nullable().optional();
 
-const cableRoutingField = z.string().trim().max(16384).refine(value => !/[\u0000-\u001f\u007f-\u009f]/u.test(value), { message:'Routing cannot contain control characters' }).nullable().optional();
+const cableRoutingField = z.string().trim().max(16384)
+  .refine(value => !/[\u0000-\u001f\u007f-\u009f]/u.test(value), { message:'Routing cannot contain control characters' })
+  .transform(value => isBlankCableRouting(value) ? null : value)
+  .nullable().optional();
 const cableDateField = z.string().trim().refine(value => {
   if (!value) return true;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;

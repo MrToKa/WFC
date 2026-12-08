@@ -25,7 +25,7 @@ import { readAutoLengths } from '../pathfinder/autoLengthStore.js';
 import { applyCableRoutingControlInTransaction, initializeImportedCableRoutingControl, cableExecutionFacts, readCableRoutingViews } from '../pathfinder/cableRoutingControlRepository.js';
 import { requestPrincipal } from '../pathfinder/auth.js';
 import { CABLE_EXECUTION_EXCEL_COLUMNS, parseCableExcelDate, styleCableRoutingCell } from '../utils/cableRoutingExcel.js';
-import { executionRoutingReasons, normalizeRouting } from '../../shared/cableRoutingControl.js';
+import { executionRoutingReasons, isBlankCableRouting, normalizeRouting } from '../../shared/cableRoutingControl.js';
 import type { CableRoutingImportSummary } from '../../shared/cableRoutingImport.js';
 import { PathFinderError } from '../pathfinder/errors.js';
 import { autoLengthViewSchema, emptyAutoLengthView, type AutoLengthView } from '../../shared/pathfinderAutoLength.js';
@@ -2655,7 +2655,8 @@ cablesRouter.patch(
         const observed = (await client.query<{revision:string}>('SELECT cable_write_revision::text AS revision FROM cables WHERE project_id=$1 AND id=$2 FOR UPDATE', [projectId, cableId])).rows[0];
         if (observed?.revision !== controls.expectedCableWriteRevision) throw new PathFinderError('CABLE_WRITE_CONFLICT',409);
       }
-      const routeEdited = routing !== undefined && nextSnapshot.routing !== currentSnapshot.routing;
+      const routeEdited = routing !== undefined &&
+        (nextSnapshot.routing === null || nextSnapshot.routing !== currentSnapshot.routing);
       const factsChanged = JSON.stringify(cableExecutionFacts(currentSnapshot)) !== JSON.stringify(cableExecutionFacts(nextSnapshot));
       if (routeEdited || controls.manualRoutingProtected !== undefined || controls.executionUnlockReason !== undefined || factsChanged) {
         const auto = (await readCableRoutingViews(client, projectId, [cableId])).get(cableId);
@@ -3752,11 +3753,8 @@ cablesRouter.post(
 
       if (columnAvailability.remarks) fields.remarks = String(row[LIST_OUTPUT_HEADERS.remarks] ?? '') || null;
       if (columnAvailability.routing) {
-        fields.routing = normalizeOptionalString(
-          typeof row[LIST_OUTPUT_HEADERS.routing] === 'number'
-            ? String(row[LIST_OUTPUT_HEADERS.routing])
-            : (row[LIST_OUTPUT_HEADERS.routing] as string | null | undefined),
-        );
+        const route = String(row[LIST_OUTPUT_HEADERS.routing] ?? '').trim();
+        fields.routing = isBlankCableRouting(route) ? null : route;
       }
 
       if (columnAvailability.delivery) {

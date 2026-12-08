@@ -14,10 +14,14 @@ export const ROUTING_EXECUTION_REASONS = ['INSTALL_LENGTH_RECORDED', 'PULL_DATE_
 export type RoutingExecutionReason = typeof ROUTING_EXECUTION_REASONS[number];
 export const emptyRoutingControl = (): CableRoutingControl => ({ schemaVersion: 'wfc.cable-routing-control.v1',
   manualRouting: null, manualProtected: false, executionLocked: false, executionRouting: null });
+export const isBlankCableRouting = (value: string | null | undefined): boolean => {
+  const text = value?.trim() ?? '';
+  return text === '' || text === '-';
+};
 export const normalizeRouting = (value: string | null): string | null => {
   if (value === null) return null;
   const parsed = routing.parse(value.normalize('NFC').trim());
-  return parsed || null;
+  return isBlankCableRouting(parsed) ? null : parsed;
 };
 export function executionRoutingReasons(facts: CableExecutionFacts, latched = false): RoutingExecutionReason[] {
   const reasons: RoutingExecutionReason[] = [];

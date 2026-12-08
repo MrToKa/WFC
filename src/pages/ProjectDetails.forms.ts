@@ -10,6 +10,7 @@ import {
 } from '@/api/client';
 
 import { parseNumberInput, toNullableString } from './ProjectDetails.utils';
+import { isBlankCableRouting } from '../../shared/cableRoutingControl';
 
 export const CABLE_TYPES_PER_PAGE = 10;
 export const CABLE_LIST_PER_PAGE = 10;
@@ -401,7 +402,7 @@ export function changeCableFormField(
     ...values,
     [field]: value,
     ...(field === 'routing' && value !== values.routing
-      ? { manualRoutingProtected: String(Boolean(value.trim())) }
+      ? { manualRoutingProtected: String(!isBlankCableRouting(value)) }
       : {}),
   };
 }
@@ -487,6 +488,7 @@ export const buildCableInput = (
     remarks: toNullableString(values.remarks ?? ''),
     delivery: normalize(values.delivery),
   };
+  if (isBlankCableRouting(input.routing)) input.routing = '';
 
   const normalizedMto = values.mto.trim();
   if (normalizedMto === '') {
@@ -511,7 +513,7 @@ export const buildCableInput = (
 
   if (values.manualRoutingProtected !== undefined)
     input.manualRoutingProtected =
-      values.manualRoutingProtected === 'true' && Boolean(values.routing.trim());
+      values.manualRoutingProtected === 'true' && !isBlankCableRouting(values.routing);
   if (values.expectedCableWriteRevision)
     input.expectedCableWriteRevision = values.expectedCableWriteRevision;
   if (values.expectedRoutingControlRevision)
