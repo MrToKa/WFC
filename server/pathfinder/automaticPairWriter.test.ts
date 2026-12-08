@@ -5,7 +5,7 @@ import { AUTOMATIC_PAIR_POLICY, automaticPairMandateHashInput, automaticPairProv
 import { syntheticBarrierWriteInputs } from './barrierWriteFixtures.js';
 import { automaticPairHash, createAutomaticPairReceiptProofReader } from './automaticPairReceiptProof.js';
 import { automaticPairBaselineSnapshot, automaticPairMaterialState } from './automaticPairSnapshot.js';
-import { automaticPairIdempotencyKey, createAutomaticPairWriter } from './automaticPairWriter.js';
+import { automaticPairIdempotencyKey, createAutomaticPairWriter, type AutomaticPairWriterAdapters } from './automaticPairWriter.js';
 import { schedulerTransaction } from './schedulerTransaction.js';
 import { createVerifiedSameEndpointReuse, type VerifiedSameEndpointReuse } from './verifiedSameEndpointReuse.js';
 import { buildCableEngineRequest } from './worker.js';
@@ -13,11 +13,14 @@ import type { BarrierCommonCalculationCollection } from './dependencies.js';
 import { automaticPairFailureOutcome } from './automaticPairProducer.js';
 import type { readCurrentPositiveCapacity } from './capacityClearWrite.js';
 import { readAutomaticPairOwnership } from './automaticPairOwnership.js';
+import * as bundlePlans from './cableRouteBundles.js';
 
 type Row = Record<string, any>;
-function fixture(options:{reuse?:VerifiedSameEndpointReuse;cableId?:string;capacityClear?:boolean;positiveCapacity?:boolean;sequence?:number;routeCode?:string}={}) {
+function fixture(options:{reuse?:VerifiedSameEndpointReuse;cableId?:string;capacityClear?:boolean;positiveCapacity?:boolean;sequence?:number;routeCode?:string;
+  bundle?:{jobId:string;now:number}}={}) {
   const { dependencies, result, id } = syntheticBarrierWriteInputs(options.routeCode);
   if(options.cableId)dependencies.cableId=options.cableId;
+  if(options.bundle)dependencies.settings.endpointBundling='same-endpoint-pair-v1';
   if(options.capacityClear||options.positiveCapacity)
     dependencies.settings.trayCapacity={enabled:true,minimumFreeSpacePercent:30,tolerancePercentagePoints:3,layoutSha256:'c'.repeat(64)};
   if(options.capacityClear){
@@ -28,16 +31,17 @@ function fixture(options:{reuse?:VerifiedSameEndpointReuse;cableId?:string;capac
     if(result.schemaVersion==='pathfinder.model.response.v3')Object.assign(result.barriers,{proof:null,qualification:null,directSecondary:null,
       connectors:{from:null,to:null},diagnostics:{...result.barriers.diagnostics,status:'blocked'}});
   }
-  const now = Date.now(), offset = (options.sequence ?? 0) * 100, historyId = id(81 + offset), projectId = dependencies.projectId,
-    cableId = dependencies.cableId, jobId = id(4 + offset), actorId = id(13);
+  const now = options.bundle?.now ?? Date.now(), offset = (options.sequence ?? 0) * 100, historyId = id(81 + offset), projectId = dependencies.projectId,
+    cableId = dependencies.cableId, jobId = options.bundle?.jobId ?? id(4 + offset), actorId = id(13);
   const baseline: Row = { id: cableId, project_id: projectId, cable_id: 1, mto: 'LV', from_location: 'FROM', to_location: 'TO', cable_type_id: id(17),
-    routing: '/OLD', design_length: '10', install_length: '99', cable_write_revision: '7', revision: '1', tag: 'Cable', delivery: null,
+    routing: '/OLD', design_length: '10', install_length: options.bundle ? null : '99', cable_write_revision: '7', revision: '1', tag: 'Cable', delivery: null,
     pull_date: null, connected_from: null, connected_to: null, tested: null, materials_initialized: false, materials_customized: false,
     updated_at: new Date(now - 1000).toISOString() };
   const owned = { kind: 'automatic' as const, originReceiptId: id(60), previousReceiptId: id(60), previousReceiptSha256: 'a'.repeat(64), afterCableWriteRevision: '7', history: { id: id(61), version: '3' } };
   const draft: AutomaticPairMandate = { schemaVersion: 'wfc.pf.automatic-pair-mandate.v1', id: id(5 + offset), projectId, jobId, cableId, actorId,
     actorAdminRevision: '2', loginId: id(14), loginExpiresAt: new Date(now + 60000).toISOString(), authorityExpiresAt: new Date(now + 30000).toISOString(),
-    installationEpoch: id(15), createdAt: new Date(now - 500).toISOString(), policy: AUTOMATIC_PAIR_POLICY, source: { kind: 'explicit-job' },
+    installationEpoch: id(15), createdAt: new Date(now - 500).toISOString(), policy: AUTOMATIC_PAIR_POLICY,
+    source: { kind: 'explicit-job', ...(options.bundle ? { bulkSubmission: true as const } : {}) },
     requestSha256: 'b'.repeat(64), dependencyHash: automaticPairHash(dependencies), cableWriteRevision: '7', baselineSha256: automaticPairHash(baseline), ownership: owned, contentSha256: '0'.repeat(64) };
   const mandate = { ...draft, contentSha256: automaticPairHash(automaticPairMandateHashInput(draft)) };
   const p: Row = { id: id(3 + offset), job_id: jobId, cable_id: cableId, proposal_hash: 'c'.repeat(64), dependency_hash: automaticPairHash(dependencies), status: options.capacityClear?'no_path':'calculated', dependencies, result,
@@ -86,12 +90,61 @@ function fixture(options:{reuse?:VerifiedSameEndpointReuse;cableId?:string;capac
     return {schemaVersion:'wfc.pf.capacity-clear-evidence.v1' as const,projectId,cableId,dependencySha256:automaticPairHash(dependencies),engineResultSha256:automaticPairHash(result),verifiedExclusions:checked};});
   const clearApplicability=vi.fn(async()=>true);
   const currentPositiveCapacity=vi.fn<typeof readCurrentPositiveCapacity>(async()=>true);
-  const writer = createAutomaticPairWriter(pool, { collect: collect as any, ownership, mandateFence, barrierFence, snapshot: snapshot as any,capacityEvidence,clearApplicability,currentPositiveCapacity,
+  const adapters: AutomaticPairWriterAdapters = { collect: collect as any, ownership, mandateFence, barrierFence, snapshot: snapshot as any,capacityEvidence,clearApplicability,currentPositiveCapacity,
     seal: vi.fn(async () => seal) as any, applicability: applicability as any, history, proof: proof as any,
-    ...(options.reuse?{verifiedCurrent:(client,deps,result,signal)=>options.reuse!.current(client,deps,undefined,result,signal)}:{}) });
+    ...(options.reuse?{verifiedCurrent:(client,deps,result,signal)=>options.reuse!.current(client,deps,undefined,result,signal)}:{}) };
+  const writer = createAutomaticPairWriter(pool, adapters);
   const claim = { projectId, jobId, cableId, ownerToken: id(90), leaseExpiresAt: new Date(now + 60000).toISOString() };
   return { state, baseline, mandate, p, seal, dependencies, result, owned, collect, ownership, mandateFence, barrierFence, snapshot, proof, applicability, fence, history, query, release,
-    capacityEvidence,clearApplicability,currentPositiveCapacity,client:{query} as unknown as PoolClient,run: () => writer.apply(claim, fence), inspect: () => schedulerTransaction(pool, client => writer.inspectInTransaction(client, claim)) };
+    capacityEvidence,clearApplicability,currentPositiveCapacity,adapters,claim,client:{query} as unknown as PoolClient,
+    run: () => writer.apply(claim, fence), inspect: () => schedulerTransaction(pool, client => writer.inspectInTransaction(client, claim)) };
+}
+function bundleFixture() {
+  const { id } = syntheticBarrierWriteInputs();
+  const bundle = { jobId: id(4), now: Date.now() };
+  const leader = fixture({ bundle });
+  const peer = fixture({ bundle, sequence: 1, cableId: id(102) });
+  const members = [leader, peer];
+  const memberIds = members.map(({ claim }) => claim.cableId);
+  const byCable = (cableId: string) => members.find(member => member.claim.cableId === cableId)!;
+  const dispatch = memberIds.map((cable_id, index) => ({ cable_id, item_state: 'complete', item_status: 'calculated',
+    status: index === 0 ? 'running' : 'pending', claimable: index !== 0, current_projection: true, receiptId: null as string | null }));
+  let dispatchBackup = structuredClone(dispatch);
+  const query = vi.fn(async (sql: string, args: any[] = []) => {
+    if (['BEGIN', 'COMMIT', 'ROLLBACK'].includes(sql)) {
+      if (sql === 'BEGIN') dispatchBackup = structuredClone(dispatch);
+      if (sql === 'ROLLBACK') dispatch.splice(0, dispatch.length, ...dispatchBackup);
+      for (const member of members) await member.query(sql, args);
+      return { rows: [] };
+    }
+    if (sql.includes('automatic-pair:bundle-members')) {
+      expect(args).toEqual([leader.claim.projectId, bundle.jobId, memberIds]);
+      return { rows: structuredClone(dispatch) };
+    }
+    if (sql.includes('automatic-pair:bundle-reserve') || sql.includes('automatic-pair:finish')) {
+      const row = dispatch.find(member => member.cable_id === args[2])!;
+      row.status = sql.includes('automatic-pair:bundle-reserve') ? 'running' : args[3];
+      if (row.status !== 'running') row.receiptId = args[4];
+      return { rows: [], rowCount: 1 };
+    }
+    const cableId = sql.includes('automatic-pair:mandate') || sql.includes('automatic-pair:result') ? args[2]
+      : sql.startsWith('INSERT INTO pf_apply_receipts') ? args[6]
+      : sql.includes('write-history') ? args[0] : args[1];
+    return (byCable(cableId) ?? leader).query(sql, args);
+  });
+  const pool = { connect: async () => ({ query, release: vi.fn() }) } as unknown as Pool;
+  const writer = createAutomaticPairWriter(pool, { ...leader.adapters,
+    collect: (...args) => byCable(args[2]).adapters.collect!(...args),
+    seal: (...args) => members.find(member => member.p.id === args[1].proposalId)!.adapters.seal!(...args),
+    ownership: (...args) => byCable(args[1].cableId).adapters.ownership!(...args),
+    mandateFence: (...args) => byCable(args[1].cableId).adapters.mandateFence!(...args),
+    history: (...args) => byCable(args[1].cableId).adapters.history!(...args),
+  });
+  const plan = vi.spyOn(bundlePlans, 'readEndpointBundlePlan').mockImplementation(async (_client, _claim, _cache, mode) => ({
+    groupCableIds: memberIds,
+    bundleRoute: { kind: 'required', routeCodes: mode === 'calculation' ? leader.result.route!.routeCodes : ['/OLD'] },
+  }));
+  return { leader, peer, members, dispatch, plan, run: () => writer.apply(leader.claim, leader.fence) };
 }
 function engineeringAdmission(f: ReturnType<typeof fixture>, empty = false) {
   if (empty) {
@@ -127,6 +180,45 @@ function historicalWriterProof(fixtures: ReturnType<typeof fixture>[]) {
   const read = () => createAutomaticPairReceiptProofReader(client, undefined, { seal: vi.fn(async (_client, input) => source(input.proposalId).seal) as any });
   return { client, read, query };
 }
+describe('established endpoint bundle automatic replacement', () => {
+  it('commits both cable values, receipts and dispatch outcomes together', async () => {
+    const f = bundleFixture();
+    try {
+      expect(await f.run()).toMatchObject({ status: 'written' });
+      for (const [index, member] of f.members.entries()) {
+        expect(member.state.cable).toMatchObject({ routing: '/A', design_length: '7', cable_write_revision: '8' });
+        expect(member.state.history).toHaveLength(1);
+        expect(member.state.receipts).toHaveLength(1);
+        expect(f.dispatch[index]).toMatchObject({ status: 'written', receiptId: member.state.receipts[0].id });
+      }
+    } finally { f.plan.mockRestore(); }
+  });
+
+  it('rolls back the first member when the second receipt fails', async () => {
+    const f = bundleFixture();
+    try {
+      f.peer.state.receiptFailed = true;
+      await expect(f.run()).rejects.toThrow('Receipt write failed');
+      for (const member of f.members) {
+        expect(member.state.writes).toBe(1);
+        expect(member.state.cable).toEqual(member.baseline);
+        expect(member.state.history).toEqual([]);
+        expect(member.state.receipts).toEqual([]);
+      }
+      expect(f.dispatch.map(row => [row.status, row.receiptId])).toEqual([['running', null], ['pending', null]]);
+    } finally { f.plan.mockRestore(); }
+  });
+
+  it('waits for unfinished peers without writing any cable', async () => {
+    const f = bundleFixture();
+    try {
+      f.dispatch[1].item_state = 'waiting';
+      await expect(f.run()).rejects.toMatchObject({ code: 'BUNDLE_REPLAN_PENDING' });
+      expect(f.members.map(member => member.state.writes)).toEqual([0, 0]);
+    } finally { f.plan.mockRestore(); }
+  });
+});
+
 describe('automatic pair exact sealed write with transactional synthetic SQL', () => {
   it('writes the verified bulk centre proposal using its effective dependency hash and the original mandate', async () => {
     const f = fixture();

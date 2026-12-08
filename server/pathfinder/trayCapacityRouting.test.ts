@@ -59,8 +59,8 @@ function fixture() {
   const overrides: Array<{ tray_id: string; revision: string; value: unknown }> = [];
   const materials: Array<{ id: string; tray_type: string; rung_height_mm: string | null }> = [];
   const bundleEndpoints:Array<{normalized_alias:string;location_id:string;object_key:string|null}>=[];
-  const bundleStates=new Map<string,{automatic_from_job?:boolean;execution_locked?:boolean;manual_protected?:boolean;
-    execution_routing?:string;manual_routing?:string;automatic_routing?:string;job_routing?:string}>();
+  const bundleStates=new Map<string,{execution_locked?:boolean;manual_protected?:boolean;
+    execution_routing?:string;manual_routing?:string;automatic_routing?:string;job_routing?:string;job_routing_sealed?:boolean}>();
   const calls: string[] = [];
   const query = vi.fn(async (sql: string) => {
     calls.push(sql);
@@ -211,6 +211,10 @@ describe('transaction-local tray capacity inputs', () => {
     expect(plan).toEqual({groupCableIds:[first.id,peer.id],bundleRoute:{kind:'required',routeCodes:expected}});
     const capacity=await readTrayCapacityRouting(f.client,{projectId,jobId,cableId:first.id,bundleRouting:true});
     expect(capacity?.groupCableIds).toEqual(plan.groupCableIds);expect(capacity?.bundleRoute).toEqual(plan.bundleRoute);
+    const calculate = () => readTrayCapacityRouting(f.client,{projectId,jobId,cableId:first.id,bundleRouting:true},undefined,'calculation');
+    expect((await calculate())?.bundleRoute).toEqual({kind:'free'});
+    f.bundleStates.set(peer.id,{job_routing:'/FRESH-EXIT/FRESH-ENTRY',job_routing_sealed:true});
+    expect((await calculate())?.bundleRoute).toEqual({kind:'required',routeCodes:['/FRESH-ENTRY','/FRESH-EXIT']});
     expect((await f.bundle(other.id)).bundleRoute).toEqual({kind:'free'});
     peer.type_purpose='Control';expect((await f.bundle()).groupCableIds).toEqual([first.id]);
   });
@@ -218,25 +222,28 @@ describe('transaction-local tray capacity inputs', () => {
     const f=fixture(),[first,second,third]=f.cables;
     third.from_location=second.from_location;third.to_location=second.to_location;
     for(const cable of f.cables) cable.routing=null;
-    f.bundleStates.set(first.id,{automatic_from_job:true,automatic_routing:'/SELF',job_routing:'/SELF'});
+    f.bundleStates.set(first.id,{job_routing:'/SELF'});
     expect((await f.bundle()).bundleRoute).toEqual({kind:'free'});
-    f.bundleStates.set(second.id,{automatic_from_job:true,job_routing:'/ENTRY/B002/EXIT'});
+    f.bundleStates.set(second.id,{job_routing:'/ENTRY/B002/EXIT'});
     expect((await f.bundle()).bundleRoute).toEqual({kind:'required',routeCodes:['/ENTRY','/B002','/EXIT']});
     f.bundleStates.set(third.id,{execution_locked:true,execution_routing:'/ENTRY/B001/EXIT'});
     expect((await f.bundle()).bundleRoute.kind).toBe('conflict');
     f.bundleStates.set(third.id,{manual_protected:true,manual_routing:'/ENTRY/B002/EXIT'});
     expect((await f.bundle()).bundleRoute.kind).toBe('required');
     f.bundleStates.set(second.id,{automatic_routing:'/ENTRY/B001/EXIT'});
+    expect((await f.bundle()).bundleRoute.kind).toBe('required');
+    second.routing='/ENTRY/B001/EXIT';
     expect((await f.bundle()).bundleRoute.kind).toBe('conflict');
   });
-  it('anchors a coherent established route in a full batch and refuses an existing two-member split in both directions',async()=>{
+  it('can repair a split with a write matching the other member’s saved route',async()=>{
     const f=fixture(),[first,second]=f.cables;
     first.routing='/A/B002/END';second.routing='/A/B002/END';
     expect((await f.bundle(first.id)).bundleRoute).toEqual({kind:'required',routeCodes:['/A','/B002','/END']});
     second.routing='/A/B001/END';
-    for(const cable of [first,second]) expect((await f.bundle(cable.id)).bundleRoute.kind).toBe('conflict');
+    expect((await f.bundle(first.id)).bundleRoute).toEqual({kind:'required',routeCodes:['/A','/B001','/END']});
+    expect((await f.bundle(second.id)).bundleRoute).toEqual({kind:'required',routeCodes:['/A','/B002','/END']});
     second.routing=null;
-    expect((await f.bundle(first.id)).bundleRoute).toEqual({kind:'required',routeCodes:['/A','/B002','/END']});
+    expect((await f.bundle(first.id)).bundleRoute).toEqual({kind:'free'});
   });
   it('uses registry identity for aliases without model objects and never merges different fixed-world locations by coordinates',async()=>{
     const f=fixture(),[first,second,third]=f.cables;

@@ -31,7 +31,7 @@ const parallelPowerTrayOccupanciesSchema = z.array(z.object({
   'Parallel power tray route codes must be unique.');
 
 export const trayCapacityResultSchema=trayCapacityDiagnosticsSchema.extend({
-  outcome:z.enum(['balanced','fits','rerouted','unavailable','no-capacity','no-path','search-limit']),
+  outcome:z.enum(['balanced','fits','rerouted','unavailable','no-capacity','no-path','search-limit','approach-limit']),
   attempts:z.number().int().min(0).max(MAX_CAPACITY_SEARCH_ATTEMPTS),excludedRouteCodes:z.array(z.string().max(MAX_NATIVE_ROUTE_CODE_LENGTH)).max(4096),
   query:z.object({timeoutMilliseconds:z.number().int().min(MIN_ENGINE_TIMEOUT_MILLISECONDS).max(120000),
     excludedRouteCodes:z.array(nativeRouteCodeSchema).max(4096),

@@ -7,6 +7,16 @@ import type { AutomaticPairClaim, AutomaticPairRecoveryKey } from './automaticPa
 
 type Row = Record<string, any>;
 const fail = (): never => { throw new PathFinderError('AUTOMATIC_PAIR_CLAIM_FENCED', 409); };
+export async function finishAutomaticPairDispatchInTransaction(client: PoolClient, claim: AutomaticPairClaim, outcome: AutomaticPairOutcome) {
+  if (!automaticPairStatuses.includes(outcome.status) || ['pending', 'running'].includes(outcome.status)
+    || ['written', 'already-written'].includes(outcome.status) !== Boolean(outcome.receiptId)) return fail();
+  const updated = await client.query(`/* automatic-pair:finish */ UPDATE pf_automatic_pair_dispatch SET status=$4,receipt_id=$5,reason_code=$6,
+    owner_token=NULL,lease_until=NULL,not_before=CASE WHEN $4='unknown' AND attempts<3 THEN clock_timestamp()+interval '5 seconds' ELSE NULL END,
+    updated_at=clock_timestamp() WHERE project_id=$1 AND job_id=$2 AND cable_id=$3 AND owner_token=$7 AND status='running'`,
+  [claim.projectId, claim.jobId, claim.cableId, outcome.status, outcome.receiptId, outcome.code ?? null, claim.ownerToken]);
+  return updated.rowCount;
+}
+
 /** Durable bookkeeping only; every business update is separately authorized. */
 export function createAutomaticPairDispatch(pool: Pool) {
   return {
@@ -86,15 +96,16 @@ export function createAutomaticPairDispatch(pool: Pool) {
       if (!row || row.status !== 'running' || row.owner_token !== claim.ownerToken || new Date(row.lease_until).toISOString() !== claim.leaseExpiresAt
         || Date.now() >= Date.parse(claim.leaseExpiresAt)) return fail();
     },
-    async finish(claim: AutomaticPairClaim, outcome: AutomaticPairOutcome) {
-      if (!automaticPairStatuses.includes(outcome.status) || ['pending', 'running'].includes(outcome.status)
-        || ['written', 'already-written'].includes(outcome.status) !== Boolean(outcome.receiptId)) return fail();
-      return schedulerTransaction(pool, async client => {
-        await client.query(`/* automatic-pair:finish */ UPDATE pf_automatic_pair_dispatch SET status=$4,receipt_id=$5,reason_code=$6,
-          owner_token=NULL,lease_until=NULL,not_before=CASE WHEN $4='unknown' AND attempts<3 THEN clock_timestamp()+interval '5 seconds' ELSE NULL END,
-          updated_at=clock_timestamp() WHERE project_id=$1 AND job_id=$2 AND cable_id=$3 AND owner_token=$7 AND status='running'`,
-        [claim.projectId, claim.jobId, claim.cableId, outcome.status, outcome.receiptId, outcome.code ?? null, claim.ownerToken]);
+    async deferBundle(claim: AutomaticPairClaim) {
+      await schedulerTransaction(pool, async client => {
+        await client.query(`/* automatic-pair:wait-for-bundle */ UPDATE pf_automatic_pair_dispatch SET status='pending',
+          attempts=attempts-1,owner_token=NULL,lease_until=NULL,not_before=clock_timestamp()+interval '2 seconds',updated_at=clock_timestamp()
+          WHERE project_id=$1 AND job_id=$2 AND cable_id=$3 AND owner_token=$4 AND status='running'`,
+        [claim.projectId, claim.jobId, claim.cableId, claim.ownerToken]);
       });
+    },
+    async finish(claim: AutomaticPairClaim, outcome: AutomaticPairOutcome) {
+      await schedulerTransaction(pool, client => finishAutomaticPairDispatchInTransaction(client, claim, outcome));
     },
   };
 }

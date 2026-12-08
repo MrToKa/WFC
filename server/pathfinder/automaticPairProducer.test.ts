@@ -5,7 +5,8 @@ import { automaticPairFailureOutcome, createAutomaticPairProducer } from './auto
 import { PathFinderError } from './errors.js';
 
 function fixture() { const claim = { projectId: 'P', jobId: 'J', cableId: 'C', ownerToken: 'O', leaseExpiresAt: 'E' };
-  const dispatch = { discover: vi.fn(async () => 0), reconcileNext: vi.fn(async () => null), claim: vi.fn().mockResolvedValueOnce(claim).mockResolvedValue(null), fence: vi.fn(async () => undefined), finish: vi.fn(async () => undefined) };
+  const dispatch = { discover: vi.fn(async () => 0), reconcileNext: vi.fn(async () => null), claim: vi.fn().mockResolvedValueOnce(claim).mockResolvedValue(null), fence: vi.fn(async () => undefined),
+    finish: vi.fn(async () => undefined), deferBundle: vi.fn(async () => undefined) };
   const writer = { apply: vi.fn(async () => ({ status: 'written' as const, receiptId: 'R' })), inspectInTransaction: vi.fn() };
   return { claim, dispatch, writer, producer: createAutomaticPairProducer(dispatch as never, writer as never) }; }
 describe('bounded automatic pair service', () => {
@@ -17,6 +18,13 @@ describe('bounded automatic pair service', () => {
   it('serializes concurrent ticks', async () => {
     const f = fixture(); let release!: () => void; f.dispatch.discover.mockImplementation(() => new Promise<number>(resolve => { release = () => resolve(0); }));
     const first = f.producer.tick(), second = f.producer.tick(); expect(first).toBe(second); release(); await first; expect(f.writer.apply).toHaveBeenCalledOnce();
+  });
+  it('defers a member still waiting for its bundle without declaring a failed write', async () => {
+    const f = fixture();
+    f.writer.apply.mockRejectedValueOnce(new PathFinderError('BUNDLE_REPLAN_PENDING', 409));
+    await f.producer.tick();
+    expect(f.dispatch.deferBundle).toHaveBeenCalledWith(f.claim);
+    expect(f.dispatch.finish).not.toHaveBeenCalled();
   });
   it('bounds each tick to five claims', async () => {
     const f = fixture(); f.dispatch.claim.mockReset().mockResolvedValue(f.claim); await f.producer.tick(); expect(f.writer.apply).toHaveBeenCalledTimes(5);

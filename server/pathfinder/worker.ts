@@ -272,11 +272,11 @@ async function executeJob(pool:Pool,job:Row,stopping:AbortSignal,ownedEngine:Eng
       try {
         requireVersionedCalculationScope(dependencies);
         if(dependencies.settings.trayCapacity||dependencies.settings.routingBalance){
-          capacity=await authorized(async client=>{await fencedJob(client,job);return readTrayCapacityRouting(client,{projectId:job.project_id,jobId:job.id,cableId:item.cable_id,bundleRouting:Boolean(dependencies.settings.endpointBundling)},capacityCache);});
+          capacity=await authorized(async client=>{await fencedJob(client,job);return readTrayCapacityRouting(client,{projectId:job.project_id,jobId:job.id,cableId:item.cable_id,bundleRouting:Boolean(dependencies.settings.endpointBundling)},capacityCache,'calculation');});
           if(capacity){capacityKey=capacityHintKey(capacity);bundle=capacity.bundleRoute;}
         }
         if(dependencies.settings.endpointBundling && !bundle){
-          bundle=await authorized(async client=>{await fencedJob(client,job);return (await readEndpointBundlePlan(client,{projectId:job.project_id,jobId:job.id,cableId:item.cable_id},capacityCache)).bundleRoute;});
+          bundle=await authorized(async client=>{await fencedJob(client,job);return (await readEndpointBundlePlan(client,{projectId:job.project_id,jobId:job.id,cableId:item.cable_id},capacityCache,'calculation')).bundleRoute;});
         }
         sharedRequest=dependencies.schemaVersion==='pathfinder.dependencies.v8'?weightedRequest(buildCableEngineRequest(dependencies,requestId,job.timeout_ms)):undefined;
         let settledRequest=false,settledFailure:EngineResponse|undefined;
@@ -506,7 +506,7 @@ async function executeJob(pool:Pool,job:Row,stopping:AbortSignal,ownedEngine:Eng
           &&isCapacityNoPathResult(dependencies,{...response,calculationMode});
         if(!inputsStale&&!reusedBulkGroupRoute&&(dependencies.settings.trayCapacity||dependencies.settings.routingBalance)&&response.trayCapacity
           &&(response.status==='calculated'&&response.route?.success||noCapacity)){
-          const latestCapacity=await readTrayCapacityRouting(client,{projectId:job.project_id,jobId:job.id,cableId:item.cable_id,bundleRouting:Boolean(dependencies.settings.endpointBundling)},capacityCache);
+          const latestCapacity=await readTrayCapacityRouting(client,{projectId:job.project_id,jobId:job.id,cableId:item.cable_id,bundleRouting:Boolean(dependencies.settings.endpointBundling)},capacityCache,'calculation');
           if(!latestCapacity)capacityChanged=true;
           else{
             const checked=latestCapacity.evaluate(noCapacity?response.trayCapacity.excludedRouteCodes:response.route!.routeCodes);
@@ -602,7 +602,7 @@ async function executeJob(pool:Pool,job:Row,stopping:AbortSignal,ownedEngine:Eng
           // The failure above stays immutable. Successful probe geometry belongs
           // only to the machine receipt; new heads force normal fresh admission.
           if(capacity){
-            const latest=await readTrayCapacityRouting(client,{projectId:job.project_id,jobId:job.id,cableId:item.cable_id,bundleRouting:Boolean(dependencies.settings.endpointBundling)},capacityCache);
+            const latest=await readTrayCapacityRouting(client,{projectId:job.project_id,jobId:job.id,cableId:item.cable_id,bundleRouting:Boolean(dependencies.settings.endpointBundling)},capacityCache,'calculation');
             if(!latest)return;
             const checked=latest.evaluate(centreProbe.trialResult.route!.routeCodes);
             if(calculatedRouteCapacityBlocked(checked)||!bundleRouteMatches(latest.bundleRoute,centreProbe.trialResult.route!.routeCodes))return;

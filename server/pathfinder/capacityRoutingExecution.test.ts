@@ -138,6 +138,18 @@ describe('capacity-aware native search',()=>{
     const engine = vi.fn().mockResolvedValueOnce(baseline).mockResolvedValueOnce(jump);
     expect((await run({context: placement, execute: engine})).response.route?.routeCodes).toEqual(['/A','/EXIT']);
   });
+  it.each(['fromDistanceMeters', 'toDistanceMeters'] as const)('protects %s even below the secondary threshold', async (end) => {
+    const placement = corridorCapacity({});
+    placement.sourceCorridorPlan!.paths = [{kind: 'adopted', codes: ['/A','/COMMON','/OTHER-END']}];
+    const baseline = corridorRoute(['/A','/EXIT']);
+    const trial = corridorRoute(['/A','/COMMON','/EXIT']);
+    trial.route![end] = 1.4;
+    const engine = vi.fn().mockResolvedValue(baseline).mockResolvedValueOnce(baseline).mockResolvedValueOnce(trial);
+    const result = await run({request: {...request, category: 'Control', options: {connectionToleranceMeters: 1.2}},
+      context: placement, execute: engine});
+    expect(engine).toHaveBeenCalledTimes(2);
+    expect(result.response.route?.routeCodes).toEqual(['/A','/EXIT']);
+  });
   it('does not accept an unrelated route merely because it includes the common tray tag', async () => {
     const placement = corridorCapacity({ '/FEEDER-EAST': 95, '/5LD04': 60 });
     const engine = vi.fn().mockResolvedValueOnce(corridorRoute(east))
@@ -196,6 +208,15 @@ describe('capacity-aware native search',()=>{
     const result=await run({execute:engine,context:context(codes=>codes.includes('/A')?['/A']:[])});
     expect(engine.mock.calls[1][0].excludedRouteCodes).toEqual(['/A']);expect(result.response.route?.routeText).toBe('/B');
     expect(result.response.trayCapacity).toMatchObject({outcome:'rerouted',attempts:2,excludedRouteCodes:['/A']});
+  });
+  it.each(['fromDistanceMeters', 'toDistanceMeters'] as const)('requires review rather than saving a long capacity reroute at %s', async (end) => {
+    const alternate = route('/B');
+    alternate.route![end] = 15;
+    const engine = vi.fn().mockResolvedValueOnce(route('/A')).mockResolvedValueOnce(alternate);
+    const result = await run({request: {...request, category: 'Control', options: {connectionToleranceMeters: 1.2}},
+      execute: engine, context: context(codes => codes.includes('/A') ? ['/A'] : [])});
+    expect(result.response).toMatchObject({status: 'model_needs_review', trayCapacity: {outcome: 'approach-limit', excludedRouteCodes: ['/A']}});
+    expect(result.response.route).toBeUndefined();
   });
   it('leaves no route when no capacity-compliant alternative exists',async()=>{
     const engine=vi.fn().mockResolvedValueOnce(route('/A')).mockResolvedValueOnce(noPath);

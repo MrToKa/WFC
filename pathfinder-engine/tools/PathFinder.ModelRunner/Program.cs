@@ -210,11 +210,12 @@ internal static partial class Program
             RouteResult? Accepted(object response) => response is Dictionary<string, object?> data && Equals(data["status"], "calculated")
                 ? data["route"] as RouteResult : null;
             if (request.PreferredBundleRouteCodes is not { } preferred)
-                return ParallelTrayRouting.Select(request, prepared.Segments, RunProtected, Accepted, token, requestStart);
+                return ParallelTrayRouting.Select(request, prepared.Segments, RunProtected, Accepted,
+                    routeOptions.ConnectionToleranceMeters, token, requestStart);
             if (request.ParallelPowerTrayOccupancies is { Length: >= 2 })
             {
                 var balanced = ParallelTrayRouting.Select(request with { PreferredBundleRouteCodes = null },
-                    prepared.Segments, RunProtected, Accepted, token, requestStart);
+                    prepared.Segments, RunProtected, Accepted, routeOptions.ConnectionToleranceMeters, token, requestStart);
                 if (Accepted(balanced) is { } existing && existing.RouteCodes.SequenceEqual(preferred, StringComparer.Ordinal)) return balanced;
             }
             return RunProtected(request, token);
@@ -230,7 +231,7 @@ internal static partial class Program
             if (request.PreferredBundleRouteCodes is null)
                 return ParallelTrayRouting.Select(request, prepared.Segments, RunTrayNetwork,
                     route => route.Success && (!(route.FromRequiresSecondary || route.ToRequiresSecondary) || settings?.SecondaryTrayLength is not null)
-                        ? route : null, token, requestStart);
+                        ? route : null, routeOptions.ConnectionToleranceMeters, token, requestStart);
             var ordinary = RunTrayNetwork(request, token);
             if (BundleRoute.MatchesComputed(request, ordinary) || BundleRoute.OrderedText(request) is not { } ordered) return ordinary;
             return new RouteCalculator().CalculateManualOrdered(CapacityRouting.Filter(purposeTrays, request.ExcludedRouteCodes, token),

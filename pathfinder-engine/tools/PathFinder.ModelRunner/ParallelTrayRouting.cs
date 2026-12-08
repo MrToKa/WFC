@@ -30,7 +30,8 @@ internal static class ParallelTrayRouting
     }
 
     internal static T Select<T>(Request request, IEnumerable<TraySegment> segments,
-        Func<Request, CancellationToken, T> calculate, Func<T, RouteResult?> acceptedRoute, CancellationToken token, long? requestStart = null)
+        Func<Request, CancellationToken, T> calculate, Func<T, RouteResult?> acceptedRoute, double approachToleranceMeters,
+        CancellationToken token, long? requestStart = null)
     {
         long initialStart = Stopwatch.GetTimestamp();
         T initial = calculate(request, token);
@@ -81,6 +82,8 @@ internal static class ParallelTrayRouting
             if (trialDeadline.IsCancellationRequested) break;
             observedTrialMs = Math.Max(observedTrialMs, Stopwatch.GetElapsedTime(trialStart).TotalMilliseconds);
             if (acceptedRoute(alternate) is not { Success: true } route || route.LengthMeters > maxLength ||
+                route.FromDistanceMeters > baseline.FromDistanceMeters + approachToleranceMeters ||
+                route.ToDistanceMeters > baseline.ToDistanceMeters + approachToleranceMeters ||
                 route.RouteCodes.Contains(code, StringComparer.Ordinal)) continue;
             if (!route.SegmentIds.Any(id => matches.TryGetValue(id, out var peer) && peer == target)) continue;
             var profile = LoadProfile(route, occupancy);

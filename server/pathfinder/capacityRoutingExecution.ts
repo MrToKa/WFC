@@ -41,6 +41,12 @@ export function withNativeRoutingQuery(request:EngineInvocation,query:NativeRout
 export const CAPACITY_SEARCH_LIMITS=Object.freeze({attempts:MAX_CAPACITY_SEARCH_ATTEMPTS,excludedRouteCodes:128});
 
 type Placement = ReturnType<TrayCapacityRoutingContext['evaluate']>;
+type EndpointApproaches = Pick<NonNullable<EngineResponse['route']>, 'fromDistanceMeters' | 'toDistanceMeters'>;
+function lengthensApproach(route: EndpointApproaches, baseline: EndpointApproaches, tolerance: number): boolean {
+  return route.fromDistanceMeters > baseline.fromDistanceMeters + tolerance
+    || route.toDistanceMeters > baseline.toDistanceMeters + tolerance;
+}
+
 type FittingCorridor = { adopted: number; fitsCohort: boolean; loads: number[]; length: number };
 function scoreCorridor(assessment: Placement, adopted: number, fitsCohort: boolean, length: number): FittingCorridor | null {
   if (assessment.policyIssue || assessment.blockedRouteCodes.length || assessment.unavailableRouteCodes.length
@@ -67,7 +73,9 @@ export async function executeCapacityRouting(input:{request:EngineInvocation;con
   const {context,signal}=input,restricted=context.policy.enabled,started=performance.now(),excluded=new Set<string>(
     Array.isArray(input.request.excludedRouteCodes)?input.request.excludedRouteCodes as string[]:[]);
   let request=input.request,response:EngineResponse|undefined,assessment=context.evaluate([]),attempts=0;
-  const finish=(value:EngineResponse,outcome:'balanced'|'fits'|'rerouted'|'unavailable'|'no-capacity'|'no-path'|'search-limit',message?:string)=>({
+  const approachTolerance = (input.request.options as { connectionToleranceMeters?: number } | undefined)?.connectionToleranceMeters ?? 0;
+  let firstApproaches: EndpointApproaches | undefined;
+  const finish=(value:EngineResponse,outcome:z.infer<typeof trayCapacityResultSchema>['outcome'],message?:string)=>({
     request,response:engineResponseSchema.parse({...value,...(message?{message}:{}),trayCapacity:trayCapacityResultSchema.parse({
       ...assessment,restrictionEnabled:restricted,outcome,attempts,excludedRouteCodes:[...excluded].sort(),query:{
         timeoutMilliseconds:request.timeoutMilliseconds,excludedRouteCodes:[...excluded].sort(),
@@ -75,18 +83,19 @@ export async function executeCapacityRouting(input:{request:EngineInvocation;con
         ...(context.bundleRoute?{bundlePolicy:'same-endpoint-pair-v1'}:{}),
         ...(Object.hasOwn(request,'preferredBundleRouteCodes')?{preferredBundleRouteCodes:request.preferredBundleRouteCodes}:{}),
         ...(Object.hasOwn(request,'parallelPowerTrayOccupancies')?{parallelPowerTrayOccupancies:request.parallelPowerTrayOccupancies}:{})}})})});
-  const unavailable=()=>{
+  const refusal=(status:'resource_limit'|'model_needs_review', outcome:'search-limit'|'approach-limit', reasonCode:string, message:string)=>{
     if(!response)throw new Error('Capacity search requires a native observation.');
-    const message='The capacity search limit was reached. No route was assigned; other cables continue calculating.';
     if(response.schemaVersion==='pathfinder.model.response.v3'){
       const b=response.barriers;
-      return finish({schemaVersion:response.schemaVersion,requestId:response.requestId,status:'resource_limit',engineeringAccepted:false,message,
+      return finish({schemaVersion:response.schemaVersion,requestId:response.requestId,status,engineeringAccepted:false,message,
         barriers:{...b,proof:null,directSecondary:null,connectors:{from:null,to:null},qualification:null,
-          diagnostics:{status:'unavailable',reasonCode:'TRAY_CAPACITY_SEARCH_LIMIT',searchComplete:false,candidatesTruncated:true,
-            pairAttempts:0,collisionQueries:0,work:'0',plannerAttempts:0,straightPairAttempts:0,localEdgeChecks:0,localPhaseUsed:false,straightPhaseTruncated:false}}},'search-limit');
+          diagnostics:{status:'unavailable',reasonCode,searchComplete:false,candidatesTruncated:true,
+            pairAttempts:0,collisionQueries:0,work:'0',plannerAttempts:0,straightPairAttempts:0,localEdgeChecks:0,localPhaseUsed:false,straightPhaseTruncated:false}}},outcome);
     }
-    return finish({schemaVersion:'pathfinder.model.response.v1',requestId:response.requestId,status:'resource_limit',engineeringAccepted:false,message},'search-limit');
+    return finish({schemaVersion:'pathfinder.model.response.v1',requestId:response.requestId,status,engineeringAccepted:false,message},outcome);
   };
+  const unavailable=()=>refusal('resource_limit','search-limit','TRAY_CAPACITY_SEARCH_LIMIT',
+    'The capacity search limit was reached. No route was assigned; other cables continue calculating.');
   const preferSourceCorridor = async (baseline: EngineResponse) => {
     const plan = context.sourceCorridorPlan;
     if (!plan || context.bundleRoute?.kind === 'required' || !baseline.route?.success || request.operation !== 'calculate'
@@ -138,12 +147,8 @@ export async function executeCapacityRouting(input:{request:EngineInvocation;con
       }
       input.validate(value);
       if (value.status !== 'calculated' || !value.route?.success) return null;
-      // Do not gain a longer shared prefix by skipping a terminal tray and
-      // substituting a longer secondary approach to the equipment.
-      const original = baseline.route!;
-      const tolerance = (base.options as { connectionToleranceMeters?: number } | undefined)?.connectionToleranceMeters ?? 0;
-      if ((value.route.fromRequiresSecondary && value.route.fromDistanceMeters > original.fromDistanceMeters + tolerance)
-        || (value.route.toRequiresSecondary && value.route.toDistanceMeters > original.toDistanceMeters + tolerance)) return null;
+      // Sharing a corridor must preserve both equipment approaches.
+      if (lengthensApproach(value.route, baseline.route!, approachTolerance)) return null;
       return { value, query, capacity: context.evaluate(value.route.routeCodes) };
     };
     for (const option of options.sort((a, b) => b.adopted - a.adopted)) {
@@ -221,9 +226,13 @@ export async function executeCapacityRouting(input:{request:EngineInvocation;con
       return finish(response,restricted&&excluded.size?'no-capacity':'no-path',restricted&&excluded.size&&response.status==='no_path'
         ?`No alternative route meets the project minimum free space with the ${TRAY_CAPACITY_TOLERANCE_PERCENTAGE_POINTS} percentage point tolerance. This cable remains unrouted; other cables continue calculating.`:undefined);
     }
+    firstApproaches ??= response.route;
     assessment=context.evaluate(response.route.routeCodes);
     if(restricted && assessment.blockedRouteCodes.length && context.bundleRoute?.kind==='required') bundleReview();
     if(!restricted||!assessment.blockedRouteCodes.length){
+      if (lengthensApproach(response.route, firstApproaches, approachTolerance))
+        return refusal('model_needs_review','approach-limit','TRAY_CAPACITY_APPROACH_LIMIT',
+          'The capacity reroute would make the From or To approach too long. Review tray capacity near the cable endpoints.');
       await preferSourceCorridor(response);
       const unknown=assessment.unavailableRouteCodes.length>0||assessment.policyIssue!==undefined;
       return finish(response!,unknown?'unavailable':!restricted?'balanced':excluded.size?'rerouted':'fits',unknown

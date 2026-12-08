@@ -6,6 +6,7 @@ import { readBundleEndpoints, readBundleEndpointVersion, type BundleEndpoint } f
 import type { CapacityCatalog } from './capacityCatalog.js';
 
 export type BundleRoute = { kind:'free' } | { kind:'required'; routeCodes:string[] } | { kind:'conflict' };
+export type BundlePlanMode = 'calculation' | 'write';
 type Pair = Readonly<{key:string; reverse:boolean}>;
 type Endpoint = BundleEndpoint;
 type CableGrouping = Pick<PublicCable, 'id' | 'mto' | 'purpose' | 'fromLocation' | 'toLocation'>;
@@ -31,8 +32,8 @@ function sameAliases(left: Aliases, right: Aliases) {
   }
   return true;
 }
-type StoredRoute = {cable_id:string;automatic_from_job:boolean;execution_locked:boolean;manual_protected:boolean;
-  execution_routing:string|null;manual_routing:string|null;automatic_routing:string|null;job_routing:string|null};
+type StoredRoute = {cable_id:string;execution_locked:boolean;manual_protected:boolean;
+  execution_routing:string|null;manual_routing:string|null;job_routing:string|null;job_routing_sealed:boolean};
 
 // Equipment identity is scoped to the current model and preparation. A fixed-world
 // point alone has no equipment identity; a confirmed model selection may supply one.
@@ -108,11 +109,10 @@ export function bundleCodes(input:string|string[]):string[]|null {
 }
 
 export async function readBundleRoute(client:PoolClient,projectId:string,jobId:string,cableId:string,
-  group:PublicCable[],pairs:ReadonlyMap<string,Pair>):Promise<BundleRoute> {
+  group:PublicCable[],pairs:ReadonlyMap<string,Pair>,mode:BundlePlanMode='write'):Promise<BundleRoute> {
   const target=pairs.get(cableId);
   if(!target||group.length<2)return {kind:'free'};
   const {rows}=await client.query<StoredRoute>(`/* endpoint-bundle:routes */ SELECT c.id AS cable_id,
-    coalesce(p.job_id=$2,false) AS automatic_from_job,
     coalesce(k.execution_locked,false) AS execution_locked,coalesce(k.manual_protected,false) AS manual_protected,
     k.execution_routing,k.manual_routing,
     CASE WHEN i.state='complete' AND i.status='calculated' AND jp.status='calculated'
@@ -123,49 +123,42 @@ export async function readBundleRoute(client:PoolClient,projectId:string,jobId:s
       AND jp.dependencies#>>'{cableInputs,mto}' IS NOT DISTINCT FROM c.mto::text
       AND jp.dependencies#>>'{cableInputs,cableTypeId}'=c.cable_type_id::text
       AND octet_length(jp.result#>>'{route,routeText}')<=65536 THEN jp.result#>>'{route,routeText}' END AS job_routing,
-    CASE WHEN p.status='calculated' AND p.result#>>'{route,success}'='true' AND p.result->>'calculationMode'='calculate'
-      AND p.result#>>'{route,routeText}'=s.record#>>'{summary,routeText}' AND p.proposal_hash=s.record->>'proposalHash'
-      AND p.dependencies#>>'{model,id}'=ms.active_model_version_id::text
-      AND p.dependencies#>>'{cableInputs,fromLocation}' IS NOT DISTINCT FROM c.from_location
-      AND p.dependencies#>>'{cableInputs,toLocation}' IS NOT DISTINCT FROM c.to_location
-      AND p.dependencies#>>'{cableInputs,mto}' IS NOT DISTINCT FROM c.mto::text
-      AND p.dependencies#>>'{cableInputs,cableTypeId}'=c.cable_type_id::text
-      AND octet_length(p.result#>>'{route,routeText}')<=65536 THEN p.result#>>'{route,routeText}' END AS automatic_routing
+    coalesce(js.ledger_sha256 IS NOT NULL AND js.dependency_sha256=jp.dependency_hash
+      AND js.record->>'proposalHash'=jp.proposal_hash
+      AND js.record#>>'{summary,calculationMode}'='calculate'
+      AND js.record#>>'{summary,routeText}'=jp.result#>>'{route,routeText}',false) AS job_routing_sealed
     FROM cables c LEFT JOIN pf_job_items i ON i.project_id=c.project_id AND i.job_id=$2 AND i.cable_id=c.id
     LEFT JOIN pf_proposals jp ON (jp.project_id,jp.job_id,jp.cable_id)=(i.project_id,i.job_id,i.cable_id)
+    LEFT JOIN pf_revision_results js ON $4='calculation'
+      AND (js.project_id,js.job_id,js.cable_id,js.proposal_id)=(jp.project_id,jp.job_id,jp.cable_id,jp.id)
     LEFT JOIN pf_cable_routing_controls k ON k.project_id=c.project_id AND k.cable_id=c.id
-    LEFT JOIN pf_auto_lengths a ON a.project_id=c.project_id AND a.cable_id=c.id
-    LEFT JOIN pf_proposals p ON (p.project_id,p.cable_id,p.id)=(a.project_id,a.cable_id,a.proposal_id)
-    LEFT JOIN pf_revision_results s ON (s.project_id,s.cable_id,s.proposal_id)=(a.project_id,a.cable_id,a.proposal_id)
     LEFT JOIN project_model_selections ms ON ms.project_id=c.project_id
-    WHERE c.project_id=$1 AND c.id=ANY($3::uuid[])`,[projectId,jobId,group.map(c=>c.id)]);
+    WHERE c.project_id=$1 AND c.id=ANY($3::uuid[])`,[projectId,jobId,group.map(c=>c.id),mode]);
   const inputs=new Map(rows.map(row=>[row.cable_id,row])),required=new Map<string,string[]>();
   for(const cable of group){
     const state=inputs.get(cable.id);
     if(!state)return {kind:'conflict'};
     const locked=executionRoutingReasons(cable,state.execution_locked).length>0;
     const fixed=locked||state.manual_protected;
-    // A current item's own draft cannot establish its required route. Its
-    // existing business route, previous-job output and protected routes still
-    // participate in consensus, including when the entire group is queued.
-    const stored=state.automatic_from_job?cable.routing:state.automatic_routing??cable.routing;
-    const paths=fixed?[state.execution_locked?state.execution_routing:state.manual_protected?state.manual_routing:stored]
-      :[stored,cable.id===cableId?null:state.job_routing];
-    for(const path of paths){
-      if(!path)continue;
-      const codes=bundleCodes(path);
-      if(!codes)return {kind:'conflict'};
-      if(pairs.get(cable.id)!.reverse!==target.reverse)codes.reverse();
-      required.set(JSON.stringify(codes),codes);
-    }
+    if(!fixed&&cable.id===cableId)continue;
+    // Calculation can follow a sealed peer from this job. Write consensus
+    // keeps every other member's saved business route ahead of its draft.
+    const peer=mode==='write'?cable.routing??state.job_routing:state.job_routing_sealed?state.job_routing:null;
+    const path=fixed?(state.execution_locked?state.execution_routing:state.manual_protected?state.manual_routing:cable.routing):peer;
+    if(!path)continue;
+    const codes=bundleCodes(path);
+    if(!codes)return {kind:'conflict'};
+    if(pairs.get(cable.id)!.reverse!==target.reverse)codes.reverse();
+    required.set(JSON.stringify(codes),codes);
   }
   if(required.size>1)return {kind:'conflict'};
   return required.size===1?{kind:'required',routeCodes:[...required.values()][0]}:{kind:'free'};
 }
 
-/** Individual cable commits can never move a whole established bundle
- * atomically. A singleton job and a batch therefore use the same consensus. */
-export async function readEndpointBundlePlan(client:PoolClient,input:{projectId:string;jobId:string;cableId:string},cache?:BundlePlanCache):
+/** Default to saved consensus because individual writes cannot move an
+ * established bundle atomically. Calculation must explicitly opt in. */
+export async function readEndpointBundlePlan(client:PoolClient,input:{projectId:string;jobId:string;cableId:string},
+  cache?:BundlePlanCache,mode:BundlePlanMode='write'):
   Promise<{bundleRoute:BundleRoute;groupCableIds:string[]}> {
   const {projectId,jobId,cableId}=input;
   const current=cache ? await cache.catalog.read(client,projectId) : undefined;
@@ -178,5 +171,5 @@ export async function readEndpointBundlePlan(client:PoolClient,input:{projectId:
   const {pairs,positions}=await readBundleIndex(client,projectId,cables,cache?.pairs),key=pairs.get(cableId)?.key;
   if(!key)return {bundleRoute:{kind:'free'},groupCableIds:[cableId]};
   const group=positions.get(key)!.map(index=>cables[index]);
-  return {bundleRoute:await readBundleRoute(client,projectId,jobId,cableId,group,pairs),groupCableIds:group.map(c=>c.id)};
+  return {bundleRoute:await readBundleRoute(client,projectId,jobId,cableId,group,pairs,mode),groupCableIds:group.map(c=>c.id)};
 }

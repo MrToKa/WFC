@@ -22,7 +22,7 @@ import { SECONDARY_ROUTE_CODE } from '../../shared/pathfinderDirectSecondary.js'
 import { isNativeRouteCode, MAX_NATIVE_ROUTE_CODE_LENGTH } from './jobContracts.js';
 import { countSourceLocations, fitsSourceCorridor, leadsFromTo, sourceRoutePrefix, SOURCE_CORRIDOR_LIMITS,
   type SourceCorridorPlan, type SourcePath } from './sourceCorridors.js';
-import { bundleCodes, readBundleIndex, readBundleRoute, type BundleRoute } from './cableRouteBundles.js';
+import { bundleCodes, readBundleIndex, readBundleRoute, type BundlePlanMode, type BundleRoute } from './cableRouteBundles.js';
 
 const LIMIT = 100000;
 const ASSESSMENT_CODES = 128;
@@ -76,7 +76,7 @@ export type TrayCapacityRoutingContext = {
  * Explicit bulk runs release eligible old placements and reserve a common route for each compatible group. */
 export async function readTrayCapacityRouting(client: PoolClient, input: {
   projectId: string; jobId: string; cableId: string; bundleRouting?: boolean;
-}, cache?: CapacityBatchCache): Promise<TrayCapacityRoutingContext | null> {
+}, cache?: CapacityBatchCache, bundlePlanMode: BundlePlanMode = 'write'): Promise<TrayCapacityRoutingContext | null> {
   const { projectId, jobId, cableId } = input;
   const row = (await client.query<ProjectRow>('/* tray-capacity:project */ SELECT p.* FROM projects p WHERE p.id=$1', [projectId])).rows[0];
   if (!row) return null;
@@ -231,7 +231,7 @@ export async function readTrayCapacityRouting(client: PoolClient, input: {
   const bundleKey = source ? pairs?.get(source.id)?.key : undefined;
   const bundleGroup = bundleKey ? (bundleIndex?.positions.get(bundleKey) ?? []).map(i => cables[i]) : [];
   const bundleRoute = !pairs ? undefined : cableRows.length > LIMIT ? { kind: 'conflict' as const }
-    : await readBundleRoute(client, projectId, jobId, cableId, bundleGroup, pairs);
+    : await readBundleRoute(client, projectId, jobId, cableId, bundleGroup, pairs, bundlePlanMode);
   // Only observed paths with different From legs can establish a shared To corridor.
   // A same-destination member never inherits another member's unverified From prefix.
   const observations = [...observedPaths.entries()].slice(-64), suffixes = new Map<string, string[]>();

@@ -27,7 +27,15 @@ export function createAutomaticPairProducer(dispatch: AutomaticPairDispatch, wri
         const claim = await dispatch.claim(controller.signal); if (!claim) return reconciled !== null;
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(45000)]);
         try { const outcome = await writer.apply(claim, dispatch.fence, signal); await dispatch.finish(claim, outcome); lastErrorCode = null; }
-        catch (error) { const outcome = automaticPairFailureOutcome(error, signal.aborted); lastErrorCode = outcome.code ?? null; await dispatch.finish(claim, outcome); }
+        catch (error) {
+          if (error instanceof PathFinderError && error.code === 'BUNDLE_REPLAN_PENDING' && !signal.aborted) {
+            await dispatch.deferBundle(claim);
+            continue;
+          }
+          const outcome = automaticPairFailureOutcome(error, signal.aborted);
+          lastErrorCode = outcome.code ?? null;
+          await dispatch.finish(claim, outcome);
+        }
       }
       return true;
     })().catch(error => { if (!controller.signal.aborted) lastErrorCode = error instanceof PathFinderError ? error.code : 'AUTOMATIC_PAIR_PRODUCER_UNAVAILABLE'; return false; })

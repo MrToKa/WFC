@@ -19,12 +19,18 @@ internal static partial class TestProgram
             RouteResult Calculate(Request trial, CancellationToken cancellation) => new RouteCalculator().Calculate(
                 CapacityRouting.Filter(PurposeRouting.Filter(rails, trial.AllowedPurposeRouteCodes, default), trial.ExcludedRouteCodes),
                 Point(0), Point(end), CableCategory.LV, cancellationToken: cancellation);
-            return ParallelTrayRouting.Select(input, rails, Calculate, r => r.Success ? r : null, default);
+            return ParallelTrayRouting.Select(input, rails, Calculate, r => r.Success ? r : null, 1.2, default);
         }
 
         var chosen = Run(request, [high, low]);
         Check("A nearby reversed parallel section wins by known occupied area with measured equipment approaches",
             chosen.Success && chosen.RouteCodes.Contains(low.RouteCode) && Math.Abs(chosen.LengthMeters - 40.8) < 1e-8);
+        var lateSpare = Rail(low.RouteCode, Point(20, 0, .4), Point(40, 0, .4));
+        Check("A parallel tray cannot lengthen the From approach even when the total passes",
+            Run(request, [high, lateSpare]).RouteCodes.Contains(high.RouteCode));
+        var earlySpare = Rail(low.RouteCode, Point(0, 0, .4), Point(20, 0, .4));
+        Check("A parallel tray cannot lengthen the To approach even when the total passes",
+            Run(request, [high, earlySpare]).RouteCodes.Contains(high.RouteCode));
         var middle = Rail("/CLOSEST-SPARE", Point(0, 0, .2), Point(40, 0, .2));
         var three = request with { ParallelPowerTrayOccupancies = [Reading(high, 90), Reading(middle, 80), Reading(low, 10)] };
         Check("A closer moderately loaded peer does not conceal a better third rail",
@@ -43,7 +49,7 @@ internal static partial class TestProgram
             throw new InvalidOperationException("The optional run should be interrupted.");
         }
         var fallback = ParallelTrayRouting.Select(request with { TimeoutMilliseconds = 800 }, [high, low],
-            WaitForOptionalDeadline, route => route, default);
+            WaitForOptionalDeadline, route => route, 1.2, default);
         Check("A slow optional comparison preserves the complete initial result", calls == 2 && ReferenceEquals(fallback, original));
 
         using var caller = new CancellationTokenSource();
@@ -55,7 +61,7 @@ internal static partial class TestProgram
             throw new InvalidOperationException("Caller cancellation should reach the trial.");
         }
         bool cancelled = false;
-        try { ParallelTrayRouting.Select(request, [high, low], CancelRequest, route => route, caller.Token); }
+        try { ParallelTrayRouting.Select(request, [high, low], CancelRequest, route => route, 1.2, caller.Token); }
         catch (OperationCanceledException) { cancelled = caller.IsCancellationRequested; }
         Check("Caller cancellation is never converted into a successful baseline", cancelled);
         var equal = Run(request with { ParallelPowerTrayOccupancies = [Reading(high, 15), Reading(low, 15)] }, [high, low]);
@@ -104,7 +110,7 @@ internal static partial class TestProgram
                 { RouteCode = value.Tray.RouteCode, OccupiedPercent = value.ProjectedOccupancy }).ToArray() };
             return ParallelTrayRouting.Select(input, [east, west, eastExit, westExit, trunk],
                 (trial, token) => trial.ExcludedRouteCodes?.Contains(east.RouteCode) == true ? alternate : baseline,
-                route => route.Success ? route : null, default);
+                route => route.Success ? route : null, 1.2, default);
         }
         Check("A fuller parallel feeder still wins when it avoids the worst downstream overload",
             Select((east, 75), (west, 85), (eastExit, 110), (westExit, 90), (trunk, 65)) == alternate);

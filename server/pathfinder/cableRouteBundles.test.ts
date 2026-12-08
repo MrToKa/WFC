@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { PoolClient } from 'pg';
 import type { PublicCable } from '../models/cable.js';
 import type { CapacityCatalog } from './capacityCatalog.js';
-import { createBundlePairCache, readBundlePairs, readEndpointBundlePlan } from './cableRouteBundles.js';
+import { createBundlePairCache, readBundlePairs, readEndpointBundlePlan, type BundlePlanMode } from './cableRouteBundles.js';
 import { requireCurrentBundleRoute } from './bundleWriteFence.js';
 import type { EngineResponse } from './jobContracts.js';
 
@@ -17,6 +17,7 @@ function fixture(versions = false) {
   const cables = [cable(cableId, 'START', 'END'), cable('peer', 'END', 'OTHER START')];
   const endpoints = [endpoint('START','x'), endpoint('OTHER START','x'), endpoint('END','z')];
   const routes = new Map<string,string>();
+  const jobRoutes = new Map<string,{ route:string; sealed:boolean }>();
   const query = vi.fn(async (sql: string) => {
     if (sql.includes('endpoint-bundle:version')) return {rows:[{version:JSON.stringify(endpoints)}]};
     if (sql.includes('endpoint-bundle:endpoints')) return { rows: [
@@ -25,6 +26,7 @@ function fixture(versions = false) {
     ] };
     if (sql.includes('endpoint-bundle:routes')) return { rows: cables.map(c => ({
       cable_id: c.id, manual_protected: routes.has(c.id), manual_routing: routes.get(c.id) ?? null,
+      job_routing: jobRoutes.get(c.id)?.route ?? null, job_routing_sealed: jobRoutes.get(c.id)?.sealed ?? false,
     })) };
     throw new Error('Unexpected query');
   });
@@ -32,8 +34,8 @@ function fixture(versions = false) {
   const catalog = {read: async () => ({cables, cableRows: cables})} as unknown as CapacityCatalog;
   const cache = { catalog, pairs: createBundlePairCache() };
   const pairs = () => readBundlePairs(client, projectId, cables, cache.pairs);
-  const plan = () => readEndpointBundlePlan(client,{projectId,jobId,cableId},cache);
-  return {cables,endpoints,routes,client,query,cache,pairs,plan};
+  const plan = (mode?:BundlePlanMode) => readEndpointBundlePlan(client,{projectId,jobId,cableId},cache,mode);
+  return {cables,endpoints,routes,jobRoutes,client,query,cache,pairs,plan};
 }
 
 describe('endpoint grouping across bulk items', () => {
@@ -63,6 +65,30 @@ describe('endpoint grouping across bulk items', () => {
     f.routes.set('peer','/T3');
     await expect(requireCurrentBundleRoute(f.client,projectId,jobId,cableId,result,f.cache))
       .rejects.toMatchObject({code:'BUNDLE_ROUTE_REVIEW_REQUIRED'});
+  });
+
+  it('plans fresh from sealed same-job peers while checking saved routes on write', async () => {
+    const f = fixture();
+    f.cables[0].routing = '/OLD-START/OLD-END';
+    f.cables[1].routing = '/OLD-END/OLD-START';
+    const fresh = { kind:'required', routeCodes:['/NEW-START','/NEW-END'] };
+
+    expect((await f.plan('calculation')).bundleRoute).toEqual({kind:'free'});
+    expect((await f.plan()).bundleRoute).toEqual({ kind:'required', routeCodes:['/OLD-START','/OLD-END'] });
+    f.jobRoutes.set(cableId, { route:'/SELF', sealed:true });
+    f.jobRoutes.set('peer', { route:'/NEW-END/NEW-START', sealed:false });
+    expect((await f.plan('calculation')).bundleRoute).toEqual({kind:'free'});
+    f.jobRoutes.set('peer', { route:'/NEW-END/NEW-START', sealed:true });
+    expect((await f.plan('calculation')).bundleRoute).toEqual(fresh);
+    expect((await f.plan()).bundleRoute).toEqual({ kind:'required', routeCodes:['/OLD-START','/OLD-END'] });
+    f.cables[1].routing = '/NEW-END/NEW-START';
+    expect((await f.plan()).bundleRoute).toEqual(fresh);
+
+    f.routes.set('peer','/MANUAL-END/MANUAL-START');
+    expect((await f.plan('calculation')).bundleRoute).toEqual({ kind:'required', routeCodes:['/MANUAL-START','/MANUAL-END'] });
+    f.routes.set(cableId, '/PROTECTED');
+    expect((await f.plan('calculation')).bundleRoute).toEqual({kind:'conflict'});
+    expect((await f.plan()).bundleRoute).toEqual({kind:'conflict'});
   });
 
   it('restores grouping on rollback and detects an ambiguous alias and changed equipment identity', async () => {
