@@ -30,6 +30,34 @@ function attachedPart(largeBend=false,branch=false,gap=0){
 const connection=(branch=false):PublicationConnection=>({source_instance_id:id(4),source_name:'start',target_instance_id:tee.id,target_name:branch?'branch':'end'});
 
 describe('branched saved CAD route geometry',()=>{
+  it('routes a Rowa round-rail bend and a mitered bend on their different measured centerlines',()=>{
+    const round={...tee,original_filename:'RMRK39_HYXAL.step',source_sha256:'d15cddd535f4f51699e57be8a8d9cbfebc8866deb053d8d1fb8bc1d72b072c8a'};
+    const geometric=buildCadChain([round],[]);
+    expect(geometric.points[0]).toEqual([0,.0385,0]);
+    expect(geometric.points[1]).toEqual([0,.0385,.1105]);
+    expect(geometric.points.at(-1)).toEqual([.8795,.0385,.8805]);
+    expect(geometric.lengthMetres).toBeCloseTo(.1105 + .770 * Math.PI / 2 + .1095,5);
+    const miter={...tee,original_filename:'RMTK39_HYXAL.step',source_sha256:'c87343a6ed88d529cb5edae44e5a9e10bbc3c2c751fc2fd3b469ae181b143baa'};
+    expect(buildCadChain([miter],[]).points).toEqual([[0,.075,0],[0,.075,.363],[.34,.075,.703],[.703,.075,.703]]);
+  });
+  it('exports the actual straight SKU beside a Rowa tee imported as straight',()=>{
+    const rowaTee={...tee,id:id(33),part_number:'Cable ladder tee SA 30',original_filename:'RMST30_HYXAL.step',
+      source_sha256:'9e5d15ae77439bb3fbe1b04cce9fac923e9425fad79a626275dbee24d0df9eff',
+      material_width_mm:300,material_height_mm:114,material_tray_id:'tee-tray',material_tray_type:'Cable ladder tee SA 30'};
+    const stock={...tee,id:id(34),part_number:'Cable ladder SA 30',original_filename:'RMSA30_HYXAL_6000mm.step',
+      source_sha256:'a'.repeat(64),mesh_metadata:{units:'mm',boundsMm:{min:[-163,0,0],max:[163,114,6000]}},
+      material_width_mm:300,material_height_mm:114,material_tray_id:'straight-tray',material_tray_type:'Cable ladder SA 30'};
+    const rows=[rowaTee,stock];
+    const chain=buildCadChain(rows,[]);
+    const arms=chain.paths!.filter(path=>path.key.startsWith(rowaTee.id));
+    expect(arms).toHaveLength(3);
+    for(const arm of arms)expect(arm.points.at(-1)).toEqual([0,.057,.8475]);
+    expect(deriveCadTrayExport('project','design',group,rows,chain).fields).toMatchObject({trayType:stock.part_number,widthMm:300,heightMm:114});
+  });
+  it('refuses publication of a climb whose routing centerline has not been verified',()=>{
+    const climb={...tee,original_filename:'RMTKVI39_HYXAL.step',source_sha256:'e77d05fa3e6ff543e5867ee1851d651ec002a53fdb25853d16c827cbf26d80f2'};
+    expect(()=>buildCadChain([climb],[])).toThrow('verified routing centerline');
+  });
   it('pins the nominal tee axes to the measured clear corridors and KLBG coaxial walls',()=>{
     for(const sample of corridors){
       expect(sample.planes[0].bounds[0]).toBeCloseTo(-945,6);

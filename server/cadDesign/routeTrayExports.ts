@@ -10,11 +10,11 @@ import { requireAdmin } from '../middleware.js';
 import { PathFinderError } from '../pathfinder/errors.js';
 import { canonicalPurposeJson } from '../../shared/pathfinderPurposePolicy.js';
 import { trayLengthCalculationSchema } from '../../shared/trayAutoLength.js';
-import { getInstanceCadPorts } from '../../shared/cadLengths.js';
+import { getMeasuredFitting } from '../../shared/cadMeasuredFittings.js';
 import { getStraightSource } from '../../shared/cadStraightSources.js';
 import { recordTrayChanges } from '../services/trayChangeLogService.js';
 import type { TrayRow } from '../models/tray.js';
-import { groupInputs, publicationTransaction, publicationCutContext, PublicationError, routePort, resolveCadRouteMaterial, type CadRoutePath, type PublicationInstance, type PublicationTransition } from './routePublication.js';
+import { groupInputs, publicationTransaction, PublicationError, routePort, resolveCadRouteMaterial, type CadRoutePath, type PublicationInstance, type PublicationTransition } from './routePublication.js';
 
 export const cadRouteTrayExportsRouter=Router({mergeParams:true});
 const input=z.object({expectedRevision:z.number().int().positive()}).strict();
@@ -23,11 +23,11 @@ const fail=(code:string,message:string):never=>{throw new PublicationError(code,
 type Group={id:string;name:string;purpose:string;revision:number;status?:string;project_tray_id?:string|null;publication?:unknown};
 type Chain={points:[number,number,number][];lengthMetres:number;paths?:CadRoutePath[]};
 export function deriveCadTrayExport(projectId:string,designId:string,group:Group,instances:PublicationInstance[],chain:Chain,transitions:PublicationTransition[]=[]) {
-  const first=instances.find(row=>row.component_kind==='straight')??instances[0];
+  const first=instances.find(row=>row.component_kind==='straight'&&!getMeasuredFitting(row.original_filename,row.source_sha256))??instances[0];
   if(!first)return fail('CAD_ROUTE_PART_LIMIT','Connect at least one component before adding the route to the Trays list.');
   const profile=routePort(first,'start');
   const centerlineSha256=hash(chain.paths??chain.points),lengthMm=chain.lengthMetres*1000;
-  const hasTee=instances.some(row=>getInstanceCadPorts(row.original_filename,row.source_sha256,row.cut_length_mm,publicationCutContext(row)).length===3);
+  const hasTee=instances.some(row=>getMeasuredFitting(row.original_filename,row.source_sha256)?.teeJunction);
   const material=hasTee?resolveCadRouteMaterial(instances):{trayType:first.part_number,widthMm:profile.widthMetres*1000,heightMm:profile.heightMetres*1000};
   const fields={name:group.name,purpose:group.purpose,...material,lengthMm};
   const source={schemaVersion:chain.paths?'wfc.cad.route-tray-source.v2':'wfc.cad.route-tray-source.v1',projectId,designId,routeId:group.id,...fields,centerlineSha256,centerlineMetres:chain.points,

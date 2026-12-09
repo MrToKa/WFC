@@ -32,6 +32,8 @@ import type { ViewerController } from '@/viewer/ViewerController';
 import { CadRoutesPanel } from './CadRoutesPanel';
 import { ManualSectionPlacement } from './ManualSectionPlacement';
 import type { CadRouteGroup } from '../../../shared/cadRouteGroups';
+import type { MaterialComponent } from '../../../shared/materialCad';
+import { replacementSectionKind } from '../../../shared/cadSectionReplacement';
 
 type CatalogueItem = {
   id: string;
@@ -83,6 +85,8 @@ type Props = {
   modelVersionId: string;
   token: string;
   catalogue: CatalogueItem[];
+  materials?: MaterialComponent[];
+  onCatalogueChanged?: () => Promise<void>;
   onPick: ViewerController['pickPoint'];
   onPickPlacement?: ViewerController['pickPlacementPoint'];
   onShow: ViewerController['showCadComponent'];
@@ -124,6 +128,8 @@ export function CadPlacementPanel({
   modelVersionId,
   token,
   catalogue,
+  materials = [],
+  onCatalogueChanged,
   onPick,
   onPickPlacement,
   onShow,
@@ -141,8 +147,7 @@ export function CadPlacementPanel({
   onBusyChange,
   externalBusy = false,
 }: Props) {
-  const rendered = useRef(new Set<string>());
-  const renderedLengths = useRef(new Map<string, number | null>());
+  const renderedMeshes = useRef(new Map<string, string>());
   const rendering = useRef(Promise.resolve());
   const [displayedIds, setDisplayedIds] = useState<string[]>([]);
   const [displaying, setDisplaying] = useState(false);
@@ -150,6 +155,7 @@ export function CadPlacementPanel({
   const [instances, setInstances] = useState<Instance[]>([]);
   const [selectedId, setSelectedId] = useState<string>('');
   const [editingId, setEditingId] = useState<string>('');
+  const [replacementAsset, setReplacementAsset] = useState('');
   const [removeCandidate, setRemoveCandidate] = useState<Instance | null>(null);
   const [snapTarget, setSnapTarget] = useState('');
   const [snapTargetPort, setSnapTargetPort] = useState('');
@@ -250,7 +256,13 @@ export function CadPlacementPanel({
   );
   const editing = instances.find((instance) => instance.id === editingId);
   const chosenPart = catalogue.find((item) => item.id === selectedId);
-  const straightSource = chosenPart?.componentKind === 'straight'
+  const editingRoute = editing && routeGroups.find(route => route.instanceIds.includes(editing.id));
+  const editingKind = chosenPart && replacementSectionKind({ ...chosenPart, componentKind: chosenPart.componentKind ?? null });
+  const replacements = materials.filter(part => part.latestAssetId &&
+    part.latestAssetId !== chosenPart?.materialAssetId && (!editingKind || editingKind === replacementSectionKind({
+      originalFilename: part.latestFilename ?? '', sourceSha256: part.latestSha256 ?? '', componentKind: part.componentKind,
+    })));
+  const straightSource = chosenPart && editingKind === 'straight'
     ? resolveStraightCutSource(chosenPart.originalFilename, chosenPart.sourceSha256, chosenPart)
     : undefined;
   const canSetLength = Boolean(straightSource);
@@ -411,13 +423,12 @@ export function CadPlacementPanel({
       if (controller.signal.aborted) return;
       const visible = new Set(sceneInstances.map((instance) => instance.id));
       if (onRemove) {
-        for (const id of rendered.current) {
+        for (const id of renderedMeshes.current.keys()) {
           if (controller.signal.aborted) return;
           if (visible.has(id)) continue;
           try {
             await onRemove(id);
-            rendered.current.delete(id);
-            renderedLengths.current.delete(id);
+            renderedMeshes.current.delete(id);
           } catch (error) {
             if (!controller.signal.aborted)
               setNotice(error instanceof Error ? error.message : 'Could not clear the previous 3D placements.');
@@ -431,20 +442,16 @@ export function CadPlacementPanel({
             positionMm: { x: instance.xMm, y: instance.yMm, z: instance.zMm },
             rotation: { x: instance.qx, y: instance.qy, z: instance.qz, w: instance.qw },
           };
-          if (
-            rendered.current.has(instance.id) &&
-            renderedLengths.current.get(instance.id) !== (instance.lengthMm ?? null)
-          ) {
-            rendered.current.delete(instance.id);
-          }
-          if (rendered.current.has(instance.id)) {
+          const meshKey = `${instance.catalogItemId}:${instance.lengthMm ?? 'stock'}`;
+          let needsMesh = renderedMeshes.current.get(instance.id) !== meshKey;
+          if (!needsMesh) {
             try {
               await onMove(instance.id, transform);
             } catch {
-              rendered.current.delete(instance.id);
+              needsMesh = true;
             }
           }
-          if (!rendered.current.has(instance.id)) {
+          if (needsMesh) {
             const meshPath =
               instance.lengthMm != null
                 ? `/designs/${designId}/instances/${instance.id}/mesh`
@@ -453,8 +460,7 @@ export function CadPlacementPanel({
             const mesh: unknown = await response.json();
             if (controller.signal.aborted) return;
             await onShow(instance.id, mesh, transform);
-            rendered.current.add(instance.id);
-            renderedLengths.current.set(instance.id, instance.lengthMm ?? null);
+            renderedMeshes.current.set(instance.id, meshKey);
             if (hiddenSections.current.has(instance.id)) await onVisibility?.(instance.id, false);
           }
           if (!controller.signal.aborted && onProperties && instance.metadata && instance.route)
@@ -486,8 +492,7 @@ export function CadPlacementPanel({
   }, [sceneInstances, designId, api, onShow, onMove, onProperties, onRemove, onVisibility]);
 
   useEffect(() => {
-    rendered.current.clear();
-    renderedLengths.current.clear();
+    renderedMeshes.current.clear();
     hiddenSections.current.clear();
     setDisplayedIds([]);
   }, [projectId, modelVersionId, token]);
@@ -515,6 +520,7 @@ export function CadPlacementPanel({
   };
 
   const selectInstance = (id: string) => {
+    setReplacementAsset('');
     setNewSection(false);
     setPendingSnap(null);
     const instance = instances.find((row) => row.id === id);
@@ -530,6 +536,23 @@ export function CadPlacementPanel({
       z: String(instance.zMm),
       ...quaternionEuler(instance),
     });
+  };
+
+  const pickRouteSection = async () => {
+    if (!selectedRoute || !onPickPlacement) return;
+    setBusy(true);
+    setNotice(`Click a section of ${selectedRoute.revisionOfRouteName ?? selectedRoute.name} in the 3D view.`);
+    try {
+      const { cadInstanceId } = await onPickPlacement({ cadInstanceIds: selectedRoute.instanceIds });
+      if (cadInstanceId && selectedRoute.instanceIds.includes(cadInstanceId)) {
+        selectInstance(cadInstanceId);
+        setNotice('');
+      }
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'Could not select the section.');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const nudge = (axis: 'x' | 'y' | 'z', direction: -1 | 1) => {
@@ -805,6 +828,56 @@ export function CadPlacementPanel({
     }
   };
 
+  const refreshSelectedRoute = async () => {
+    if (!selectedRoute) return;
+    const response = await placementRequest('/routes');
+    const { routes }: { routes: CadRouteGroup[] } = await response.json();
+    const fresh = routes.find(route => route.id === selectedRoute.id) ?? null;
+    setRouteGroups(routes);
+    setSelectedRoute(fresh);
+    setUpdatedRoute(fresh ?? undefined);
+  };
+
+  const replaceSection = async () => {
+    const replacement = replacements.find(part => part.latestAssetId === replacementAsset);
+    if (!designId || !editing || !replacement || busy || externalBusy || routeBusy || routeDirty) return;
+    setBusy(true);
+    setNotice('');
+    try {
+      let catalogItemId = activeCatalogue.find(item => item.materialAssetId === replacementAsset)?.id;
+      if (!catalogItemId) {
+        const response = await api('/catalog', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ assetId: replacementAsset }),
+        });
+        const item: { id: string } = await response.json();
+        catalogItemId = item.id;
+        await onCatalogueChanged?.();
+      }
+      await placementRequest(`/instances/${editing.id}/replace`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          catalogItemId, expectedRevision: editing.revision,
+          expectedRouteId: editingRoute?.id ?? editing.route?.id ?? editing.revisionDraftId ?? null,
+        }),
+      });
+      setEditingId('');
+      setSelectedId('');
+      setPendingSnap(null);
+      setReplacementAsset('');
+      try {
+        await Promise.all([reload(), refreshSelectedRoute()]);
+        setNotice(`Replaced ${editing.manufacturer} ${editing.partNumber} with ${replacement.manufacturer} ${replacement.partNumber}.`);
+      } catch {
+        setNotice('Section replaced. Reload the view to see the saved change.');
+      }
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'Could not replace the section.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const removeSelected = async () => {
     if (
       !removeCandidate ||
@@ -825,8 +898,7 @@ export function CadPlacementPanel({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ expectedRevision: candidate.revision }),
       });
-      rendered.current.delete(candidate.id);
-      renderedLengths.current.delete(candidate.id);
+      renderedMeshes.current.delete(candidate.id);
       setDisplayedIds((ids) => ids.filter((id) => id !== candidate.id));
       setInstances((rows) => rows.filter((row) => row.id !== candidate.id));
       setNewDraftInstanceIds((ids) => ids.filter((id) => id !== candidate.id));
@@ -968,13 +1040,7 @@ export function CadPlacementPanel({
           pick={onPickPlacement} request={placementRequest} onBusyChange={setBusy}
           onMoved={async () => {
             try {
-              if (selectedRoute) {
-                const response = await api(`/designs/${designId}/routes`);
-                const data: { routes: CadRouteGroup[] } = await response.json();
-                setRouteGroups(data.routes);
-                const fresh = data.routes.find(row => row.id === selectedRoute.id) ?? null;
-                setSelectedRoute(fresh); setUpdatedRoute(fresh ?? undefined);
-              }
+              await refreshSelectedRoute();
               await reload();
               setNotice('Selected sections moved and saved at the destination point.');
             } catch (error) {
@@ -1373,6 +1439,10 @@ export function CadPlacementPanel({
         </Caption1>
       ) : null}
       {managedCreation && !selectedRoute ? <h4>CAD routes</h4> : null}
+      {selectedRoute && onPickPlacement && (
+        <Button type="button" disabled={busy || routeBusy || externalBusy || displaying || !visibleInstances.length}
+          onClick={() => void pickRouteSection()}>Pick section in 3D</Button>
+      )}
       <ul aria-label="Placed tray components">
         {visibleInstances.map((instance) => (
           <li key={instance.id}>
@@ -1389,6 +1459,30 @@ export function CadPlacementPanel({
           </li>
         ))}
       </ul>
+
+      {editing && (editingRoute?.status === 'published' ? (
+        <Caption1 block>To replace this section, open a revision draft of {editingRoute.name} and select the section there.</Caption1>
+      ) : (
+        <fieldset disabled={busy || routeBusy || externalBusy || routeDirty}>
+          <legend>Replace {editing.manufacturer} {editing.partNumber}</legend>
+          <Field label="Replacement component">
+            <select aria-label="Replacement component" value={replacementAsset}
+              onChange={event => setReplacementAsset(event.target.value)}>
+              <option value="">Choose a replacement from Materials</option>
+              {replacements.map(part => (
+                <option key={part.id} value={part.latestAssetId!}>
+                  {part.manufacturer} · {part.familyName} · {part.partNumber}
+                  {part.widthMm && part.heightMm ? ` · ${part.widthMm} × ${part.heightMm} mm` : ''} · CAD revision {part.latestRevision}
+                </option>
+              ))}
+            </select>
+          </Field>
+          {!replacements.length && <Caption1 block>No matching part has an active STEP revision in Materials.</Caption1>}
+          <Button type="button" disabled={!replacementAsset} onClick={() => void replaceSection()}>
+            Replace section
+          </Button>
+        </fieldset>
+      ))}
 
       {designId && onColor ? (
         <CadRoutesPanel

@@ -41,7 +41,8 @@ const componentSelect = `SELECT c.id,c.family_id AS "familyId",f.name AS "family
   COALESCE(${materialCadOwnerColumns.map(column => `c.${column}`).join(',')}) AS "materialOwnerId",
   c.part_number AS "partNumber",c.component_kind AS "componentKind",c.name,
   c.material_tray_id AS "materialTrayId",c.width_mm AS "widthMm",c.height_mm AS "heightMm",c.length_mm AS "lengthMm",
-  a.id AS "latestAssetId",a.revision AS "latestRevision"
+  a.id AS "latestAssetId",a.revision AS "latestRevision",
+  a.original_filename AS "latestFilename",a.source_sha256 AS "latestSha256"
   FROM material_components c JOIN material_product_families f ON f.id=c.family_id
   LEFT JOIN material_component_cad_assets a ON a.component_id=c.id AND a.active`;
 

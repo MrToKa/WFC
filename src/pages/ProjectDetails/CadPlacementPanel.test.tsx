@@ -110,6 +110,48 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it('replaces the selected section with a shared Materials revision and redraws its mesh at the same cut length', async () => {
+  const replacementId = '00000000-0000-4000-8000-000000000022';
+  const assetId = '00000000-0000-4000-8000-000000000023';
+  const section = { id: instanceId, catalogItemId: catalogId, manufacturer: 'Niedax', partNumber: 'KL',
+    revision: 3, lengthMm: 1750, xMm: 10, yMm: 30, zMm: 50, qx: 0, qy: 1, qz: 0, qw: 0 };
+  const request = vi.fn(async (url: string, init?: RequestInit) => {
+    let payload: unknown;
+    if (url.endsWith('/designs')) payload = { designs: [{ id: designId, modelVersionId, activeModel: true }] };
+    if (url.endsWith('/instances')) payload = { instances: [{ ...section }] };
+    if (url.endsWith('/connections')) payload = { connections: [] };
+    if (url.endsWith('/catalog') && init?.method === 'POST') payload = { id: replacementId };
+    if (url.endsWith('/replace') && init?.method === 'POST') {
+      Object.assign(section, { catalogItemId: replacementId, manufacturer: 'Rowa-Moser', partNumber: 'TA', revision: 4 });
+    }
+    if (url.endsWith('/mesh')) payload = { part: section.partNumber };
+    return { ok: true, json: async () => payload };
+  });
+  vi.stubGlobal('fetch', request);
+  const show = vi.fn().mockResolvedValue(undefined);
+  const refreshCatalogue = vi.fn().mockResolvedValue(undefined);
+  render(<FluentProvider theme={webLightTheme}><CadPlacementPanel projectId={projectId} modelVersionId={modelVersionId}
+    token="test" newTrayMode={false} onPick={vi.fn()} onMove={vi.fn()} onShow={show} onCatalogueChanged={refreshCatalogue}
+    catalogue={[{ id: catalogId, partNumber: 'KL', manufacturer: 'Niedax', componentKind: 'straight',
+      originalFilename: 'kl.step', sourceSha256: 'a'.repeat(64), materialAssetId: catalogId, conversionStatus: 'ready' }]}
+    materials={[{ id: replacementId, manufacturer: 'Rowa-Moser', partNumber: 'TA', name: 'TA', familyId: 'ladder',
+      familyName: 'Ladder', componentKind: 'straight', latestAssetId: assetId, latestRevision: 2,
+      materialTrayId: null, widthMm: 600, heightMm: 60, lengthMm: 6000 }]}/>
+  </FluentProvider>);
+  await waitFor(() => expect(show).toHaveBeenCalledOnce());
+  fireEvent.click(await screen.findByRole('button', { name: /Niedax KL.*1750/ }));
+  fireEvent.change(screen.getByLabelText('Replacement component'), { target: { value: assetId } });
+  fireEvent.click(screen.getByRole('button', { name: 'Replace section' }));
+  await screen.findByText('Replaced Niedax KL with Rowa-Moser TA.');
+  expect(refreshCatalogue).toHaveBeenCalledOnce();
+  const write = request.mock.calls.find(([url]) => url.endsWith(`/instances/${instanceId}/replace`));
+  expect(JSON.parse(String(write?.[1]?.body))).toEqual({ catalogItemId: replacementId, expectedRevision: 3, expectedRouteId: null });
+  await waitFor(() => expect(show).toHaveBeenCalledWith(instanceId, { part: 'TA' }, {
+    positionMm: { x: 10, y: 30, z: 50 }, rotation: { x: 0, y: 1, z: 0, w: 0 },
+  }));
+  expect(await screen.findByRole('button', { name: /Rowa-Moser TA.*1750/ })).toBeVisible();
+});
+
 function mountManualPlacement(withRoute = false, failRefresh = false, withRevision = false) {
   const routeId = '00000000-0000-4000-8000-000000000080';
   const revisionId = '00000000-0000-4000-8000-000000000081';
@@ -173,6 +215,17 @@ async function pickManualPointAndMove(x = '1000', y = '2000', z = '3000') {
 }
 
 describe('manual point placement integration', { timeout: 20000 }, () => {
+  it('selects a route member in the 3D view for replacement', async () => {
+    const { onPickPlacement } = mountManualPlacement(true);
+    const routes = await screen.findByRole('region', { name: 'Saved CAD routes' });
+    fireEvent.click(await within(routes).findByRole('button', { name: /ANCHOR-ROUTE · 1 components/ }, { timeout: 5000 }));
+    const pick = await screen.findByRole('button', { name: 'Pick section in 3D' });
+    await waitFor(() => expect(pick).toBeEnabled());
+    fireEvent.click(pick);
+    await screen.findByLabelText('Replacement component');
+    expect(onPickPlacement).toHaveBeenCalledWith({ cadInstanceIds: [instanceId] });
+  });
+
   it('only puts the draft copy on screen while the published route revision is selected', async () => {
     const { onShow, onRemove, revisionInstanceId } = mountManualPlacement(true, false, true);
     const routes = await screen.findByRole('region', { name: 'Saved CAD routes' });

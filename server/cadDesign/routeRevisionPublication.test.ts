@@ -9,7 +9,7 @@ import { cadRouteRevisionPublicationRouter, reviewCadRouteCables } from './route
 
 const mocks = vi.hoisted(() => ({
   query: vi.fn(), groupInputs: vi.fn(), networkOptions: vi.fn(), segments: vi.fn(),
-  promote: vi.fn(), executePreparation: vi.fn(), readExport: vi.fn(),
+  promote: vi.fn(), executePreparation: vi.fn(), readExport: vi.fn(), routePort: vi.fn(),
   requireScope: vi.fn(), markDirty: vi.fn(), recordChanges: vi.fn(),
 }));
 vi.mock('../middleware.js', () => ({
@@ -19,6 +19,7 @@ vi.mock('./routePublication.js', () => ({
   groupInputs: mocks.groupInputs,
   networkOptions: mocks.networkOptions,
   cadRouteSegments: mocks.segments,
+  routePort: mocks.routePort,
   publicationTransaction: (_req: unknown, work: (client: unknown) => unknown) => work({ query: mocks.query }),
   PublicationError: class extends Error {
     readonly status = 409;
@@ -145,6 +146,28 @@ describe('published CAD route revisions', () => {
     const { reviewToken } = await preview();
     expect((await post('publish', { expectedRevision: 2, reviewToken })).status).toBe(200);
     expect(mocks.promote).toHaveBeenCalled();
+  });
+  it('updates the linked tray type when a draft section changes manufacturer', async () => {
+    mocks.readExport.mockResolvedValue({ link: {}, row: { ...tray, tray_type: 'Original supplier' } });
+    const query = mocks.query.getMockImplementation()!;
+    mocks.query.mockImplementation((sql: string) => sql.includes('d.catalog_item_id<>p.catalog_item_id')
+      ? { rowCount: 1, rows: [{ id: id(10) }] } : query(sql));
+    const review = await preview();
+    expect(review.trayProfile).toEqual({ trayType: 'KL 60.303', widthMm: 300, heightMm: 60 });
+    expect((await post('publish', { expectedRevision: 2, reviewToken: review.reviewToken })).status).toBe(200);
+    expect(mocks.query).toHaveBeenCalledWith(expect.stringContaining('UPDATE trays SET'),
+      [projectId, trayId, 2000, expect.any(String), 'KL 60.303', 300, 60]);
+  });
+  it('detects a narrower replacement even when another section defines the route profile', async () => {
+    mocks.groupInputs.mockImplementation((_client, _project, _design, routeId) => routeId === parentId
+      ? { group: parent } : { group: draft, chain: {}, instances: [{ id: id(10) }, { id: id(11) }], transitions: [] });
+    const query = mocks.query.getMockImplementation()!;
+    mocks.query.mockImplementation((sql: string) => sql.includes('d.catalog_item_id<>p.catalog_item_id')
+      ? { rows: [{ id: id(11) }] } : query(sql));
+    mocks.routePort.mockReturnValue({ widthMetres: 0.2, heightMetres: 0.06 });
+    const review = await preview();
+    expect(review.code).toBe('CAD_ROUTE_REVISION_PROFILE_CHANGED');
+    expect(mocks.promote).not.toHaveBeenCalled();
   });
   it('verifies the replacement overlay and keeps the route and tray IDs', async () => {
     const { reviewToken } = await preview();

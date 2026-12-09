@@ -317,6 +317,8 @@ export function CadComponentsPanel({
           token={token}
           modelVersionId={modelVersionId}
           catalogue={items}
+          materials={components}
+          onCatalogueChanged={load}
           onPick={onPick}
           onPickPlacement={onPickPlacement}
           onShow={onShow}

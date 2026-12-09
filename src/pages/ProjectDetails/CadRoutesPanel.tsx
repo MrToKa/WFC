@@ -107,6 +107,7 @@ const routeLabel = (route: CadRouteGroup) => route.revisionOfRouteName ?? route.
 
 type RevisionReview = {
   reviewToken: string;
+  trayProfile?: { trayType: string; widthMm: number; heightMm: number };
   cables: { id: string; tag: string; needsRecalculation: boolean; reason: string }[];
 };
 
@@ -1325,6 +1326,7 @@ export function CadRoutesPanel({
         {isRevision && revisionReview ? (
           <section aria-label="Review route revision" ref={revisionReviewSection} tabIndex={-1}>
             <Title3>Review route revision</Title3>
+            {revisionReview.trayProfile && <p>Updated Trays profile: {revisionReview.trayProfile.trayType} · {revisionReview.trayProfile.widthMm} × {revisionReview.trayProfile.heightMm} mm</p>}
             {revisionReview.cables.length ? (
               <>
                 <p>

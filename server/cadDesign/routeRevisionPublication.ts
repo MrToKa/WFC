@@ -138,8 +138,25 @@ async function readReview(client: PoolClient, req: Request, expectedRevision: nu
   const desired = deriveCadTrayExport(projectId, designId, parent, instances, chain, transitions);
   const { lengthMm } = desired.fields;
   const { trayType, widthMm, heightMm } = routingTrayProfile(desired.fields, exported);
-  if (trayType !== tray.tray_type || widthMm !== Number(tray.width_mm) || heightMm !== Number(tray.height_mm)) {
-    throw new PublicationError('CAD_ROUTE_REVISION_PROFILE_CHANGED', 'Keep the published tray profile when revising this route.');
+  const dimensionsChanged = widthMm !== Number(tray.width_mm) || heightMm !== Number(tray.height_mm);
+  const profileChanged = dimensionsChanged || trayType !== tray.tray_type;
+  if (!exported?.link?.substitute_step) {
+    const changed = await client.query<{ id: string }>(`SELECT d.id FROM cad_route_revision_instances r
+      JOIN cad_route_group_members m ON (m.project_id,m.design_id,m.route_group_id,m.instance_id)=
+        (r.project_id,r.design_id,r.route_group_id,r.instance_id)
+      JOIN cad_design_instances d ON (d.project_id,d.design_id,d.id)=(r.project_id,r.design_id,r.instance_id)
+      JOIN cad_design_instances p ON (p.project_id,p.design_id,p.id)=(r.project_id,r.design_id,r.original_instance_id)
+      WHERE r.project_id=$1 AND r.design_id=$2 AND r.route_group_id=$3 AND d.catalog_item_id<>p.catalog_item_id`,
+      [projectId, designId, draft.id]);
+    const replacedIds = new Set(changed.rows.map(row => row.id));
+    if (profileChanged && !replacedIds.size) throw new PublicationError('CAD_ROUTE_REVISION_PROFILE_CHANGED', 'Keep the published tray profile when revising this route.');
+    const toCheck = dimensionsChanged ? instances : instances.filter(row => replacedIds.has(row.id));
+    if (toCheck.some(row => {
+      const port = routePort(row, 'start');
+      return port.widthMetres * 1000 + 0.001 < widthMm || port.heightMetres * 1000 + 0.001 < heightMm;
+    })) {
+      throw new PublicationError('CAD_ROUTE_REVISION_PROFILE_CHANGED', 'A section is smaller than the proposed route profile. Confirm the shared capacity profile in Trays before publishing.');
+    }
   }
   const traySnapshot = { id: trayId, name: tray.name, purpose: tray.purpose, trayType, widthMm, heightMm, lengthMm };
 
@@ -153,7 +170,10 @@ async function readReview(client: PoolClient, req: Request, expectedRevision: nu
        WHERE btrim(part.value)=$2
      ) ORDER BY c.id FOR SHARE OF c`, [projectId, parent.tag],
   );
-  const cables = reviewCadRouteCables(savedCables, publishedOverlay.segments, segments);
+  const cables = reviewCadRouteCables(savedCables, publishedOverlay.segments, segments).map(cable =>
+    dimensionsChanged && !cable.needsRecalculation
+      ? { ...cable, needsRecalculation: true, reason: 'The tray dimensions changed. Recheck the available capacity.' }
+      : cable);
   const reviewToken = digest({
     projectId, designId, artifactId: artifact.id, currentOverlay: routing.cadOverlay.sha256,
     parent: { id: parent.id, revision: parent.revision }, draft: { id: draft.id, revision: draft.revision },
@@ -162,7 +182,7 @@ async function readReview(client: PoolClient, req: Request, expectedRevision: nu
   return {
     reviewToken, cables, parent, draft, tray, exported, traySnapshot, desired, overlay, verifiedOverlay,
     instances, transitions, chain, artifact, modelVersionId: model.model_version_id,
-    previousOverlaySha256: routing.cadOverlay.sha256,
+    previousOverlaySha256: routing.cadOverlay.sha256, profileChanged, dimensionsChanged,
     expectedSegments: segmentCount + otherSegments.length + segments.length,
   };
 }
@@ -171,7 +191,9 @@ cadRouteRevisionPublicationRouter.post(`${prefix}/preview`, requireAdmin, endpoi
   const input = reviewInput.parse(req.body);
   const result = await publicationTransaction(req, client => readReview(client, req, input.expectedRevision));
   res.setHeader('Cache-Control', 'private, no-store');
-  res.json({ reviewToken: result.reviewToken, cables: result.cables });
+  res.json({ reviewToken: result.reviewToken, cables: result.cables, ...(result.profileChanged ? {
+    trayProfile: { trayType: result.traySnapshot.trayType, widthMm: result.traySnapshot.widthMm, heightMm: result.traySnapshot.heightMm },
+  } : {}) });
 }));
 
 cadRouteRevisionPublicationRouter.post(`${prefix}/publish`, requireAdmin, endpoint(async (req, res) => {
@@ -212,9 +234,10 @@ cadRouteRevisionPublicationRouter.post(`${prefix}/publish`, requireAdmin, endpoi
       elementCount: desired.elementCount, calculatedAt: publishedAt,
     });
     const { rows: [updatedTray] } = await client.query<TrayRow>(
-      `UPDATE trays SET length_mm=$3,length_source='auto',length_calculation=$4::jsonb,updated_at=now()
+      `UPDATE trays SET length_mm=$3,length_source='auto',length_calculation=$4::jsonb,
+        tray_type=$5,width_mm=$6,height_mm=$7,updated_at=now()
        WHERE project_id=$1 AND id=$2 RETURNING *`,
-      [projectId, tray.id, traySnapshot.lengthMm, JSON.stringify(calculation)],
+      [projectId, tray.id, traySnapshot.lengthMm, JSON.stringify(calculation), traySnapshot.trayType, traySnapshot.widthMm, traySnapshot.heightMm],
     );
     if (!updatedTray) {
       throw new PublicationError('CAD_ROUTE_TRAY_EXPORT_INTEGRITY', 'The published route is missing its Trays record.');
@@ -256,7 +279,7 @@ cadRouteRevisionPublicationRouter.post(`${prefix}/publish`, requireAdmin, endpoi
       [randomUUID(), projectId, designId, parent.id, parent.revision, artifact.id,
         JSON.stringify(parent.publication), JSON.stringify(publication), req.userId]);
     await requirePreparedRoutingScope(client, projectId, artifact.id);
-    if (current.verifiedOverlay.sha256 !== current.previousOverlaySha256) {
+    if (current.verifiedOverlay.sha256 !== current.previousOverlaySha256 || current.dimensionsChanged) {
       await markRecalculationDirty(client, {
         projectId, domain: 'geometry', reason: 'CAD_ROUTE_REVISION_PUBLISHED', sourceRevision: `${parent.id}:${revision}`,
       });

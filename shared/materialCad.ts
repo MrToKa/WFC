@@ -6,6 +6,7 @@ export type MaterialComponent = {
   partNumber: string; componentKind: MaterialComponentKind; name: string;
   materialTrayId: string | null; widthMm: number | null; heightMm: number | null; lengthMm: number | null;
   latestAssetId: string | null; latestRevision: number | null;
+  latestFilename?: string | null; latestSha256?: string | null;
 };
 export type MaterialCadAsset = {
   id: string; componentId: string; revision: number; originalFilename: string;

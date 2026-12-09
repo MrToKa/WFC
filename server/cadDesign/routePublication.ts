@@ -14,7 +14,7 @@ import { geometryObjectRevisionSchema } from '../../shared/pathfinderGeometryTra
 import { canonicalPurposeJson, normalizeCatalogKey } from '../../shared/pathfinderPurposePolicy.js';
 import { getInstanceCadPorts, supportsStraightCut, resolveStraightCutSource } from '../../shared/cadLengths.js';
 import { getStraightSource } from '../../shared/cadStraightSources.js';
-import { FITTING_SOURCES } from '../../shared/cadFittingSources.js';
+import { getMeasuredFitting, measuredBendCenterline } from '../../shared/cadMeasuredFittings.js';
 import { composeTransform, rotateVector, connectorAlignmentIsValid, type RigidTransform } from '../../shared/cadTransforms.js';
 import { MATE_OPPOSING_FACE, type PocPort } from '../../shared/cadPocPorts.js';
 import { recordTrayChanges } from '../services/trayChangeLogService.js';
@@ -70,16 +70,15 @@ export function validateCadAttachment(source:CadOverlaySegment['ports'][number],
     'Align the route end with a matching network profile and port orientation before publishing.',409,
     {gapMetres:gap,outwardDot,widthMetres:target.widthMetres,heightMetres:target.heightMetres,profileMatches:profile});
 }
-const fittingSource=(row:PublicationInstance)=>FITTING_SOURCES.find(source=>
-  source.filename.toUpperCase()===row.original_filename.trim().toUpperCase()&&source.sha256===row.source_sha256);
-const teeSource=(row:PublicationInstance)=>fittingSource(row)?.ports.length===3;
+const fittingSource=(row:PublicationInstance)=>getMeasuredFitting(row.original_filename,row.source_sha256);
+const teeSource=(row:PublicationInstance)=>Boolean(fittingSource(row)?.teeJunction);
 export const publicationCutContext=(row:PublicationInstance)=>({componentKind:row.component_kind,meshMetadata:row.mesh_metadata});
 function ports(row:PublicationInstance) {
-  const available=getInstanceCadPorts(row.original_filename,row.source_sha256,row.cut_length_mm,publicationCutContext(row));
   const fitting=fittingSource(row);
-  const supported=fitting ? row.cut_length_mm===null&&available.length===fitting.ports.length :
-    available.length===2&&((row.component_kind==='straight'&&supportsStraightCut(row.original_filename,row.source_sha256,publicationCutContext(row))) ||
-      (row.component_kind==='bend'&&row.cut_length_mm==null&&row.source_sha256==='7a5cf4947a9ea5fa213ceef84ba952fe2a9a63dee752f0c23a598320802c0014'));
+  if(fitting && (!fitting.bendPath && !fitting.teeJunction || row.cut_length_mm!=null))
+    return refuse('CAD_ROUTE_UNSUPPORTED_GEOMETRY',`The installed ${row.part_number} can be saved in the CAD design but needs a verified routing centerline before publication.`);
+  const available=fitting?.ports??getInstanceCadPorts(row.original_filename,row.source_sha256,row.cut_length_mm,publicationCutContext(row));
+  const supported=Boolean(fitting) || available.length===2&&row.component_kind==='straight'&&supportsStraightCut(row.original_filename,row.source_sha256,publicationCutContext(row));
   if(!supported)refuse('CAD_ROUTE_UNSUPPORTED_GEOMETRY','Use verified straight and bend STEP samples or supported tee revisions. Other components need verified routing centerlines.');
   return available.map(port => ({...port,world:composeTransform(world(row),port.local)}));
 }
@@ -87,12 +86,14 @@ export function routePort(row:PublicationInstance,name:string) {
   const selected=ports(row).find(port=>port.id===name);
   if (!selected) return refuse('CAD_ROUTE_INVALID_PORT','The saved connection references an unsupported port.');
   const direction=(v:{x:number;y:number;z:number})=>{const p=rotateVector(v,selected.world.rotation);return [p.x,p.y,p.z] as Point;};
-  const straight=resolveStraightCutSource(row.original_filename,row.source_sha256,publicationCutContext(row));
+  const fitting=fittingSource(row);
+  const straight=fitting?undefined:resolveStraightCutSource(row.original_filename,row.source_sha256,publicationCutContext(row));
   const known=getStraightSource(row.original_filename,row.source_sha256);
   // A catalogue's usable width can differ from the CAD outer envelope (e.g. A+44).
   const dimension=(value:unknown,fallback:number)=>Number.isFinite(Number(value))&&Number(value)>0?Number(value):fallback;
-  const width=straight&&!known?dimension(row.material_width_mm,straight.widthMm):straight?.widthMm??300;
-  const height=straight&&!known?dimension(row.material_height_mm,straight.heightMm):straight?.heightMm??60;
+  const [heightMm,widthMm]=selected.profile.split('x').map(Number);
+  const width=!known?dimension(row.material_width_mm,straight?.widthMm??widthMm):straight?.widthMm??widthMm;
+  const height=!known?dimension(row.material_height_mm,straight?.heightMm??heightMm):straight?.heightMm??heightMm;
   return {pointMetres:metres(selected.world.position),outward:direction({x:0,y:0,z:1}),u:direction({x:1,y:0,z:0}),v:direction({x:0,y:1,z:0}),widthMetres:width/1000,heightMetres:height/1000};
 }
 /** Approved source-specific centerlines; never replace a bend by its shorter chord. */
@@ -100,23 +101,13 @@ function centerline(row:PublicationInstance):Point[] {
   const available=ports(row);
   const fitting=fittingSource(row);
   if(teeSource(row))return refuse('CAD_ROUTE_BRANCHED_GEOMETRY','A tee requires its three routing arms.');
-  if(fitting){
-    // KLBG: measured coaxial R900/R1200 walls, nominal R1050, 145 mm legs.
-    const local=[{x:150,y:30,z:0},...Array.from({length:257},(_,index)=>{
-      const angle=index*Math.PI/512;return {x:-900+1050*Math.cos(angle),y:30,z:-145-1050*Math.sin(angle)};
-    }),{x:-1045,y:30,z:-1195}];
-    return local.map(position=>metres(composeTransform(world(row),{position,rotation:{x:0,y:0,z:0,w:1}}).position));
-  }
-  // The hash-pinned STEP's 500/800 mm coaxial surfaces establish R650,
-  // center (-500,-145), with 145 mm straight legs at both ends.
-  const local = row.component_kind==='straight' ? available.map(port=>port.local.position) :
-    [{x:150,y:30,z:0},...Array.from({length:257},(_,index)=>{const angle=index*Math.PI/512;return {x:-500+650*Math.cos(angle),y:30,z:-145-650*Math.sin(angle)};}),{x:-645,y:30,z:-795}];
+  const local = fitting ? measuredBendCenterline(fitting) : available.map(port=>port.local.position);
   return local.map(position=>metres(composeTransform(world(row),{position,rotation:{x:0,y:0,z:0,w:1}}).position));
 }
 export function resolveCadRouteMaterial(instances:PublicationInstance[]) {
-  const material=instances.find(row=>row.component_kind==='straight'&&supportsStraightCut(row.original_filename,row.source_sha256,publicationCutContext(row))&&row.material_tray_id&&row.material_tray_type);
+  const material=instances.find(row=>!fittingSource(row)&&row.component_kind==='straight'&&supportsStraightCut(row.original_filename,row.source_sha256,publicationCutContext(row))&&row.material_tray_id&&row.material_tray_type);
   if(!material){
-    const fitting=instances.find(row=>fittingSource(row));
+    const fitting=instances.find(row=>fittingSource(row)?.bendPath||teeSource(row));
     if(fitting){const profile=routePort(fitting,'start');return {trayType:fitting.part_number,widthMm:profile.widthMetres*1000,heightMm:profile.heightMetres*1000};}
   }
   if(!material)return refuse('CAD_ROUTE_MATERIAL_REQUIRED','Publishing requires a straight component linked to the Materials tray catalog. Bend-only groups can remain saved drafts.');
@@ -173,7 +164,7 @@ export function buildCadChain(instances:PublicationInstance[],connections:Public
       if(teeSource(row)){
         // Nominal terminal center axes meet inside the verified clear corridor.
         // This is a T-axis graph, not an assumed cable bend-radius fillet.
-        const junction=metres(composeTransform(world(row),{position:{x:-795,y:30,z:0},rotation:{x:0,y:0,z:0,w:1}}).position);
+        const junction=metres(composeTransform(world(row),{position:fittingSource(row)!.teeJunction!,rotation:{x:0,y:0,z:0,w:1}}).position);
         for(const port of ports(row))paths.push({key:`${row.id}:${port.id}`,points:[metres(port.world.position),junction],ports:[routePort(row,port.id)]});
       }else paths.push({key:`${row.id}:body`,points:centerline(row),ports:ports(row).map(port=>routePort(row,port.id))});
     }

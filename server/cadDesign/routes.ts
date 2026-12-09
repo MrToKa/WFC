@@ -16,6 +16,7 @@ import { getObjectStream, getProjectBucket } from '../services/objectStorageServ
 import { MAX_STEP_ASSEMBLY_PARTS } from '../../shared/cadExportLimits.js';
 import { assertCadExportCurrent, cadAssemblyParts, cadSectionProperties, cadExportFilename, cadMaterialRows, CadExportError, parseCadExportScope, readCadExportSnapshot, type CadExportSnapshot } from './scopedExports.js';
 import { cadRouteGroupsRouter } from './routeGroupsRoutes.js';
+import { cadReplacementRouter } from './instanceReplacement.js';
 import { cadAnchorTranslationRouter } from './anchorTranslation.js';
 import { cadRoutePublicationRouter } from './routePublication.js';
 import { cadRouteAlignmentRouter } from './routeAlignment.js';
@@ -27,6 +28,7 @@ import { cadRouteRevisionPublicationRouter } from './routeRevisionPublication.js
 export const cadDesignRouter = Router({ mergeParams: true });
 cadDesignRouter.use(cadRouteGroupsRouter);
 cadDesignRouter.use(cadAnchorTranslationRouter);
+cadDesignRouter.use(cadReplacementRouter);
 cadDesignRouter.use(cadRoutePublicationRouter);
 cadDesignRouter.use(cadRouteAlignmentRouter);
 cadDesignRouter.use(cadRouteAutoConnectionsRouter);
