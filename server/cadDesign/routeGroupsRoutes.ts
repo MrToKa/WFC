@@ -257,7 +257,10 @@ cadRouteGroupsRouter.patch('/designs/:designId/routes/:routeId', requireProjectE
     [projectId,designId,id,value.expectedRevision,value.name,value.tag,value.color,value.purpose]);
     if (!updated.rows[0]) throw new RouteGroupError('STALE_CAD_ROUTE');
     await replaceMembers(client,projectId,designId,id,value.instanceIds);
-    await synchronizeCadTrayExportsAfterTransfer(client,projectId,designId,null,id,req.userId!);
+    // Revision drafts are private proposals. Saving them never updates Trays or checks the active routing network.
+    if (!current.rows[0].revision_of_route_id) {
+      await synchronizeCadTrayExportsAfterTransfer(client,projectId,designId,null,id,req.userId!);
+    }
     await touchDesign(client,projectId,designId);
     return readRoute(client,projectId,designId,id);
   });

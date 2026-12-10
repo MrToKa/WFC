@@ -120,6 +120,23 @@ describe('published CAD route revisions', () => {
     expect(mocks.promote).not.toHaveBeenCalled();
   });
 
+  it('refuses to review or publish an outdated draft base without discarding the draft', async () => {
+    const { reviewToken } = await preview();
+    mocks.groupInputs.mockImplementation((_client, _project, _design, routeId) => routeId === parentId
+      ? { group: { ...parent, revision: 5 } } : { group: draft, chain: {}, instances: [], transitions: [] });
+    for (const [action, input] of [['preview', { expectedRevision: 2 }],
+      ['publish', { expectedRevision: 2, reviewToken }]] as const) {
+      const response = await post(action, input);
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({
+        code: 'CAD_ROUTE_REVISION_BASE_CHANGED', message: expect.stringContaining('edit and save the draft'),
+      });
+    }
+    expect(mocks.promote).not.toHaveBeenCalled();
+    expect(mocks.executePreparation).not.toHaveBeenCalled();
+    expect(mocks.query.mock.calls.some(([sql]) => /^(UPDATE|INSERT|DELETE)/.test(sql))).toBe(false);
+  });
+
   it('requires a new review when saved routing changes while the worker verifies the replacement', async () => {
     const { reviewToken } = await preview();
     mocks.executePreparation.mockImplementationOnce(() => {

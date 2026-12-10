@@ -86,7 +86,8 @@ describe('published route revision drafts', () => {
     const response = await mutate(base,'POST',{expectedRevision:2},path);
     expect(response.status).toBe(201);
     expect(await response.json()).toEqual({route:draft});
-    const retry = await mutate(base,'POST',{expectedRevision:2},path);
+    // The browser may still have the published revision from before network regeneration.
+    const retry = await mutate(base,'POST',{expectedRevision:1},path);
     expect(retry.status).toBe(200);
     expect(await retry.json()).toEqual({route:draft});
     const queries = mocks.query.mock.calls.map(([sql]) => sql as string);
@@ -95,6 +96,43 @@ describe('published route revision drafts', () => {
     expect(queries.some(sql => sql.startsWith('INSERT INTO cad_route_transition_links'))).toBe(true);
     expect(queries.some(sql => sql.startsWith('UPDATE cad_route_groups'))).toBe(false);
     expect(queries.filter(sql => sql === 'COMMIT')).toHaveLength(2);
+  });
+
+  it('saves an existing revision draft without reading or updating its published parent, Trays, or network', async () => {
+    const saved = {...route,id:revisionId,revision:8,name:'CAD-REV-1',tag:'CAD-REV-1',
+      revisionOfRouteId:groupId,revisionBaseNumber:18,instanceIds:[cloneId]};
+    const fallback = mocks.query.getMockImplementation()!;
+    mocks.query.mockImplementation(async (sql: string, values?: unknown[]) => {
+      if (sql.startsWith('SELECT revision,status')) {
+        expect(values?.[2]).toBe(revisionId);
+        return { rows:[{...saved,revision_of_route_id:groupId}] };
+      }
+      if (sql.startsWith('SELECT id FROM cad_design_instances')) return { rows:[{id:cloneId}] };
+      if (sql.startsWith('SELECT g.id')) return { rows:[{...saved,color:'#123456',revision:9}] };
+      return fallback(sql,values);
+    });
+    const base = await start();
+    const update = {name:saved.name,tag:saved.tag,purpose:saved.purpose,color:'#123456',instanceIds:[cloneId]};
+    const stale = await mutate(base,'PATCH',{...update,expectedRevision:7},`/${revisionId}`);
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toMatchObject({code:'STALE_CAD_ROUTE'});
+    const response = await mutate(base,'PATCH',{...update,expectedRevision:8},`/${revisionId}`);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({route:{id:revisionId,revision:9,color:'#123456',revisionBaseNumber:18}});
+    const queries = mocks.query.mock.calls.filter(([sql]) => !sql.startsWith('SELECT g.id'));
+    expect(queries.some(([sql]) => /network|cad_route_tray_exports|revision_base_number|publication/i.test(sql))).toBe(false);
+    expect(queries.filter(([sql]) => sql.startsWith('UPDATE cad_route_groups')).map(([,values]) => values[2])).toEqual([revisionId]);
+  });
+
+  it('refuses to create a new draft when the published route revision is stale', async () => {
+    const fallback = mocks.query.getMockImplementation()!;
+    mocks.query.mockImplementation(async (sql: string, values?: unknown[]) =>
+      sql.startsWith('SELECT revision,status') ? { rows:[{revision:20,status:'published'}] } : fallback(sql,values));
+    const base = await start();
+    const response = await mutate(base,'POST',{expectedRevision:18},`/${groupId}/revision`);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({code:'STALE_CAD_ROUTE'});
+    expect(mocks.query.mock.calls.some(([sql]) => sql.startsWith('INSERT'))).toBe(false);
   });
 
   it('leaves a published route with external physical mates untouched', async () => {

@@ -97,7 +97,7 @@ async function readReview(client: PoolClient, req: Request, expectedRevision: nu
   const { group: parent } = await groupInputs(client, projectId, designId, draft.revision_of_route_id);
   const trayId = parent.project_tray_id;
   if (parent.status !== 'published' || !trayId || !parent.publication || parent.revision !== draft.revision_base_number) {
-    throw new PublicationError('CAD_ROUTE_REVISION_BASE_CHANGED', 'The published route changed. Start a new revision from the current route.');
+    throw new PublicationError('CAD_ROUTE_REVISION_BASE_CHANGED', 'The published route changed since this draft was started. You can still edit and save the draft, but it cannot be published from this base.');
   }
   const previous = parent.publication as PublishedRoute;
   if (previous.attachments?.length) {

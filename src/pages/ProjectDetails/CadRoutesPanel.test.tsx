@@ -176,6 +176,34 @@ describe('published route revisions', { timeout: 20000 }, () => {
     expect(screen.getByRole('button', { name: /TRAY-01.*published/ })).toHaveAttribute('aria-pressed', 'true');
   });
 
+  it('saves the existing CAD draft after the network changes without reviewing, publishing or refreshing Trays', async () => {
+    purposesRequest.mockRejectedValue(new Error('Trays temporarily unavailable'));
+    const refreshTrays = vi.fn(async () => {});
+    const currentPublished = {...published,revision:20};
+    const savedDraft = {...revision,revision:2,color:'#123456'};
+    fetchMock.mockImplementation(async (url: string, options: RequestInit = {}) => {
+      if (url.endsWith(`/${revision.id}/revision/preview`)) {
+        return { ok:false, json:async () => ({message:'The published route changed.'}) };
+      }
+      if (url.endsWith(`/${revision.id}`) && options.method === 'PATCH') {
+        return { ok:true, json:async () => ({route:savedDraft}) };
+      }
+      return { ok:true, json:async () => ({routes:[currentPublished,revision]}) };
+    });
+    show(undefined, undefined, refreshTrays);
+    fireEvent.click(await screen.findByRole('button', { name: /TRAY-01.*published/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open revision draft' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Review revision' }));
+    await waitFor(() => expect(showToast).toHaveBeenCalledWith(expect.objectContaining({body:'The published route changed.'})));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Route colour hex' }), {target:{value:'#123456'}});
+    fireEvent.click(screen.getByRole('button', { name: 'Save revision draft' }));
+    await waitFor(() => expect(showToast).toHaveBeenCalledWith(expect.objectContaining({title:'Revision draft saved'})));
+    expect(writes().map(([url]) => url.split('/routes')[1])).toEqual([`/${revision.id}/revision/preview`,`/${revision.id}`]);
+    expect(JSON.parse(writes()[1][1].body)).toMatchObject({expectedRevision:revision.revision,color:'#123456',purpose:revision.purpose});
+    expect(refreshTrays).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: /TRAY-01.*revision draft/ })).toHaveAttribute('aria-pressed','true');
+  });
+
   it('confirms discard and returns to the original published route', async () => {
     let routes = [published, revision];
     fetchMock.mockImplementation(async (url: string, options: RequestInit = {}) => {
@@ -520,7 +548,7 @@ describe('complete CAD routes', () => {
     expect(screen.getByText('BC052-2 | RA50 | 3500 mm | Already linked')).toBeDisabled();
     expect(screen.getByText('2 project Trays rows')).toBeInTheDocument();
     fireEvent.change(screen.getByRole('combobox', { name: 'Existing tray' }), { target: { value: tray.id } });
-    fireEvent.click(screen.getByRole('button', { name: 'Associate', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Associate' }));
     await waitFor(() => expect(traysChanged).toHaveBeenCalledOnce());
     expect(writes()).toHaveLength(1);
     expect(JSON.parse(writes()[0][1].body)).toEqual({ expectedRevision: 7, trayId: tray.id });

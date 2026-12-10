@@ -27,12 +27,12 @@ export async function startCadRouteRevision(
   const parent = (await client.query<{ revision: number; status: string; publication: { attachments?: unknown[] } | null }>(`SELECT revision,status,publication FROM cad_route_groups
     WHERE project_id=$1 AND design_id=$2 AND id=$3 FOR UPDATE`,[projectId,designId,parentId])).rows[0];
   if (!parent) throw new CadRouteRevisionError('CAD_ROUTE_NOT_FOUND','Route group not found.',404);
-  if (parent.revision !== expectedRevision) throw new CadRouteRevisionError('STALE_CAD_ROUTE','The route changed. Reload it before starting a revision.');
-  if (parent.status !== 'published') throw new CadRouteRevisionError('CAD_ROUTE_NOT_PUBLISHED','Publish the route before creating a revision.');
-
+  // Resuming an existing proposal does not clone or change the published route.
   const existing = (await client.query<{ id: string }>(`SELECT id FROM cad_route_groups
     WHERE project_id=$1 AND design_id=$2 AND revision_of_route_id=$3`,[projectId,designId,parentId])).rows[0];
   if (existing) return { id:existing.id,created:false };
+  if (parent.revision !== expectedRevision) throw new CadRouteRevisionError('STALE_CAD_ROUTE','The route changed. Reload it before starting a revision.');
+  if (parent.status !== 'published') throw new CadRouteRevisionError('CAD_ROUTE_NOT_PUBLISHED','Publish the route before creating a revision.');
   if (parent.publication?.attachments?.length) {
     throw new CadRouteRevisionError('CAD_ROUTE_REVISION_ATTACHMENTS',
       'This route has explicit network attachments that must be preserved. Revision editing is unavailable for this route.');

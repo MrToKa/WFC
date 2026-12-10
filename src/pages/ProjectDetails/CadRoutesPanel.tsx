@@ -432,7 +432,7 @@ export function CadRoutesPanel({
       return;
     }
     if (
-      selected?.status !== 'published' &&
+      !isRevision && selected?.status !== 'published' &&
       (projectPurposes.loading || projectPurposes.error || !purposeOptions.includes(fields.purpose))
     ) {
       reportCommand(
@@ -460,6 +460,18 @@ export function CadRoutesPanel({
           }),
         })
       ).json();
+      if (isRevision) {
+        setRoutes(old => old.map(route => route.id === data.route.id ? data.route : route));
+        edit(data.route);
+        try {
+          await onMetadataChanged?.();
+        } catch {
+          reportCommand('Revision draft saved', 'Your changes were saved. Reopen the panel to refresh the component display.', 'warning');
+          return;
+        }
+        reportCommand('Revision draft saved', 'The published route and routing network were not changed.');
+        return;
+      }
       await reload();
       edit(data.route);
       await onMetadataChanged?.();
@@ -1164,9 +1176,10 @@ export function CadRoutesPanel({
               appearance="primary"
               disabled={
                 busy ||
+                externalBusy ||
                 loading ||
                 Boolean(openRevision) ||
-                (selected?.status !== 'published' &&
+                (!isRevision && selected?.status !== 'published' &&
                   (projectPurposes.loading ||
                     Boolean(projectPurposes.error) ||
                     (Boolean(fields.purpose) && !purposeOptions.includes(fields.purpose)) ||
@@ -1174,7 +1187,7 @@ export function CadRoutesPanel({
                 (selected?.status === 'published' && selected.color === fields.color)
               }
             >
-              {selected ? 'Save route changes' : 'Save complete route'}
+              {isRevision ? 'Save revision draft' : selected ? 'Save route changes' : 'Save complete route'}
             </Button>
             {!onNewRoute ? (
               <Button
@@ -1338,7 +1351,7 @@ export function CadRoutesPanel({
             </Button>
           </fieldset>
         ) : null}
-        {unsavedChanges ? <Caption1>Save route changes before continuing.</Caption1> : null}
+        {unsavedChanges ? <Caption1>{isRevision ? 'Save the revision draft before reviewing it.' : 'Save route changes before continuing.'}</Caption1> : null}
         {selected && !isRevision && !openRevision && (selected.exportedTrayId || selected.projectTrayId) ? (
           <fieldset>
             <legend>Substitute STEP geometry</legend>
@@ -1411,7 +1424,7 @@ export function CadRoutesPanel({
         ) : null}
         {isRevision ? (
           <>
-            <Caption1 block>The published route stays active while you edit this draft.</Caption1>
+            <Caption1 block>You can edit and save this draft even after network regeneration. Review checks the current network before publishing.</Caption1>
             <Button
               disabled={busy || externalBusy || unsavedChanges}
               onClick={() => void autoConnect()}
