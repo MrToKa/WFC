@@ -498,6 +498,36 @@ describe('complete CAD routes', () => {
     await screen.findByText('Route saved. Its colour is applied to all member components.');
     expect(JSON.parse(writes()[0][1].body).instanceIds).toEqual([id(1)]);
   });
+  it('associates an existing Trays row from the route panel without publishing', async () => {
+    const traysChanged = vi.fn(async () => {});
+    const tray = { id: id(70), name: 'BC052-1', purpose: 'Control', type: 'RA50', lengthMm: 3500, available: true };
+    const linkedTray = { ...tray, id: id(71), name: 'BC052-2', available: false };
+    let associated = false;
+    fetchMock.mockImplementation(async (url: string, options: RequestInit = {}) => {
+      if (url.includes('/associate-tray?')) return { ok: true, json: async () => ({ trays: [tray, linkedTray] }) };
+      if (url.endsWith('/associate-tray') && options.method === 'POST') {
+        associated = true;
+        return { ok: true, json: async () => ({ name: tray.name, purpose: tray.purpose, trayId: tray.id }) };
+      }
+      return { ok: true, json: async () => url.endsWith('/auto-attachments')
+        ? { status: 'network-required', attachments: [] }
+        : { routes: [associated ? { ...draft, name: tray.name, purpose: tray.purpose, exportedTrayId: tray.id, revision: 8 } : draft] } };
+    });
+    show(undefined, undefined, traysChanged);
+    fireEvent.click(await screen.findByRole('button', { name: /Main riser/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Associate tray' }));
+    await screen.findByText('BC052-1 | RA50 | 3500 mm', {}, { timeout: 8000 });
+    expect(screen.getByText('BC052-2 | RA50 | 3500 mm | Already linked')).toBeDisabled();
+    expect(screen.getByText('2 project Trays rows')).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Existing tray' }), { target: { value: tray.id } });
+    fireEvent.click(screen.getByRole('button', { name: 'Associate', exact: true }));
+    await waitFor(() => expect(traysChanged).toHaveBeenCalledOnce());
+    expect(writes()).toHaveLength(1);
+    expect(JSON.parse(writes()[0][1].body)).toEqual({ expectedRevision: 7, trayId: tray.id });
+    expect(screen.getByRole('img', { name: 'In Trays list' })).toBeInTheDocument();
+    expect(screen.queryByRole('img', { name: 'In routing network' })).not.toBeInTheDocument();
+  });
+
   it('adds a saved route to the Trays list without a prepared network or endpoint attachment', async () => {
     const geometryChanged = vi.fn(async () => {});
     const traysChanged = vi.fn(async () => {});

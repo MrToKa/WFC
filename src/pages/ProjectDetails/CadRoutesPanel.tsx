@@ -20,6 +20,7 @@ import { useToast } from '@/context/ToastContext';
 import { useProjectTrayPurposes } from '@/hooks/useProjectTrayPurposes';
 import { cadRouteGroupInputSchema, type CadRouteGroup } from '../../../shared/cadRouteGroups';
 
+type AssociationTray = { id: string; name: string; purpose: string | null; type: string | null; lengthMm: number | null; available: boolean };
 type TrayProfileReview = {
   scope: string;
   reviewToken: string;
@@ -174,6 +175,13 @@ export function CadRoutesPanel({
   const [routingError, setRoutingError] = useState<{ routeId: string; message: string } | null>(null);
   const colors = useRef(new Map<string, string>());
   const selected = routes.find((route) => route.id === selectedId);
+  const [associationRoute, setAssociationRoute] = useState('');
+  const [associationSearch, setAssociationSearch] = useState('');
+  const [associationChoice, setAssociationChoice] = useState('');
+  const [associationTrays, setAssociationTrays] = useState<AssociationTray[]>([]);
+  const [associationLoading, setAssociationLoading] = useState(false);
+  const [associationError, setAssociationError] = useState('');
+  const associationOpen = Boolean(selected && associationRoute === selected.id && !selected.exportedTrayId);
   const isRevision = Boolean(selected?.revisionOfRouteId);
   const openRevision = selected && routes.find((route) => route.revisionOfRouteId === selected.id);
   const availableSections = instances.filter((instance) => {
@@ -275,6 +283,28 @@ export function CadRoutesPanel({
     },
     [base, token],
   );
+  useEffect(() => {
+    if (!associationOpen) return;
+    const controller = new AbortController();
+    setAssociationLoading(true);
+    setAssociationError('');
+    const timeout = setTimeout(() => {
+      void request(`/${associationRoute}/associate-tray?search=${encodeURIComponent(associationSearch)}`, { signal: controller.signal })
+        .then(response => response.json())
+        .then(data => {
+          if (controller.signal.aborted) return;
+          if (!Array.isArray(data.trays)) throw new Error('Cannot read the project Trays list.');
+          setAssociationTrays(data.trays);
+        })
+        .catch(error => {
+          if (!controller.signal.aborted) setAssociationError(error.message);
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setAssociationLoading(false);
+        });
+    }, 180);
+    return () => { clearTimeout(timeout); controller.abort(); };
+  }, [associationOpen, associationRoute, associationSearch, request]);
   const reload = useCallback(
     async (signal?: AbortSignal) => {
       const data = await (await request('', { signal })).json();
@@ -737,6 +767,25 @@ export function CadRoutesPanel({
       reportCommand('Cannot use substitute STEP geometry', error instanceof Error ? error.message : 'Refresh the route and try again.', 'error');
     } finally { setBusy(false); }
   };
+  const associateTray = async () => {
+    if (!selected || !associationOpen || !associationChoice || associationLoading || associationError || busy || externalBusy || unsavedChanges) return;
+    setBusy(true);
+    setAssociationError('');
+    try {
+      const result = await (await request(`/${selected.id}/associate-tray`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ expectedRevision: selected.revision, trayId: associationChoice }),
+      })).json();
+      setAssociationRoute('');
+      setRoutingError(null);
+      setFields(old => ({ ...old, name: result.name, purpose: result.purpose }));
+      await reload();
+      await onTraysChanged?.();
+      reportCommand('Tray associated', `${result.name} now uses this CAD route. The existing Trays row was preserved.`);
+    } catch (error) {
+      setAssociationError(error instanceof Error ? error.message : 'Cannot associate this tray.');
+    } finally { setBusy(false); }
+  };
   const addToTraysList = async () => {
     if (!selected || busy || externalBusy || unsavedChanges) return;
     setBusy(true);
@@ -752,6 +801,14 @@ export function CadRoutesPanel({
       if (typeof result.lengthMm !== 'number' || !Number.isFinite(result.lengthMm))
         throw new Error('Cannot read the saved centreline length.');
       const trayId = result.trayId;
+      if (result.associated) {
+        setFields(old => ({ ...old, name: result.name, purpose: result.purpose }));
+        setRoutingError(null);
+        await reload();
+        await onTraysChanged?.();
+        reportCommand('Tray associated', `${result.name} now uses this CAD route. The existing Trays row was preserved.`);
+        return;
+      }
       if (typeof trayId === 'string') {
         setRoutes((old) =>
           old.map((route) =>
@@ -1148,6 +1205,56 @@ export function CadRoutesPanel({
             Add to trays list
           </Button>
         ) : null}
+        {selected?.status === 'draft' && !isRevision && !selected.exportedTrayId ? (
+          <Button disabled={busy || externalBusy || unsavedChanges} onClick={() => {
+            setAssociationTrays([]);
+            setAssociationChoice('');
+            setAssociationSearch('');
+            setAssociationError('');
+            setAssociationRoute(selected.id);
+          }}>
+            Associate tray
+          </Button>
+        ) : null}
+        <Dialog open={associationOpen} onOpenChange={(_, data) => {
+          if (!data.open && !busy) setAssociationRoute('');
+        }}>
+          <DialogSurface>
+            <DialogBody>
+              <DialogTitle>Associate tray</DialogTitle>
+              <DialogContent>
+                <Caption1 block>The existing Trays row stays unchanged. The CAD route takes its identifier and purpose.</Caption1>
+                <Field label="Search Trays">
+                  <Input value={associationSearch} disabled={busy} onChange={(_, data) => {
+                    setAssociationChoice('');
+                    setAssociationLoading(true);
+                    setAssociationSearch(data.value);
+                  }} />
+                </Field>
+                <Field label="Existing tray">
+                  <select aria-label="Existing tray" value={associationChoice} disabled={busy || associationLoading} onChange={event => {
+                    setAssociationError('');
+                    setAssociationChoice(event.target.value);
+                  }}>
+                    <option value="">{associationLoading ? 'Loading Trays…' : 'Select a tray'}</option>
+                    {associationTrays.map(tray => <option key={tray.id} value={tray.id} disabled={tray.available === false}>
+                      {tray.name}{tray.type ? ' | ' + tray.type : ''}{tray.lengthMm != null ? ' | ' + tray.lengthMm + ' mm' : ''}{tray.available === false ? ' | Already linked' : ''}
+                    </option>)}
+                  </select>
+                </Field>
+                {!associationLoading && !associationError && <Caption1 block>{associationTrays.length
+                  ? `${associationTrays.length} ${associationSearch.trim() ? 'matching' : 'project'} Trays rows`
+                  : 'No Trays rows match.'}</Caption1>}
+                {associationError && <div role="alert">{associationError}</div>}
+              </DialogContent>
+              <DialogActions>
+                <Button disabled={busy} onClick={() => setAssociationRoute('')}>Cancel</Button>
+                <Button appearance="primary" disabled={busy || associationLoading || !associationChoice || Boolean(associationError)}
+                  onClick={() => void associateTray()}>Associate</Button>
+              </DialogActions>
+            </DialogBody>
+          </DialogSurface>
+        </Dialog>
         {selected && !isRevision ? (
           <Caption1>
             Routes can be separate or connect to nearby trays using the project connection gap.
@@ -1157,7 +1264,7 @@ export function CadRoutesPanel({
         ) : null}
         {selected?.status === 'draft' && !isRevision ? (
           <Caption1>
-            Add to trays list saves this route in the project Trays list. Use Add to routing network
+            Add to trays list reuses a matching Trays row or creates a new one. Use Add to routing network
             to make the saved route available for cable calculations.
           </Caption1>
         ) : null}

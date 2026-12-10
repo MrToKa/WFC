@@ -1,3 +1,4 @@
+import { cadTrayLengthsMatch } from './cadTrayLengthTolerance.js';
 import { routingTrayProfile } from './trayProfile.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { Router, type Request, type Response, type NextFunction } from 'express';
@@ -130,7 +131,7 @@ async function freeze(client: PoolClient, projectId: string, designId: string, i
     const traySnapshot = {id:trayId,name:exported?.row.name ?? group.tag,purpose:exported?.row.purpose ?? normalizeCatalogKey(group.purpose),
       ...material,lengthMm:chain.lengthMetres*1000};
     if (!tray || tray.name !== traySnapshot.name || tray.purpose !== traySnapshot.purpose || tray.tray_type !== traySnapshot.trayType
-      || Number(tray.width_mm) !== traySnapshot.widthMm || Number(tray.height_mm) !== traySnapshot.heightMm || Number(tray.length_mm) !== traySnapshot.lengthMm
+      || Number(tray.width_mm) !== traySnapshot.widthMm || Number(tray.height_mm) !== traySnapshot.heightMm || !cadTrayLengthsMatch(tray.length_mm, traySnapshot.lengthMm)
       || group.status === 'published' && digest((group.publication as {traySnapshot?:unknown})?.traySnapshot ?? null) !== digest(traySnapshot))
       return refuse('CAD_ROUTE_CATALOG_CHANGED', 'The CAD route and its Trays row differ. Refresh the saved route values before generating its network.');
     const sourceSha256 = digest({identity:{id:group.id,name:group.name,tag:group.tag,purpose:group.purpose},instances:instances.map(sourceInstance),

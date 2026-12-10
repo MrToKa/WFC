@@ -25,7 +25,7 @@ const projectId=id(1),designId=id(2),routeId=id(3),actorId=id(4);
 const instance=(n=10):PublicationInstance=>({id:id(n),catalog_item_id:id(n+100),material_asset_id:id(n+200),revision:1,part_number:'KL-FIRST',
   original_filename:'NDX_KL_60-303_F_MED_214.step',source_sha256:STRAIGHT_SOURCE_SHA256,component_kind:'straight',cut_length_mm:1500,
   x_mm:0,y_mm:0,z_mm:0,qx:0,qy:0,qz:0,qw:1});
-type Group={id:string;name:string;purpose:string;revision:number;status:string;project_tray_id:string|null;publication:unknown};
+type Group={id:string;name:string;tag?:string;purpose:string;revision:number;status:string;project_tray_id:string|null;publication:unknown};
 type Link={project_id:string;design_id:string;route_group_id:string;tray_id:string;source_sha256:string;source_proof:unknown;projection:unknown};
 let group:Group,instances:PublicationInstance[],transitions:PublicationTransition[],row:TrayRow|undefined,link:Link|undefined,duplicate:boolean,failLink:boolean;
 let server:Server,base:string;
@@ -52,7 +52,7 @@ beforeAll(async()=>{
 });
 afterAll(async()=>{server.closeAllConnections();await new Promise<void>((resolve,reject)=>server.close(error=>error?reject(error):resolve()));});
 beforeEach(()=>{
-  vi.resetAllMocks();group={id:routeId,name:'BC182',purpose:'Control',revision:7,status:'draft',project_tray_id:null,publication:null};
+  vi.resetAllMocks();group={id:routeId,name:'BC182',tag:'BC182',purpose:'Control',revision:7,status:'draft',project_tray_id:null,publication:null};
   instances=[instance()];transitions=[];row=undefined;link=undefined;duplicate=false;failLink=false;
   mocks.inputs.mockImplementation(async()=>({group,instances,transitions,chain:chain()}));
   mocks.transaction.mockImplementation(async(_req:unknown,work:(client:{query:typeof mocks.query})=>Promise<unknown>)=>{
@@ -70,6 +70,11 @@ beforeEach(()=>{
       row = { ...row, tray_type: String(values[2]), width_mm: Number(values[3]), height_mm: Number(values[4]), purpose: String(values[5]) };
       return { rows: [row] };
     }
+    if(sql.startsWith('/* cad-tray-association-target */')) {
+      const match = row && (values[1] ? values[1]===row.id : values[2]===row.name.toUpperCase());
+      return {rows: match ? (!values[1] && duplicate ? [row,{...row,id:id(999)}] : [row]) : []};
+    }
+    if(sql.startsWith('/* cad-tray-association-identity */')) return {rows:row&&!duplicate&&!link?[{id:row.id}]:[]};
     if(sql.startsWith('SELECT * FROM trays'))return {rows:row&&values[0]===projectId&&values[1]===row.id?[row]:[]};
     if(sql.startsWith('SELECT id FROM trays'))return {rows:duplicate?[{id:id(999)}]:[]};
     if(sql.startsWith('INSERT INTO trays')){row=tray(String(values[1]),values);return {rows:[row]};}
@@ -77,6 +82,7 @@ beforeEach(()=>{
     if(sql.startsWith('INSERT INTO cad_route_tray_exports')){
       if(failLink)throw Object.assign(Error('private constraint'),{code:'23505'});
       link={project_id:String(values[0]),design_id:String(values[1]),route_group_id:String(values[2]),tray_id:String(values[3]),source_sha256:String(values[4]),source_proof:JSON.parse(String(values[5])),projection:JSON.parse(String(values[6]))};
+      if(sql.includes('substitute_step)'))Object.assign(link,{substitute_step:true});
     }
     return {rows:[]};
   });
@@ -87,6 +93,71 @@ const writes=()=>mocks.query.mock.calls.filter(([sql])=>/^INSERT INTO trays|^UPD
 const reviewSubstitute = (reviewToken?: string, profile?: { trayType: string; widthMm: number; heightMm: number; purpose: string }) => fetch(base.replace('/trays-list', '/substitute-step'), {
   method: 'POST', headers: { 'Content-Type': 'application/json', 'x-test-admin': 'yes' },
   body: JSON.stringify({ expectedRevision: group.revision, reviewToken, profile }),
+});
+
+
+describe('associate a saved CAD route with an existing tray',()=>{
+  it('lists more than 50 project trays and marks linked rows without hiding them',async()=>{
+    const fixtures=Array.from({length:72},(_,i)=>({id:id(710+i),name:'BC'+String(i).padStart(3,'0'),
+      purpose:'Control',tray_type:'RA50',length_mm:'3500',available:i!==65}));
+    const original=mocks.query.getMockImplementation()!;
+    mocks.query.mockImplementation(async (sql:string,params:unknown[]=[])=>{
+      if(sql.startsWith('SELECT tag FROM cad_route_groups'))return {rows:[{tag:'BC182'}]};
+      if(sql.startsWith('/* cad-tray-association-list */')){
+        expect(sql).not.toMatch(/\bLIMIT\b/i);
+        expect(params).toEqual([projectId,'','BC182']);
+        return {rows:fixtures};
+      }
+      return original(sql,params);
+    });
+    const response=await fetch(base.replace('/trays-list','/associate-tray'),{headers:{'x-test-admin':'yes'}});
+    expect(response.status).toBe(200);
+    const result=await response.json();
+    expect(result.trays).toHaveLength(72);
+    expect(result.trays[65]).toMatchObject({name:'BC065',available:false});
+    expect(result.trays[71]).toMatchObject({name:'BC071',available:true});
+  });
+  const existing=(name='BC182',length=1500)=>({
+    ...tray(id(710),[projectId,id(710),name,'LV and I and C cable tray','Cable ladder RA 50',500,77,length,'null']),
+    length_source:'manual' as const,length_calculation:null,
+  });
+  const associate=(trayId:string,expectedRevision=group.revision,admin=true)=>fetch(base.replace('/trays-list','/associate-tray'),{
+    method:'POST',headers:{'Content-Type':'application/json','x-test-admin':admin?'yes':'no'},
+    body:JSON.stringify({trayId,expectedRevision}),
+  });
+  it('associates the same tag automatically and preserves the complete engineering row',async()=>{
+    row=existing();
+    const before=structuredClone(row);
+    const response=await save();
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({associated:true,created:false,trayId:row.id,type:row.tray_type});
+    expect(writes()).toHaveLength(1);
+    expect(link?.projection).toEqual(cadTrayProjection(before));
+    expect((link as Link & {substitute_step?:boolean}).substitute_step).toBe(true);
+    expect(row).toEqual(before);
+    expect(mocks.audit).not.toHaveBeenCalled();
+  });
+  it('preserves the selected UUID and changes only the draft metadata for a differently named tray',async()=>{
+    row=existing('BC052-1',1525);
+    const before=structuredClone(row);
+    const response=await associate(row.id);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({name:'BC052-1',trayId:row.id,associated:true});
+    expect(mocks.query.mock.calls.find(([sql])=>sql.startsWith('UPDATE cad_route_groups SET name'))?.[1])
+      .toEqual([projectId,designId,routeId,'BC052-1','BC052-1',row.purpose]);
+    expect(row).toEqual(before);
+  });
+  it('does not associate a length mismatch, ambiguous tag, inaccessible ID or already owned row',async()=>{
+    row=existing('BC182',1526);
+    expect((await (await save()).json()).code).toBe('CAD_TRAY_ASSOCIATION_LENGTH_MISMATCH');
+    row=existing();
+    expect((await associate(id(999))).status).toBe(409);
+    expect((await associate(row.id,group.revision,false)).status).toBe(403);
+    duplicate=true;
+    expect((await associate(row.id)).status).toBe(409);
+    expect((await save()).status).toBe(409);
+    expect(writes()).toHaveLength(0);
+  });
 });
 
 describe('substitute STEP geometry', () => {

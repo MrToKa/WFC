@@ -78,6 +78,18 @@ describe('immutable CAD overlay and additive base-network scope',()=>{
     vi.stubEnv('WFC_CAD_DESIGN_ENABLED','true');
     await expect(readCadOverlay(fake([group()],source,[tray]) as unknown as PoolClient,projectId,artifactId,sha,modelVersionId,prepared,current)).rejects.toMatchObject({code:'CAD_ROUTE_CATALOG_CHANGED'});
   });
+  it.each(['975', '1000', '1025'])('allows CAD/Trays length difference up to 25 mm: %s', async length_mm => {
+    vi.stubEnv('WFC_CAD_DESIGN_ENABLED','true');
+    const db=fake([group()],source,[{...actual,length_mm}]);
+    expect(await readCadOverlay(db as unknown as PoolClient,projectId,artifactId,sha,modelVersionId,prepared,current))
+      .toEqual(encodeCadOverlay(automaticCadOverlayView(payload)));
+  });
+  it.each(['974.999', '1025.001', 'NaN', ''])('rejects larger or invalid CAD/Trays lengths: %s', async length_mm => {
+    vi.stubEnv('WFC_CAD_DESIGN_ENABLED','true');
+    const db=fake([group()],source,[{...actual,length_mm}]);
+    await expect(readCadOverlay(db as unknown as PoolClient,projectId,artifactId,sha,modelVersionId,prepared,current))
+      .rejects.toMatchObject({code:'CAD_ROUTE_CATALOG_CHANGED'});
+  });
   it('retains exact base provenance after withdrawal without keeping a deleted project tray in the graph',async()=>{
     vi.stubEnv('WFC_CAD_DESIGN_ENABLED','true');
     const db=fake([{...group(),status:'draft',project_tray_id:null}],source,[]);

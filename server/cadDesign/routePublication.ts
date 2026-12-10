@@ -292,18 +292,24 @@ cadRoutePublicationRouter.post(`${prefix}/publish`,requireAdmin,safe(async(req,r
   const requiresAttachment=attachments.length>0;
   const freeze=async(client:PoolClient)=>{
     const {projectId,designId,routeId}=req.params;
-    const {group,chain,instances,transitions}=await groupInputs(client,projectId,designId,routeId);
-    if(group.revision!==parsed.data.expectedRevision)return refuse('STALE_CAD_ROUTE','The route changed. Refresh and retry.');
-    if(group.status!=='draft')return refuse('CAD_ROUTE_PUBLISHED','Withdraw the route before publishing another revision.');
-    if(group.revision_of_route_id)return refuse('CAD_ROUTE_REVISION_REVIEW_REQUIRED','Review this revision and publish it through the route revision workflow.');
+    const values=await groupInputs(client,projectId,designId,routeId);
+    const {group:original,chain,instances,transitions}=values;
+    if(original.revision!==parsed.data.expectedRevision)return refuse('STALE_CAD_ROUTE','The route changed. Refresh and retry.');
+    if(original.status!=='draft')return refuse('CAD_ROUTE_PUBLISHED','Withdraw the route before publishing another revision.');
+    if(original.revision_of_route_id)return refuse('CAD_ROUTE_REVISION_REVIEW_REQUIRED','Review this revision and publish it through the route revision workflow.');
     const stepProfile=resolveCadRouteMaterial(instances);
-    const {compatibleCadTrayExport}=await import('./routeTrayExports.js');
-    const trayExport=await compatibleCadTrayExport(client,projectId,designId,group,instances,chain,transitions);
+    const {compatibleCadTrayExport,planExistingCadTray}=await import('./routeTrayExports.js');
+    const saved=await compatibleCadTrayExport(client,projectId,designId,original,instances,chain,transitions);
+    const association=saved?null:await planExistingCadTray(client,projectId,designId,values);
+    const group=association?.group??original;
+    const trayExport=saved??association;
     const material=routingTrayProfile(stepProfile,trayExport);
     if(trayExport&&normalizeCatalogKey(group.name).replace(/^\/+|\/+$/g,'').trim().toUpperCase()!==group.tag)
       return refuse('CAD_ROUTE_TRAY_NAME_TAG_MISMATCH','This legacy route name differs from its routing identifier. Rename the route to one identifier and refresh its Trays row before publishing.');
     const model=(await client.query<{model_version_id:string}>('SELECT model_version_id FROM cad_designs WHERE project_id=$1 AND id=$2',[projectId,designId])).rows[0];
     const {artifact,options,routing,segmentCount}=await networkOptions(client,projectId,model.model_version_id,requiresAttachment);
+    if(trayExport && options.some(option=>option.routeCode==='/'+group.tag))
+      return refuse('CAD_TRAY_BASE_GEOMETRY_EXISTS','This tray already has geometry in the base network. Regenerate network before adding its CAD geometry.');
     const trayInBaseCatalog = trayExport !== null &&
       !(await readUnpreparedCadTrayExports(client, projectId, artifact.id, model.model_version_id)).includes(trayExport.row.id);
     const rules=(await client.query<{allowed_categories:string[]}>(`SELECT r.allowed_categories FROM pf_routing_purpose_rules r JOIN pf_catalog_purpose_incarnations i
@@ -332,7 +338,7 @@ cadRoutePublicationRouter.post(`${prefix}/publish`,requireAdmin,safe(async(req,r
     const fingerprint=createHash('sha256').update(canonicalPurposeJson({group:{id:group.id,revision:group.revision,tag:group.tag,purpose:group.purpose},material,routing,transitions,trayInBaseCatalog,
       trayExport:trayExport?{trayId:trayExport.row.id,sourceSha256:trayExport.sourceSha256,projection:trayExport.projection}:null,
       artifactId:artifact.id,verifiedOverlay,sources:instances.map(row=>({id:row.id,revision:row.revision,assetId:row.material_asset_id,sha256:row.source_sha256,lengthMm:row.cut_length_mm}))})).digest('hex');
-    return {group,chain,instances,transitions,material,trayExport,trayInBaseCatalog,artifact,overlay,verifiedOverlay,modelId:model.model_version_id,expectedSegments:segmentCount+previous.length+segments.length,fingerprint};
+    return {group,chain,instances,transitions,material,trayExport,association,trayInBaseCatalog,artifact,overlay,verifiedOverlay,modelId:model.model_version_id,expectedSegments:segmentCount+previous.length+segments.length,fingerprint};
   };
   // Release all database locks while the private worker validates geometry.
   // A running calculation may itself need the project mutex to finish.
@@ -348,7 +354,11 @@ cadRoutePublicationRouter.post(`${prefix}/publish`,requireAdmin,safe(async(req,r
     const current=await freeze(client);
     if(current.fingerprint!==frozen.fingerprint)return refuse('CAD_ROUTE_CHANGED_DURING_PROOF','The network or route changed during verification. Refresh and publish again.');
     const {projectId,designId,routeId}=req.params;
-    const {group,chain,instances,transitions,material,trayExport,trayInBaseCatalog,artifact,overlay}=current;
+    const {group,chain,instances,transitions,material,trayExport,association,trayInBaseCatalog,artifact,overlay}=current;
+    if(association){
+      const {saveExistingCadTray}=await import('./routeTrayExports.js');
+      await saveExistingCadTray(client,association,req.userId!,false);
+    }
     const trayId=trayExport?.row.id??randomUUID();
     const traySnapshot={id:trayId,name:trayExport?.row.name??group.tag,purpose:trayExport?.row.purpose??normalizeCatalogKey(group.purpose),...material,lengthMm:chain.lengthMetres*1000};
     if(!trayExport){
@@ -361,8 +371,8 @@ cadRoutePublicationRouter.post(`${prefix}/publish`,requireAdmin,safe(async(req,r
         targetInstanceId:link.target_instance_id,targetPortName:link.target_name,
         pointsMetres:[routePort(chain.instances.get(link.source_instance_id)!,link.source_name).pointMetres,routePort(chain.instances.get(link.target_instance_id)!,link.target_name).pointMetres]})),
       mode:'automatic',sources:instances.map(row=>({instanceId:row.id,instanceRevision:row.revision,catalogItemId:row.catalog_item_id,assetId:row.material_asset_id,sha256:row.source_sha256,lengthMm:row.cut_length_mm})),publishedAt:new Date().toISOString()};
-    await client.query(`UPDATE cad_route_groups SET status='published',project_tray_id=$4,publication=$5::jsonb,revision=revision+1,updated_at=now()
-      WHERE project_id=$1 AND design_id=$2 AND id=$3`,[projectId,designId,routeId,trayId,JSON.stringify(publication)]);
+    await client.query(`UPDATE cad_route_groups SET status='published',project_tray_id=$4,publication=$5::jsonb,revision=revision+1,updated_at=now(),name=$6,purpose=$7
+      WHERE project_id=$1 AND design_id=$2 AND id=$3`,[projectId,designId,routeId,trayId,JSON.stringify(publication),group.name,group.purpose]);
     // Validate the exact composite scope before committing a claim of usability.
     await requirePreparedRoutingScope(client,projectId,artifact.id);
     await markRecalculationDirty(client,{projectId,domain:'geometry',reason:'CAD_ROUTE_PUBLISHED',sourceRevision:`${routeId}:${group.revision+1}`});

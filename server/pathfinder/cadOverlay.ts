@@ -1,3 +1,4 @@
+import { cadTrayLengthsMatch } from '../cadDesign/cadTrayLengthTolerance.js';
 import { createHash } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { cadOverlayEnvelopeSchema, cadOverlayPayloadSchema, type CadOverlayEnvelope } from '../../shared/pathfinderCadOverlay.js';
@@ -88,7 +89,7 @@ export async function readCadOverlay(client: PoolClient, projectId: string, arti
       if (saved.trayType !== actual.tray_type) fields.push('Type');
       if (saved.widthMm !== Number(actual.width_mm)) fields.push('Width');
       if (saved.heightMm !== Number(actual.height_mm)) fields.push('Height');
-      if (saved.lengthMm !== Number(actual.length_mm)) fields.push('Length');
+      if (!cadTrayLengthsMatch(saved.lengthMm, actual.length_mm)) fields.push('Length');
     }
     if (fields.length) throw new CadTrayCatalogConflict(saved?.name || actual?.name || group.project_tray_id || 'unknown', fields);
   }

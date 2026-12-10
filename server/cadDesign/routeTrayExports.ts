@@ -1,3 +1,5 @@
+import { cadRouteTagSchema } from '../../shared/cadRouteGroups.js';
+import { cadTrayLengthsMatch, CAD_TRAY_LENGTH_TOLERANCE_MM } from './cadTrayLengthTolerance.js';
 import { projectTrayProfile, routingTrayProfile } from './trayProfile.js';
 import { cadTrayProjection, numeric, saveProfilePublication, substitutePurpose, synchronizeSubstituteTrayProfile, withExportPurpose,
   type ExportLink, type Projection } from './substituteTrayProfile.js';
@@ -8,7 +10,7 @@ import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { requireAdmin } from '../middleware.js';
 import { PathFinderError } from '../pathfinder/errors.js';
-import { canonicalPurposeJson } from '../../shared/pathfinderPurposePolicy.js';
+import { canonicalPurposeJson, normalizeCatalogKey } from '../../shared/pathfinderPurposePolicy.js';
 import { trayLengthCalculationSchema } from '../../shared/trayAutoLength.js';
 import { getMeasuredFitting } from '../../shared/cadMeasuredFittings.js';
 import { getStraightSource } from '../../shared/cadStraightSources.js';
@@ -53,13 +55,15 @@ export async function readCadTrayExport(client:PoolClient,projectId:string,desig
     const labels={name:'Name',purpose:'Purpose',trayType:'Type',widthMm:'Width',heightMm:'Height',
       lengthMm:'Length',lengthSource:'Length source',lengthCalculation:'Length calculation'} satisfies Record<keyof Projection,string>;
     const fields=(Object.keys(labels) as Array<keyof Projection>)
-      .filter(field=>hash(projection[field])!==hash(saved?.[field] ?? null)).map(field=>labels[field]);
+      .filter(field=>hash(projection[field])!==hash(saved?.[field] ?? null)
+        && !(field==='lengthMm' && cadTrayLengthsMatch(projection.lengthMm,saved?.lengthMm))).map(field=>labels[field]);
+    if(!fields.length)return {link,row,projection};
     const detail=fields.length ? ` (${fields.join(', ')})` : '';
     return fail('CAD_ROUTE_TRAY_EDITED',`The linked Trays row "${row.name}" differs from the saved CAD export${detail}. Review these values in Trays before refreshing the CAD route.`);
   }
   return {link,row,projection};
 }
-/** Both publication phases call this; a list export is never adopted by name. */
+/** Both publication phases verify a previously saved export. */
 export async function compatibleCadTrayExport(client:PoolClient,projectId:string,designId:string,group:Group,instances:PublicationInstance[],chain:Chain,
   transitions:PublicationTransition[]=[],canRefreshPublishedSource?:()=>boolean) {
   const saved=await readCadTrayExport(client,projectId,designId,group.id);
@@ -253,10 +257,104 @@ cadRouteTrayExportsRouter.post('/designs/:designId/routes/:routeId/substitute-st
   res.json(result);
 }));
 
+
+type RouteInputs = Awaited<ReturnType<typeof groupInputs>>;
+const trayTag = (name:string) => cadRouteTagSchema.safeParse(normalizeCatalogKey(name).replace(/^\/+|\/+$/g,'').trim());
+const tagSql = "upper(btrim(btrim(btrim(t.name),'/')))";
+const availableTraySql = `NOT EXISTS (SELECT 1 FROM cad_route_tray_exports e WHERE e.project_id=t.project_id AND e.tray_id=t.id)
+  AND NOT EXISTS (SELECT 1 FROM cad_route_groups g WHERE g.project_id=t.project_id AND g.project_tray_id=t.id)`;
+
+export async function planExistingCadTray(client:PoolClient,projectId:string,designId:string,values:RouteInputs,trayId?:string) {
+  const {group,instances,chain,transitions}=values;
+  if(group.status!=='draft'||group.revision_of_route_id||group.project_tray_id) {
+    if(!trayId)return null;
+    return fail('CAD_TRAY_ASSOCIATION_DRAFT_REQUIRED','Select an unpublished route, not a revision draft.');
+  }
+  const matches=(await client.query<TrayRow>(`/* cad-tray-association-target */ SELECT t.* FROM trays t WHERE t.project_id=$1
+    AND ($2::uuid IS NOT NULL AND t.id=$2 OR $2::uuid IS NULL AND ${tagSql}=$3)
+    ORDER BY t.id LIMIT 2 FOR UPDATE OF t`,[projectId,trayId??null,group.tag])).rows;
+  if(!trayId&&!matches.length)return null;
+  if(matches.length!==1)return fail('CAD_TRAY_ASSOCIATION_TARGET_REQUIRED','Choose one existing Trays row using Associate tray.');
+  const row=matches[0];
+  const tag=trayTag(row.name);
+  if(!tag.success)return fail('CAD_TRAY_ASSOCIATION_TAG_INVALID','This Trays row does not have a valid CAD route identifier.');
+  const collision=await client.query(`/* cad-tray-association-identity */ SELECT t.id FROM trays t
+    WHERE t.project_id=$1 AND t.id=$2 AND ${availableTraySql}
+    AND NOT EXISTS (SELECT 1 FROM trays other WHERE other.project_id=t.project_id AND other.id<>t.id
+      AND upper(btrim(btrim(btrim(other.name),'/')))=$3)
+    AND NOT EXISTS (SELECT 1 FROM cad_route_groups g WHERE g.project_id=t.project_id AND g.tag=$3 AND g.id<>$4)`,
+    [projectId,row.id,tag.data,group.id]);
+  if(!collision.rows.length)return fail('CAD_TRAY_ASSOCIATION_CONFLICT','The tray is already linked, or its routing identifier is not unique. No row was changed.');
+  const purpose=substitutePurpose(row);
+  projectTrayProfile(row);
+  const desired=deriveCadTrayExport(projectId,designId,{...group,name:tag.data,purpose},instances,chain,transitions);
+  if(!cadTrayLengthsMatch(row.length_mm,desired.fields.lengthMm))
+    return fail('CAD_TRAY_ASSOCIATION_LENGTH_MISMATCH',`Trays lists ${row.length_mm ?? 'no length'} mm for ${row.name}; CAD measures ${desired.fields.lengthMm.toFixed(2)} mm. The difference must be at most ${CAD_TRAY_LENGTH_TOLERANCE_MM} mm.`);
+  const projection=cadTrayProjection(row);
+  const link:ExportLink={project_id:projectId,design_id:designId,route_group_id:group.id,tray_id:row.id,
+    source_sha256:desired.sourceSha256,source_proof:{source:desired.source,capturedRouteRevision:group.revision},projection,substitute_step:true};
+  return {row,link,projection,sourceSha256:desired.sourceSha256,sourceRefresh:null,lengthMm:desired.fields.lengthMm,
+    elementCount:desired.elementCount,group:{...group,name:tag.data,tag:tag.data,purpose}};
+}
+type Association=NonNullable<Awaited<ReturnType<typeof planExistingCadTray>>>;
+export async function saveExistingCadTray(client:PoolClient,association:Association,userId:string,updateDraft:boolean) {
+  const {link,group}=association;
+  const keys=[link.project_id,link.design_id,link.route_group_id];
+  await client.query(`INSERT INTO cad_route_tray_exports(project_id,design_id,route_group_id,tray_id,source_sha256,source_proof,projection,created_by,substitute_step)
+    VALUES($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8,true)`,
+    [...keys,link.tray_id,link.source_sha256,JSON.stringify(link.source_proof),JSON.stringify(link.projection),userId]);
+  if(updateDraft)await client.query(`UPDATE cad_route_groups SET name=$4,tag=$5,purpose=$6,revision=revision+1,updated_at=now()
+    WHERE project_id=$1 AND design_id=$2 AND id=$3`,[...keys,group.name,group.tag,group.purpose]);
+  return {routeId:group.id,trayId:link.tray_id,name:group.name,purpose:group.purpose,type:association.row.tray_type,
+    lengthMm:association.lengthMm,elementCount:association.elementCount,source:'cad-route',created:false,reused:true,associated:true};
+}
+const associationInput=input.extend({trayId:z.string().uuid()});
+const associationPrefix='/designs/:designId/routes/:routeId/associate-tray';
+export async function listCadTrayAssociationRows(client:PoolClient,projectId:string,search:string,tag:string) {
+  const {rows}=await client.query<TrayRow & {available:boolean}>(`/* cad-tray-association-list */ SELECT t.id,t.name,t.purpose,t.tray_type,t.length_mm,
+    (${availableTraySql}) AS available FROM trays t
+    WHERE t.project_id=$1 AND ($2='' OR strpos(lower(t.name),lower($2))>0)
+    ORDER BY (${tagSql}=$3) DESC,t.name,t.id`,[projectId,search,tag]);
+  return {trays:rows.map(row=>({id:row.id,name:row.name,purpose:row.purpose,type:row.tray_type,
+    lengthMm:numeric(row.length_mm),available:row.available}))};
+}
+cadRouteTrayExportsRouter.get(associationPrefix,requireAdmin,safe(async(req,res)=>{
+  const {projectId,designId,routeId}=req.params;
+  const search=typeof req.query.search==='string'?req.query.search.trim().slice(0,200):'';
+  const result=await publicationTransaction(req,async client=>{
+    const route=(await client.query<{tag:string}>('SELECT tag FROM cad_route_groups WHERE project_id=$1 AND design_id=$2 AND id=$3 AND status=\'draft\' AND revision_of_route_id IS NULL',[projectId,designId,routeId])).rows[0];
+    if(!route)return fail('CAD_TRAY_ASSOCIATION_DRAFT_REQUIRED','Select an unpublished route, not a revision draft.');
+    return listCadTrayAssociationRows(client,projectId,search,route.tag);
+  });
+  res.setHeader('Cache-Control','private, no-store');res.json(result);
+}));
+cadRouteTrayExportsRouter.post(associationPrefix,requireAdmin,safe(async(req,res)=>{
+  const parsed=associationInput.safeParse(req.body);
+  if(!parsed.success){res.status(400).json({code:'INVALID_CAD_TRAY_ASSOCIATION',message:'Select an existing Trays row and the current saved route.'});return;}
+  const {projectId,designId,routeId}=req.params;
+  const result=await publicationTransaction(req,async client=>{
+    const values=await groupInputs(client,projectId,designId,routeId);
+    if(values.group.revision!==parsed.data.expectedRevision)return fail('STALE_CAD_ROUTE','The route changed. Refresh and retry.');
+    const existing=await readCadTrayExport(client,projectId,designId,routeId);
+    if(existing)return fail('CAD_TRAY_ALREADY_ASSOCIATED','This route already has a Trays link.');
+    const planned=await planExistingCadTray(client,projectId,designId,values,parsed.data.trayId);
+    if(!planned)return fail('CAD_TRAY_ASSOCIATION_TARGET_REQUIRED','Select an existing Trays row.');
+    return saveExistingCadTray(client,planned,req.userId!,true);
+  });
+  res.setHeader('Cache-Control','private, no-store');res.json(result);
+}));
+
 cadRouteTrayExportsRouter.post('/designs/:designId/routes/:routeId/trays-list',requireAdmin,safe(async(req,res)=>{
   const parsed=input.safeParse(req.body);if(!parsed.success){res.status(400).json({code:'INVALID_CAD_ROUTE_TRAY_EXPORT',message:'A current saved route revision is required.'});return;}
   const result=await publicationTransaction(req,async client=>{
     const {projectId,designId,routeId}=req.params;
+    const values=await groupInputs(client,projectId,designId,routeId);
+    if(values.group.revision!==parsed.data.expectedRevision)return fail('STALE_CAD_ROUTE','The route changed. Refresh and retry.');
+    if (values.group.status==='draft' && !values.group.revision_of_route_id &&
+        !(await readCadTrayExport(client,projectId,designId,routeId))) {
+      const planned=await planExistingCadTray(client,projectId,designId,values);
+      if(planned)return saveExistingCadTray(client,planned,req.userId!,true);
+    }
     return writeCadTrayExport(client,projectId,designId,routeId,req.userId!,parsed.data.expectedRevision);
   });res.setHeader('Cache-Control','private, no-store');res.json(result);
 }));
