@@ -3,6 +3,8 @@ import { PREPARATION_VIEWER_LIMITS, PREPARATION_MATCHING_POLICY, validatePrepara
 import { modelEquipmentMatchKeys, humanScalarPropertyValues, equipmentObjectIdentity } from './equipment-names.mjs';
 import { captureDisplayVisibility, sameDisplayVisibility } from './display-visibility.mjs';
 
+export const TRAY_HIGHLIGHT_RGB = 0xff9a18;
+
 const fail = code => Object.assign(new Error('The requested PathFinder viewer operation could not be completed.'), { code });
 const abortError = () => new DOMException('Operation cancelled.', 'AbortError');
 const positiveId = value => Number.isSafeInteger(value) && value > 0 && value <= 2147483647;
@@ -86,6 +88,7 @@ export function createPathFinderController(viewer, { window, signal } = {}) {
   let appearance, pathObjectIds = [], viewGeneration = 0, transparencyOperation = 0, materialSerial = 0, sceneActive = false, recoveryRequired = false, baselineVisibilityUnknown = false;
   let stopSegmentPicking;
   const pendingCloneCleanup = new Set();
+  const themedTrayRoots = new Set();
   const active = operationSignal => { if (disposed || signal?.aborted || operationSignal?.aborted) throw abortError(); };
   function callback(work, operationSignal, timeout = 15000, diagnostics) {
     active(operationSignal);
@@ -159,6 +162,9 @@ export function createPathFinderController(viewer, { window, signal } = {}) {
     const attempt = work => { try { work(); return true; } catch (error) { failed = true; firstError ??= error; return false; } };
     attempt(() => stopSegmentPicking?.()); stopSegmentPicking = undefined;
     attempt(restoreAppearance); pathObjectIds = []; bounds = undefined;
+    for (const id of themedTrayRoots) {
+      if (attempt(() => viewer.setThemingColor(id, null, model, true))) themedTrayRoots.delete(id);
+    }
     overlays = overlays.filter(overlay => !attempt(() => viewer.overlays.removeMesh(overlay, sceneName)));
     geometries = geometries.filter(geometry => overlays.some(overlay => overlay.geometry === geometry) || !attempt(() => geometry.dispose()));
     if (!overlays.length && material && attempt(() => material.dispose())) material = undefined;
@@ -183,7 +189,7 @@ export function createPathFinderController(viewer, { window, signal } = {}) {
     if (baselineVisibilityUnknown) throw fail('PREPARATION_VISIBILITY_UNAVAILABLE');
     if (ghost || appearance || pendingCloneCleanup.size || recoveryRequired || overlays.length || geometries.length || bounds || material || sceneActive) clear();
   }
-  function showTray(objectIds) {
+  function showTray(objectIds, { highlight = false } = {}) {
     active();
     if (!Array.isArray(objectIds) || !objectIds.length || objectIds.length > 512 || ![...objectIds].every(positiveId) || new Set(objectIds).size !== objectIds.length) throw fail('TRAY_UNAVAILABLE');
     const visibility = model.visibilityManager;
@@ -195,6 +201,13 @@ export function createPathFinderController(viewer, { window, signal } = {}) {
     try {
       captureGhost(); viewer.isolate([...objectIds], model);
       viewer.setGhosting(true); captureGhost(); viewer.impl.toggleGhosting(true);
+      if (highlight && typeof viewer.setThemingColor === 'function' && typeof THREE.Vector4 === 'function') {
+        const orange = new THREE.Vector4((TRAY_HIGHLIGHT_RGB >> 16) / 255, ((TRAY_HIGHLIGHT_RGB >> 8) & 255) / 255, (TRAY_HIGHLIGHT_RGB & 255) / 255, 1);
+        for (const id of objectIds) {
+          themedTrayRoots.add(id);
+          viewer.setThemingColor(id, orange, model, true);
+        }
+      }
       viewer.impl.invalidate(true, true, true);
     } catch (error) {
       try { clear({ preserveSelection: true }); }

@@ -495,7 +495,7 @@ export function usePathFinder({ projectId, loadedProjectId, token, isAdmin, cont
     }
   }, [isAdmin, live, update]);
   const visible = renderedScope.current === scope ? view : initial;
-  const displayTray = useCallback(async (expected: Pick<PreparationScope, 'modelVersionId' | 'contentFingerprint' | 'selectionRevision'>, ids: number[] | null, cadTray?: { projectTrayId: string; routeGroupId?: string }): Promise<boolean> => {
+  const displayTray = useCallback(async (expected: Pick<PreparationScope, 'modelVersionId' | 'contentFingerprint' | 'selectionRevision'>, ids: number[] | null, cadTray?: { projectTrayId: string; routeGroupId?: string }, highlight = false): Promise<boolean> => {
     const target = { ...expected }, objectIds = ids === null ? null : [...ids], run = runRef.current;
     if (!run || !isAdmin || !run.viewer) return false;
     const viewer = run.viewer, generation = run.generation;
@@ -533,12 +533,14 @@ export function usePathFinder({ projectId, loadedProjectId, token, isAdmin, cont
         run.cadTrayPreview = false;
       }
       if (!operationCurrent()) return false;
-      if (objectIds === null) await viewer.hideTray(); else await viewer.showTray(objectIds);
+      if (objectIds === null) await viewer.hideTray();
+      else if (highlight) await viewer.showTray(objectIds, true);
+      else await viewer.showTray(objectIds);
       return operationCurrent();
     }
     catch (error) { if (operationCurrent() && !(error instanceof DOMException && error.name === 'AbortError')) update(run, { error: message(error) }); return false; }
   }, [isAdmin, live, update]);
-  const showTray = useCallback((expected: Pick<PreparationScope, 'modelVersionId' | 'contentFingerprint' | 'selectionRevision'>, ids: number[]) => displayTray(expected, ids), [displayTray]);
+  const showTray = useCallback((expected: Pick<PreparationScope, 'modelVersionId' | 'contentFingerprint' | 'selectionRevision'>, ids: number[], highlight = false) => displayTray(expected, ids, undefined, highlight), [displayTray]);
   const showCadTray = useCallback((expected: Pick<PreparationScope, 'modelVersionId' | 'contentFingerprint' | 'selectionRevision'>, projectTrayId: string, cadRouteGroupId?: string) => displayTray(expected, null, { projectTrayId, routeGroupId: cadRouteGroupId }), [displayTray]);
   const hideTray = useCallback((expected: Pick<PreparationScope, 'modelVersionId' | 'contentFingerprint' | 'selectionRevision'>) => displayTray(expected, null), [displayTray]);
   // Result invalidation, Save and tool changes clear stale appearance only.

@@ -868,7 +868,7 @@ export class ViewerController {
   }
 
   /** Inspect resolved tray roots in Ghost mode, replacing the previous route display. */
-  async showTray(sdkObjectIds: number[]): Promise<void> {
+  async showTray(sdkObjectIds: number[], highlight = false): Promise<void> {
     if (!Array.isArray(sdkObjectIds) || sdkObjectIds.length === 0 || sdkObjectIds.length > 512) throw new Error('Invalid tray objects');
     const ids = [...sdkObjectIds];
     if (!ids.every(id => Number.isSafeInteger(id) && id > 0 && id <= 2147483647) || new Set(ids).size !== ids.length) throw new Error('Invalid tray objects');
@@ -885,7 +885,7 @@ export class ViewerController {
     this.resetRouteRequests();
     routeGeneration = this.routeGeneration;
     this.trayDisplayGeneration = routeGeneration;
-    await this.sendAsync('SHOW_TRAY', { sdkObjectIds: ids }, 'TRAY_SHOWN');
+    await this.sendAsync('SHOW_TRAY', { sdkObjectIds: ids, ...(highlight ? { highlight: true as const } : {}) }, 'TRAY_SHOWN');
     current();
   }
 

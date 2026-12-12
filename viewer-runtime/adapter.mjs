@@ -485,7 +485,7 @@ export function createViewerAdapter({ window, container, onEvidence = () => {} }
           pathfinder.clear({ preserveSelection: true });
           focusDisplay = false;
         },
-        async showTray(sdkObjectIds, operationSignal, beforeCommit = async () => {}) {
+        async showTray(sdkObjectIds, operationSignal, beforeCommit = async () => {}, highlight = false) {
           if (!Array.isArray(sdkObjectIds) || sdkObjectIds.length === 0 || sdkObjectIds.length > 512) throw safeError('TRAY_UNAVAILABLE');
           const ids = [...sdkObjectIds];
           if (!ids.every(positiveObjectId) || new Set(ids).size !== ids.length) throw safeError('TRAY_UNAVAILABLE');
@@ -507,7 +507,7 @@ export function createViewerAdapter({ window, container, onEvidence = () => {} }
             locationPoint.clear();
             if (legacyPath) { routes.clearRoute(); legacyPath = false; }
             focusDisplay = 'tray';
-            pathfinder.showTray(ids); computedPath = false;
+            pathfinder.showTray(ids, { highlight }); computedPath = false;
             setCadRouteFilter([]);
             viewer.fitToView(ids, loadedModel);
           } catch {

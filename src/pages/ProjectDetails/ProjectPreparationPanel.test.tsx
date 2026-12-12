@@ -576,7 +576,7 @@ describe('project tray inspection', () => {
     const view = render(<ProjectPreparationPanel pf={pf} active onBusyChange={busy} />);
     const show = screen.getByRole('button', { name: `Show tray ${tray.rawName}` });
     fireEvent.click(show);
-    expect(showTray).toHaveBeenCalledExactlyOnceWith(state.context.scope, [1]);
+    expect(showTray).toHaveBeenCalledExactlyOnceWith(state.context.scope, [1], true);
     expect(show).toHaveTextContent('Showing tray…'); expect(show).toBeDisabled();
     expect(screen.getByRole('button', { name: `Use current model selection for ${tray.rawName}` })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Discover project tray candidates' })).toBeDisabled();
@@ -609,7 +609,7 @@ describe('project tray inspection', () => {
     render(<ProjectPreparationPanel pf={pf} active />);
     fireEvent.click(screen.getByRole('button', { name: `Show tray ${tray.rawName}` }));
     await waitFor(() => expect(screen.getByText('Tray shown in model.')).toBeVisible());
-    expect(showTray).toHaveBeenCalledExactlyOnceWith(state.context.scope, [99, 55]); expect(state.assignTray).not.toHaveBeenCalled();
+    expect(showTray).toHaveBeenCalledExactlyOnceWith(state.context.scope, [99, 55], true); expect(state.assignTray).not.toHaveBeenCalled();
   });
   it('moves the Hide action to the last tray shown and blocks switching while hide is pending', async () => {
     const { state, pf, tray, showTray, hideTray } = setup();
@@ -624,8 +624,8 @@ describe('project tray inspection', () => {
     fireEvent.click(screen.getByRole('button', { name: `Show tray ${nextTray.rawName}` }));
     const hide = await screen.findByRole('button', { name: `Hide tray ${nextTray.rawName}` });
     expect(screen.getByRole('button', { name: `Show tray ${tray.rawName}` })).toBeEnabled();
-    expect(showTray).toHaveBeenNthCalledWith(1, state.context.scope, [1]);
-    expect(showTray).toHaveBeenNthCalledWith(2, state.context.scope, [55]);
+    expect(showTray).toHaveBeenNthCalledWith(1, state.context.scope, [1], true);
+    expect(showTray).toHaveBeenNthCalledWith(2, state.context.scope, [55], true);
     expect(hideTray).not.toHaveBeenCalled();
     fireEvent.click(hide);
     expect(screen.getByRole('button', { name: `Show tray ${tray.rawName}` })).toBeDisabled();
@@ -681,7 +681,7 @@ describe('project tray inspection', () => {
     vi.mocked(useProjectPreparation).mockReturnValue({ ...state, discovery } as unknown as ReturnType<typeof useProjectPreparation>);
     render(<ProjectPreparationPanel pf={pf} active />);
     const show = screen.getByRole('button', { name: `Show tray ${tray.rawName}` }); expect(show).toBeEnabled(); fireEvent.click(show);
-    await waitFor(() => expect(showTray).toHaveBeenCalledExactlyOnceWith(state.context.scope, [72, 73]));
+    await waitFor(() => expect(showTray).toHaveBeenCalledExactlyOnceWith(state.context.scope, [72, 73], true));
     expect(state.assignTray).not.toHaveBeenCalled(); expect(state.checkTrays).not.toHaveBeenCalled();
   });
   it('renders Show tray on missing cards with a visible explanation and does not display unrelated objects', () => {
@@ -775,7 +775,7 @@ describe('project tray inspection', () => {
     await act(async () => finish(true));
     expect(screen.getByRole('button', { name: `Hide tray ${tray.rawName}` })).toBeEnabled();
     expect(screen.getByText('Tray shown in model.')).toBeVisible();
-    expect(showTray).toHaveBeenNthCalledWith(2, changedScope, [1]);
+    expect(showTray).toHaveBeenNthCalledWith(2, changedScope, [1], true);
     expect(hideTray).toHaveBeenCalledExactlyOnceWith(state.context.scope);
   });
   it.each([
@@ -805,7 +805,7 @@ describe('project tray inspection', () => {
     expect(hideTray).toHaveBeenCalledExactlyOnceWith(state.context.scope);
     fireEvent.click(screen.getByRole('button', { name: `Show tray ${tray.rawName}` }));
     await screen.findByRole('button', { name: `Hide tray ${tray.rawName}` });
-    expect(showTray).toHaveBeenNthCalledWith(2, changedScope, [1]);
+    expect(showTray).toHaveBeenNthCalledWith(2, changedScope, [1], true);
     view.unmount(); expect(hideTray).toHaveBeenNthCalledWith(2, changedScope);
   });
   it('handles a rejected cleanup without leaving stale tray feedback', async () => {

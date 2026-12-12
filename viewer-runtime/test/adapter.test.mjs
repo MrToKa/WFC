@@ -205,14 +205,23 @@ test('tray display ghosts the background, fits every root and restores the previ
   viewer.isolate = (ids, model) => { calls.push(['isolate', [...ids], model]); isolate(ids); };
   viewer.fitToView = (ids, model) => { calls.push(['fit', ids && [...ids], model]); };
   for (const method of ['clearSelection', 'select']) viewer[method] = () => { throw Error('Display must not call ' + method); };
+  const tints = new Map([[999, 'unrelated tint']]);
+  f.window.THREE.Vector4 = class { constructor(...rgba) { this.rgba = rgba; } };
+  viewer.setThemingColor = (id, tint, model, recursive) => {
+    assert.equal(model, f.model); assert.equal(recursive, true);
+    if (tint) tints.set(id, tint.rgba); else tints.delete(id);
+  };
   const ids = [2, 3]; let authorized = 0;
-  await handle.showTray(ids, undefined, async () => { assert.equal(calls.length, 0); ids[0] = 999; authorized++; });
+  await handle.showTray(ids, undefined, async () => { assert.equal(calls.length, 0); assert.equal(tints.size, 1); ids[0] = 999; authorized++; }, true);
+  assert.deepEqual(tints.get(2), [1, 154 / 255, 24 / 255, 1]);
+  assert.deepEqual(tints.get(3), tints.get(2));
   assert.equal(authorized, 1); assert.deepEqual(calls, [['isolate', [2, 3], f.model], ['fit', [2, 3], f.model]]);
   assert.equal(viewer.impl.fadeMaterial.opacity, 0.025); assert.equal(viewer.impl.fadeMaterial.variants[0].opacity, 0.025);
   assert.equal(viewer.impl.showGhosting, true); assert.deepEqual(f.facts.isolated, [[2, 3]]);
   assert.deepEqual(f.model.visibilityManager.states, [[2, true], [3, true]]);
   viewer.clearSelection = () => {};
   handle.clearRoute();
+  assert.deepEqual([...tints.entries()], [[999, 'unrelated tint']]);
   assert.deepEqual({ opacity: viewer.impl.fadeMaterial.opacity, ghost: viewer.impl.showGhosting }, background);
   assert.deepEqual(f.model.visibilityManager.getVisibility(), [[3, false]]); assert.equal(f.model.visibilityManager.defaultVisible, true);
   assert.deepEqual(calls.at(-1), ['fit', undefined, undefined]);
@@ -741,7 +750,7 @@ test('tray and legacy route focus suppress streamed manual CAD and Hide restores
     setVisibility(id, visible) { this.records.get(id).visible = visible; }
   }
   av.Model = DynamicModel; av.ObjectTreeBuilder = nativeTreeSdk.ObjectTreeBuilder;
-  av.Scene = { BufferGeometry: Geometry, BufferAttribute: class {}, UnlitMaterial: class {}, Side: { Double: 2 } };
+  av.Scene = { BufferGeometry: Geometry, BufferAttribute: class {}, UnlitMaterial: class { color = { setHex() {} }; }, Side: { Double: 2 } };
   av.Math = { Matrix4: Matrix, Quaternion: class {}, Vector3: class {} };
   await f.adapter.initialize(); const handle = await f.adapter.load({ modelUrl: 'http://localhost:18085/model.svf', descriptor: loadedDescriptor() });
   const viewer = f.viewers[0]; let dynamic;
@@ -796,7 +805,7 @@ test('computed route keeps its manual trays visible, filters streamed CAD and re
     setVisibility(id, visible) { this.records.get(id).visible = visible; }
   }
   av.Model = DynamicModel; av.ObjectTreeBuilder = nativeTreeSdk.ObjectTreeBuilder;
-  av.Scene = { BufferGeometry: Geometry, BufferAttribute: class {}, UnlitMaterial: class {}, Side: { Double: 2 } };
+  av.Scene = { BufferGeometry: Geometry, BufferAttribute: class {}, UnlitMaterial: class { color = { setHex() {} }; }, Side: { Double: 2 } };
   av.Math = { Matrix4: class { compose() { return this; } }, Quaternion: class {}, Vector3 };
   av.Extensions = { ViewerPropertyPanel: class { setVisible() {} isVisible() { return false; } uninitialize() {} } };
   av.PropertySet = class {};

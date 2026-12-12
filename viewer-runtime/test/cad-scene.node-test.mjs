@@ -28,6 +28,7 @@ class FakeAttribute {
 class FakeUnlitMaterial {
   constructor(options) {
     this.options = options;
+    this.color = { hex: options.color, setHex(hex) { this.hex = hex; } };
   }
 }
 class FakeVector3 {
@@ -731,15 +732,21 @@ test('source group assignment is inherited by members, replaced, cleared and sco
 test('CAD tray peek keeps every member solid, ghosts other CAD, fits the whole route and restores hidden state', () => {
  const f=fixture(), scene=createCadSceneController(f.viewer,{window:f.window,sourceModel:f.sourceModel});
  for(const id of ['a','b','other']) scene.add(id,f.mesh,f.transform);
- scene.setVisibility('a',false);
+ scene.setVisibility('a',false); scene.setColor('a','#125abc');
  const model=f.viewer.shown[0], rows=[...model.instances.records.values()];
  scene.setTrayPeek(['a','b']); scene.focusTray(['a','b']);
  assert.equal(rows[0].material.opacity,1);assert.equal(rows[1].material.opacity,1);
  assert.equal(rows[2].material.opacity,0.025);assert.equal(rows[2].material.transparent,true);
+ assert.deepEqual(rows.map(row=>row.material.color.hex),[0xff9a18,0xff9a18,0xd9ab33]);
  assert.equal(f.viewer.focused.at(-1).ids.length,2);
  scene.add('late',f.mesh,f.transform);
  assert.equal([...model.instances.records.values()].at(-1).material.opacity,0.025);
+ scene.setTrayPeek(['other']);
+ assert.deepEqual(rows.map(row=>row.material.color.hex),[0x125abc,0xd9ab33,0xff9a18]);
+ scene.setColor('other','#443322');
+ assert.equal(rows[2].material.color.hex,0xff9a18);
  scene.setTrayPeek(null);
+ assert.deepEqual(rows.map(row=>row.material.color.hex),[0x125abc,0xd9ab33,0x443322]);
  assert.ok([...model.instances.records.values()].every(row=>row.material.opacity===1));
  assert.equal(model.getObjectTree().isNodeHidden(f.viewer.focused.at(-1).ids[0]),true);
 });

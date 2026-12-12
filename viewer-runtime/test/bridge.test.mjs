@@ -249,6 +249,17 @@ test('location display passes every group member to the adapter and echoes its e
   assert.equal(f.messages('ERROR').length,0);f.bridge.dispose();
 });
 
+test('tray preview carries orange opt-in without changing ordinary tray inspection', async () => {
+  const calls = [];
+  const f = fixture({ showTray: async (ids, _signal, beforeCommit, highlight) => { await beforeCommit(); calls.push([ids, highlight]); } });
+  await f.loaded();
+  const plain = f.send('SHOW_TRAY', { sdkObjectIds: [23] }); await turn();
+  const highlight = f.send('SHOW_TRAY', { sdkObjectIds: [24], highlight: true }); await turn();
+  assert.deepEqual(calls, [[[23], false], [[24], true]]);
+  assert.deepEqual(f.messages('TRAY_SHOWN').slice(-2), [plain, highlight].map(message => ({ ...message, type: 'TRAY_SHOWN' })));
+  f.bridge.dispose();
+});
+
 test('tray display retires old route ownership while the adapter controls appearance and selection', async () => {
   const f = fixture(); await f.loaded(); const pathId = uuid(9800);
   f.send('BEGIN_COMPUTED_PATH', { pathId, pointCount: 1, objectIds: [2] }); await turn();

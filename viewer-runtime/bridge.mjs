@@ -346,7 +346,7 @@ export function createRuntimeBridge({ window, bootstrap, adapter, fetchImpl = wi
           stopRoute(command.requestId, false);
         };
         if (command.payload.cadComponentIds) await handle.showCadTray(command.payload.cadComponentIds, signal, beforeCommit);
-        else await handle.showTray(command.payload.sdkObjectIds, signal, beforeCommit);
+        else await handle.showTray(command.payload.sdkObjectIds, signal, beforeCommit, command.payload.highlight === true);
         if (!live()) return;
         if (!emit(command, 'TRAY_SHOWN', command.payload)) throw failure('INVALID_MESSAGE');
       } else if (command.type === 'READ_OBJECT_GUID') {

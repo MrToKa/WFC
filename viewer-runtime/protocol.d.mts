@@ -79,7 +79,7 @@ export interface ViewerSelection {
 /** IDs only, for explicit tray-root resolution in the current protected load. */
 export interface ViewerTrayRootSelection { objects: Array<{ objectId: number }> }
 /** One current-model tray display, containing all of its resolved roots. */
-export interface ViewerTrayDisplay { sdkObjectIds: number[] }
+export interface ViewerTrayDisplay { sdkObjectIds: number[]; highlight?: true }
 export function isCanonicalPoint(value: unknown): value is CanonicalPoint;
 export function isUuid(value: unknown): value is string;
 export function parseRouting(rawRouting: string): ParsedRouting;

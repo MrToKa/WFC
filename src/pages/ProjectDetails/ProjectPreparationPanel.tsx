@@ -167,7 +167,7 @@ export function ProjectPreparationPanel({ pf, active, onBusyChange, onNetworkRea
     try {
       const shown = tray?.geometrySource
         ? await pf.showCadTray(scope, trayId, tray.cadRouteGroupId)
-        : await pf.showTray(scope, [...target.objectIds]);
+        : await pf.showTray(scope, [...target.objectIds], true);
       if (current()) {
         if (!shown) {
           ownedPeek.current = previousPeek ?? peek;

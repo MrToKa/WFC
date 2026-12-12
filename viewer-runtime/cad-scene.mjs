@@ -1,4 +1,4 @@
-import { modelCoordinates } from './pathfinder.mjs';
+import { modelCoordinates, TRAY_HIGHLIGHT_RGB } from './pathfinder.mjs';
 import { installCadPropertyPanel, validateCadProperties } from './cad-properties.mjs';
 import { createCadTreeController } from './cad-tree.mjs';
 
@@ -22,11 +22,12 @@ export function createCadSceneController(viewer, { window, sourceModel }) {
     throw new Error('CAD Scene API is unavailable in this Viewer build.');
   }
   const coordinates = modelCoordinates(sourceModel);
-  const localMeshScale = 0.001 / coordinates.scale;
+  const localMeshScale = 0.001 / coordinates.scale, defaultColor = 0xd9ab33;
   let dynamicModel = null;
   const registry = new Map();
   const colors = new Map();
   const materials = new Map();
+  const tintedMaterials = new WeakSet();
   let peekIds = null, peekVisibility = new Map();
   const properties = new Map();
   // Membership comes from the saved group even when section metadata is absent.
@@ -144,7 +145,7 @@ export function createCadSceneController(viewer, { window, sourceModel }) {
       mesh.indices.length <= 65535 ? new Uint16Array(mesh.indices) : new Uint32Array(mesh.indices);
     geometry.setIndices(ids);
     const material = cadMaterial(
-      savedColor == null ? 0xd9ab33 : Number.parseInt(savedColor.slice(1), 16),
+      savedColor == null ? defaultColor : Number.parseInt(savedColor.slice(1), 16),
     );
     const instanceId = instances.add(geometry, material, matrix(transform));
     if (instanceId < 0) throw new Error('The Viewer rejected CAD geometry.');
@@ -303,7 +304,16 @@ export function createCadSceneController(viewer, { window, sourceModel }) {
   }
   function applyPeek(id) {
     const material = materials.get(id); if (!material) return;
-    const faded = peekIds !== null && !peekIds.has(id);
+    const highlighted = peekIds?.has(id) === true;
+    const faded = peekIds !== null && !highlighted;
+    if (highlighted) {
+      material.color.setHex(TRAY_HIGHLIGHT_RGB);
+      tintedMaterials.add(material);
+    } else if (tintedMaterials.has(material)) {
+      const savedColor = colors.get(id);
+      material.color.setHex(savedColor == null ? defaultColor : Number.parseInt(savedColor.slice(1), 16));
+      tintedMaterials.delete(material);
+    }
     Object.assign(material, { opacity: faded ? 0.025 : 1, transparent: faded, depthWrite: !faded, needsUpdate: true });
   }
   function setTrayPeek(ids) {
