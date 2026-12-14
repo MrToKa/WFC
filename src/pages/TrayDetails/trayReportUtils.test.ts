@@ -1,3 +1,4 @@
+import { calculateTrefoilClampWeight, TREFOIL_CLAMPS } from './trefoilClamps';
 import { definitions } from '../../../shared/reportVariables';
 import { checkReportTemplate } from '../../../shared/checkReportTemplate';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
@@ -564,6 +565,67 @@ describe('Word export', () => {
     expect(b['tray-details:width']).toBe('300 mm');
     expect(a['tray-details:free-width']).toBe('*****');
     expect(b['tray-details:free-width']).toBe('0');
+  });
+  it('binds group B to one drawing and only the accepted automatic length', () => {
+    const ctx = createContext();
+    ctx.tray.lengthSource = 'auto';
+    ctx.tray.lengthCalculation = {
+      lengthMm: 10000,
+      elementCount: 4,
+      calculatedAt: '2026-10-01T08:00:00Z',
+      modelVersionId: 'm',
+      geometryRevision: '2',
+      aggregateId: 'a',
+      traceId: 't',
+    };
+    const clamp = TREFOIL_CLAMPS[0];
+    const cables = [1, 2, 3].map((n) => ({ id: String(n), cableId: n, diameterMm: 12 }));
+    ctx.drawing = {
+      snapshot: {
+        drawingInputRevision: '77',
+        layoutAlgorithmVersion: 'wfc-tray-placement-v4',
+        state: 'ready',
+        diagnostics: [],
+      },
+      summary: {
+        spacingMm: 5,
+        totalCableWidthMm: 36,
+        occupiedWidthWithBundleSpacingMm: 45,
+        occupiedWidthWithoutBundleSpacingMm: 36,
+        bundleSpacingContributionMm: 9,
+        segmentCount: 2,
+        hasBottomRow: true,
+        overflowMm: 0,
+      },
+      useTrefoilClamps: true,
+      trefoilClampSpacingMm: 500,
+      clamps: calculateTrefoilClampWeight([{ clamp, cables }], 10000, 500),
+    };
+    const result = buildTrayPlaceholderValues(ctx);
+    expect(result.values).toMatchObject({
+      'tray-details:occupied-width-with-spacing': '45',
+      'tray-details:bundle-spacing-contribution': '9',
+      'tray-details:layout-overflow': '0',
+      'tray-details:length-element-count': '4',
+      'tray-details:length-origin': 'published-geometry',
+      'tray-details:drawing-revision': '77',
+      'tray-details:trefoil-clamp-count': '21',
+    });
+    expect(result.tables['tray-details:trefoil-clamps-table'].rows).toEqual([
+      [clamp.model, '1', '21', '5.796'],
+    ]);
+    ctx.tray.lengthMm = 9000;
+    ctx.drawing.snapshot.state = 'blocked';
+    ctx.drawing.snapshot.diagnostics = [
+      { code: 'CHECK', message: 'Check dimensions', cableIds: [] },
+    ];
+    const blocked = buildTrayPlaceholderValues(ctx);
+    expect(blocked.values).toMatchObject({
+      'tray-details:occupied-width-with-spacing': '*****',
+      'tray-details:length-origin': '*****',
+      'tray-details:drawing-diagnostics': 'CHECK - Check dimensions',
+    });
+    expect(blocked.tables['tray-details:trefoil-clamps-table']).toBeUndefined();
   });
   it('resolves every non-document placeholder through the report generator', () => {
     const bundle = buildTrayPlaceholderValues(createContext());

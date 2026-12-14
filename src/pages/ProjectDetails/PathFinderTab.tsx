@@ -38,7 +38,7 @@ const useStyles = makeStyles({
   candidate: { padding: '0.5rem', border: `1px solid ${tokens.colorNeutralStroke2}`, borderRadius: tokens.borderRadiusMedium },
   panel: { flexDirection: 'column', gap: '0.75rem', minWidth: 0 },
 });
-type Props = { projectId: string | null; loadedProjectId: string | null; token: string | null; isAdmin: boolean; accountId?: string | null; controlsVisible?: boolean; obstacleRequest?: PathfinderObstacleRequest | null;
+type Props = { focus?:{cableId?:string;trayId?:string;name?:string};projectId: string | null; loadedProjectId: string | null; token: string | null; isAdmin: boolean; accountId?: string | null; controlsVisible?: boolean; obstacleRequest?: PathfinderObstacleRequest | null;
   secondaryTriggerDistance?: number; onSaveSecondaryTriggerDistance?: (distance: number) => Promise<void>; onRefreshProject?: () => Promise<void> };
 type Draft = { locationId: string | null; name: string };
 const emptyDraft = (): Draft => ({locationId: null, name: ''});
@@ -61,7 +61,7 @@ export function PathFinderTab(props: Props) {
   return props.isAdmin ? <AdminPathFinderTab key={JSON.stringify([props.projectId, props.accountId])} {...props} />
     : <Body1>Path Finder is available only to administrators.</Body1>;
 }
-function AdminPathFinderTab({ projectId, loadedProjectId, token, isAdmin, accountId, controlsVisible = true, obstacleRequest,
+function AdminPathFinderTab({ focus,projectId, loadedProjectId, token, isAdmin, accountId, controlsVisible = true, obstacleRequest,
   secondaryTriggerDistance: secondaryValue = 2, onSaveSecondaryTriggerDistance, onRefreshProject }: Props) {
   const detached = useControlPanelDetached();
   const cablePurposes = useProjectCablePurposes({ projectId, loadedProjectId, token, isAdmin });
@@ -253,6 +253,29 @@ function AdminPathFinderTab({ projectId, loadedProjectId, token, isAdmin, accoun
     if (next === mode) return;
     clearView(); setLocalError(null); setMode(next);
   };
+
+  const handledFocus = useRef<Props['focus']>(undefined);
+  useEffect(() => {
+    if (!focus || handledFocus.current === focus || !controlsVisible || projectId !== loadedProjectId)
+      return;
+    if (focus.name) {
+      changeMode('routes');
+      handledFocus.current = focus;
+      return;
+    }
+    if (!data || !focus.cableId) return;
+    changeMode('path');
+    handledFocus.current = focus;
+    const row = data.cables.find((c) => c.id === focus.cableId);
+    if (!row) {
+      setNotice('The selected cable is no longer available.');
+      return;
+    }
+    if (!cableWorkspace.current?.openProjectCable(row)) {
+      setSelectedCableId(row.id);
+      setWorkflowSelection(null);
+    }
+  });
   const artifact = data?.artifacts[0];
   const locationPoints = new Map((data?.locations ?? []).map(location => [location.id, location.calculationAvailability ?? noCalculationPoint]));
   // Use the server's unique location match only; a name/alias collision must not
@@ -327,7 +350,7 @@ function AdminPathFinderTab({ projectId, loadedProjectId, token, isAdmin, accoun
           </div>
         </div>
         <div id={`${panelId}-routes-panel`} role="tabpanel" aria-labelledby={`${panelId}-routes-tab`} className={extra.panel} style={{ display: mode === 'routes' ? 'flex' : 'none' }}>
-        <PathFinderRoutes pf={{ ...pf, busy: pf.busy || locationCheckBusy }} active={mode === 'routes'} onBusyChange={setNetworkCheckBusy} onNetworkReady={setBarrierRefreshKey}
+        <PathFinderRoutes focus={focus?.name?focus:undefined} pf={{ ...pf, busy: pf.busy || locationCheckBusy }} active={mode === 'routes'} onBusyChange={setNetworkCheckBusy} onNetworkReady={setBarrierRefreshKey}
           calculationNetworkRef={calculationNetwork} />
         </div>
         <div id={`${panelId}-path-panel`} role="tabpanel" aria-labelledby={`${panelId}-path-tab`} className={extra.panel} style={{ display: mode === 'path' ? 'flex' : 'none' }}>

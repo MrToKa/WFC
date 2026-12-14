@@ -58,9 +58,16 @@ export function drawingContentHashInput(snapshot: Omit<TrayDrawingSnapshot, 'sna
 export const drawingExportReceiptSchema = z.object({ schemaVersion: z.literal('pathfinder.tray-drawing-export.v1'), projectId: uuid, projectTrayId: uuid, snapshotId: uuid, contentSha256: hash, exportId: uuid, duplicate: z.boolean(), files: z.array(z.object({ kind: z.enum(['bundles', 'load-curve', 'report']), id: uuid, fileName: text, contentType: text, sizeBytes: number.nonnegative().int(), sha256: hash }).strict()).length(3) }).strict();
 export const projectDrawingMetricsSchema = z.object({
   project: drawingProjectSchema, trays: z.array(drawingTraySchema).max(2000), freeSpaceByTrayId: z.record(uuid, number.max(100).nullable()),
-  provenance: z.array(z.object({ trayId: uuid, layoutSha256: hash, inputSha256: hash, state: z.enum(['ready', 'blocked']) }).strict()).max(2000),
+  provenance: z.array(z.object({ trayId: uuid, layoutSha256: hash, inputSha256: hash, state: z.enum(['ready', 'blocked']), widths: z.object({ occupiedWidthMm: number.nonnegative(), freeWidthMm: number }).strict().nullable().optional() }).strict()).max(2000),
   revisions: z.object({ catalogRevision: revision, drawingPolicyRevision: revision, drawingInputRevision: revision }).strict(), layoutAlgorithmVersion: z.enum(TRAY_DRAWING_ALGORITHMS),
 }).strict().superRefine((value, ctx) => {
   const ids = value.trays.map(v => v.id);
+  const widths = new Map(value.trays.map(t => [t.id, t.widthMm]));
+  for (const item of value.provenance) {
+    if (item.widths === undefined) continue;
+    const percent = value.freeSpaceByTrayId[item.trayId], width = widths.get(item.trayId);
+    if (item.widths === null ? percent !== null : !width || width <= 0 || percent == null || Math.abs(item.widths.freeWidthMm / width * 100 - percent) > 1e-7)
+      ctx.addIssue({ code: 'custom', message: 'Inconsistent tray width and free-space measurements.' });
+  }
   if (new Set(ids).size !== ids.length || value.trays.some(t => t.projectId !== value.project.id) || JSON.stringify(Object.keys(value.freeSpaceByTrayId).sort()) !== JSON.stringify([...ids].sort()) || JSON.stringify(value.provenance.map(p => p.trayId).sort()) !== JSON.stringify([...ids].sort())) ctx.addIssue({ code: 'custom', message: 'Drawing metric scope is incomplete or inconsistent.' });
 });

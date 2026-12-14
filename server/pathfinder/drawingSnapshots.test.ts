@@ -114,7 +114,9 @@ describe('project drawing metrics request-local source reuse', () => {
 
     const metrics = await readProjectDrawingFreeSpace(x.client, projectId);
     expect(metrics.freeSpaceByTrayId[trayId]).toBe(-5);
+    expect(projectDrawingMetricsSchema.parse(metrics).provenance[0].widths).toEqual({occupiedWidthMm:280,freeWidthMm:-15});
     expect(metrics.provenance[0].state).toBe('blocked');
+    expect(projectDrawingMetricsSchema.safeParse({...metrics,freeSpaceByTrayId:{[trayId]:5}}).success).toBe(false);
   });
   it('reads shared inputs once while preserving each tray input identity and memberships', async () => {
     const x = fixture();

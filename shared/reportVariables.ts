@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 // Immutable definitions. Increment this revision when changing a resolver or its format.
-export const resolverRevision = 1;
+export const resolverRevision = 2;
 const systemRows = [
   ['details:project-number', 'Project number', '{{PROJECTNUMBER}}', '', '', 'LV, MV'],
   ['details:project-name', 'Project name', '{{PROJECTNAME}}', '', '', 'LV, MV'],
@@ -19,6 +19,106 @@ const systemRows = [
   ],
   ['details:min-free-space', 'Minimum tray free space', '{{MINFREEWIDTH}}', '', '', 'LV, MV'],
   ['details:max-free-space', 'Maximum tray free space', '{{MAXFREEWIDTH}}', '', '', 'LV, MV'],
+  [
+    'tray-details:occupied-width-with-spacing',
+    'Occupied width with spacing',
+    '{{OCCUPIEDWITHSPACINGMM}}',
+    '',
+    'mm',
+    '',
+  ],
+  [
+    'tray-details:occupied-width-without-spacing',
+    'Occupied width without spacing',
+    '{{OCCUPIEDWITHOUTSPACINGMM}}',
+    '',
+    'mm',
+    '',
+  ],
+  [
+    'tray-details:bundle-spacing-contribution',
+    'Bundle spacing contribution',
+    '{{BUNDLESPACINGMM}}',
+    '',
+    'mm',
+    '',
+  ],
+  ['tray-details:central-free-gap', 'Central free gap', '{{CENTRALFREEGAPMM}}', '', 'mm', ''],
+  ['tray-details:left-occupied-width', 'Left occupied width', '{{LEFTUSEDWIDTHMM}}', '', 'mm', ''],
+  [
+    'tray-details:right-occupied-width',
+    'Right occupied width',
+    '{{RIGHTUSEDWIDTHMM}}',
+    '',
+    'mm',
+    '',
+  ],
+  ['tray-details:layout-overflow', 'Layout overflow', '{{LAYOUTOVERFLOWMM}}', '', 'mm', ''],
+  ['tray-details:bottom-row-segments', 'Bottom row segments', '{{BOTTOMSEGMENTCOUNT}}', '', '', ''],
+  [
+    'tray-details:trefoil-clamps-enabled',
+    'Trefoil clamps enabled',
+    '{{TREFOILCLAMPSENABLED}}',
+    '',
+    '',
+    '',
+  ],
+  [
+    'tray-details:trefoil-clamp-spacing',
+    'Trefoil clamp spacing',
+    '{{TREFOILCLAMPSPACINGMM}}',
+    '',
+    'mm',
+    '',
+  ],
+  ['tray-details:trefoil-groups', 'Trefoil groups', '{{TREFOILGROUPCOUNT}}', '', '', ''],
+  ['tray-details:trefoil-clamp-count', 'Trefoil clamp count', '{{TREFOILCLAMPCOUNT}}', '', '', ''],
+  [
+    'tray-details:trefoil-clamp-weight',
+    'Trefoil clamp weight',
+    '{{TREFOILCLAMPWEIGHT}}',
+    '',
+    'kg',
+    '',
+  ],
+  [
+    'tray-details:trefoil-clamp-weight-per-metre',
+    'Trefoil clamp weight per metre',
+    '{{TREFOILCLAMPWEIGHTPERMETER}}',
+    '',
+    'kg/m',
+    '',
+  ],
+  [
+    'tray-details:trefoil-clamps-table',
+    'Trefoil clamps table',
+    '{{TREFOILCLAMPSTABLE}}',
+    '',
+    '',
+    '',
+  ],
+  [
+    'tray-details:length-calculated-at',
+    'Length calculated at',
+    '{{TRAYLENGTHCALCULATEDAT}}',
+    '',
+    '',
+    '',
+  ],
+  [
+    'tray-details:length-element-count',
+    'Length element count',
+    '{{TRAYLENGTHELEMENTCOUNT}}',
+    '',
+    '',
+    '',
+  ],
+  ['tray-details:length-origin', 'Length origin', '{{TRAYLENGTHORIGIN}}', '', '', ''],
+  ['tray-details:drawing-revision', 'Drawing revision', '{{TRAYDRAWINGREVISION}}', '', '', ''],
+  ['tray-details:drawing-state', 'Drawing state', '{{TRAYDRAWINGSTATE}}', '', '', ''],
+  ['tray-details:layout-version', 'Layout version', '{{TRAYLAYOUTVERSION}}', '', '', ''],
+  ['tray-details:drawing-diagnostics', 'Drawing diagnostics', '{{TRAYDIAGNOSTICS}}', '', '', ''],
+  ['tray-details:limit-span', 'Limit span', '{{LOADLIMITSPANM}}', '', 'm', ''],
   ['tray-details:name', 'Tray name', '{{TRAYNAME}}', '{TrayName}', '', 'LV, MV, Space'],
   ['tray-details:type', 'Tray type', '{{TRAYTYPE}}', '{TrayType}', '', 'LV, MV, Space'],
   ['tray-details:manufacturer', 'Tray manufacturer', '{{TRAYMANUFACTURER}}', '', '', 'LV, MV'],
@@ -525,7 +625,7 @@ export function definitions(changes: Override[] = []): Definition[] {
           : 'Tray';
     const kind = /PICTURE|DIAGRAMTRAYPIC/.test(token)
       ? 'Image'
-      : token === '{{CABLESTABLE}}'
+      : token === '{{CABLESTABLE}}' || token === '{{TREFOILCLAMPSTABLE}}'
         ? 'Table'
         : source === 'Summary'
           ? 'Summary'

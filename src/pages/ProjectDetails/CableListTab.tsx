@@ -1,3 +1,6 @@
+import { EngineeringGrid, GridTools, useGridLayout } from './EngineeringGrid';
+import { type GridView, cableFilters } from './engineeringView';
+import { cableRoutingPresentation } from '@/components/pathfinder/CableRoutingValue';
 import type { ChangeEvent, ReactNode, RefObject } from 'react';
 import { useMemo } from 'react';
 
@@ -18,7 +21,6 @@ import {
   Spinner,
   Switch,
   Textarea,
-  mergeClasses,
 } from '@fluentui/react-components';
 
 import { CABLE_MTO_OPTIONS, type Cable, type CableType, type CableVersion } from '@/api/client';
@@ -45,6 +47,9 @@ import type { ProjectDetailsStyles } from '../ProjectDetails.styles';
 import { CABLE_LIST_PAGE_SIZE_OPTIONS, type CableFormState } from '../ProjectDetails.forms';
 
 type CableListTabProps = {
+  grid?: GridView;
+  onPathFinder?: (cable: Cable) => void;
+  onShowTray?: (name: string) => void;
   changeLog?: ReactNode;
   styles: ProjectDetailsStyles;
   canManageCables: boolean;
@@ -114,6 +119,9 @@ type CableListTabProps = {
 };
 
 export const CableListTab = ({
+  grid,
+  onPathFinder,
+  onShowTray,
   changeLog,
   styles,
   canManageCables,
@@ -164,12 +172,16 @@ export const CableListTab = ({
   onNextPage,
   onPageSelect,
 }: CableListTabProps) => {
-  const { token } = useAuth();
+  const { token, user } = useAuth();
   const columnPreferences = useCableListColumns(token);
   const visibleColumns = new Set(columnPreferences.columns);
   const selectedCriteria = useMemo<string[]>(() => [filterCriteria], [filterCriteria]);
   const canShowActions = Boolean(onDetails) || canManageCables;
   const showActions = canShowActions && visibleColumns.has('actions');
+  const layout = useGridLayout(
+    user?.id ? '2jcp.layout.cables.' + user.id : '',
+    CABLE_LIST_COLUMNS.filter((c) => (c.id === 'actions' ? showActions : visibleColumns.has(c.id))),
+  );
   const versionsDialogLabel =
     versionsDialog.cable?.tag?.trim() ||
     (versionsDialog.cable ? `Cable ${versionsDialog.cable.cableId}` : '');
@@ -215,7 +227,8 @@ export const CableListTab = ({
           <>
             <Button
               appearance="secondary"
-              onClick={() => onExport(columnPreferences.columns)}
+              title="Exports the selected columns and text search results across all pages, independent of quick filters."
+              onClick={() => onExport(layout.visible.map((c) => c.id))}
               disabled={isExporting || columnPreferences.loading}
             >
               {isExporting ? 'Exporting...' : 'Export to Excel'}
@@ -266,6 +279,21 @@ export const CableListTab = ({
         </Dropdown>
       </div>
 
+      <GridTools
+        view={isLoading ? undefined : grid}
+        filters={cableFilters}
+        tools={layout.tools}
+        reset={() => {
+          grid?.change({ page: 1, quick: 'All cables', sort: [], selection: null });
+          onFilterTextChange('');
+          onFilterCriteriaChange('all');
+        }}
+      />
+      {grid && grid.quick !== 'All cables' && canExport && (
+        <Caption1>
+          Excel export includes all matches for the text search, across quick filters.
+        </Caption1>
+      )}
       {error ? <Body1 className={styles.errorText}>{error}</Body1> : null}
       {columnPreferences.loadError ? (
         <div className={styles.actionsRow}>
@@ -282,318 +310,407 @@ export const CableListTab = ({
         <div className={styles.emptyState}>
           <Caption1>No cables found</Caption1>
           <Body1>
-            {canManageCables
-              ? isAdmin
-                ? 'Add a cable manually or import a list from Excel.'
-                : 'Add a cable manually to start building this list.'
-              : 'No cables have been recorded for this project yet.'}
+            {filterText || (grid && grid.quick !== 'All cables')
+              ? 'Try another search or clear the filters.'
+              : canManageCables
+                ? isAdmin
+                  ? 'Add a cable manually or import a list from Excel.'
+                  : 'Add a cable manually to start building this list.'
+                : 'No cables have been recorded for this project yet.'}
           </Body1>
         </div>
       ) : (
-        <div className={styles.tableContainer}>
-          <table className={mergeClasses(styles.table, styles.cableListTable)}>
-            <thead>
-              <tr>
-                {CABLE_LIST_COLUMNS.filter(
-                  ({ id }) => id !== 'actions' && visibleColumns.has(id),
-                ).map(({ id, label }) => (
-                  <th
-                    key={id}
-                    className={
-                      id === 'designLength' ||
-                      id === 'autoCalculatedLength' ||
-                      id === 'installLength' ||
-                      id === 'diameterMm' ||
-                      id === 'weightKgPerM'
-                        ? `${styles.tableHeadCell} ${styles.numericCell}`
-                        : styles.tableHeadCell
-                    }
-                  >
-                    {label}
-                  </th>
-                ))}
-                {showActions ? <th className={styles.tableHeadCell}>Actions</th> : null}
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((cable) => {
-                const isBusy = pendingId === cable.id;
-                const draft = drafts[cable.id];
-                const isRowUpdating = inlineUpdatingIds.has(cable.id);
-                const disableActions = isBusy || isRowUpdating;
-                const currentCableType = cableTypes.find((type) => type.id === draft?.cableTypeId);
-                return (
-                  <tr key={cable.id}>
-                    {visibleColumns.has('cableId') ? (
-                      <td className={styles.tableCell}>{cable.cableId}</td>
-                    ) : null}
-                    {visibleColumns.has('revision') ? (
-                      <td className={styles.tableCell}>
-                        {isInlineEditable && draft ? (
-                          <Input
-                            size="small"
-                            value={draft.revision}
-                            onChange={(_, data) => onDraftChange(cable.id, 'revision', data.value)}
-                            onBlur={() => onTextFieldBlur(cable, 'revision')}
-                            disabled={isRowUpdating}
-                            aria-label="Cable revision"
+        <EngineeringGrid
+          label="Cable list"
+          view={grid}
+          layout={layout}
+          rows={items}
+          cells={(cable) => {
+            const isBusy = pendingId === cable.id;
+            const draft = drafts[cable.id];
+            const isRowUpdating = inlineUpdatingIds.has(cable.id);
+            const disableActions = isBusy || isRowUpdating;
+            const currentCableType = cableTypes.find((type) => type.id === draft?.cableTypeId);
+            const dates = Object.fromEntries(
+              (['pullDate', 'connectedFrom', 'connectedTo', 'tested'] as const).map((field) => [
+                field,
+                <td key={field} className={styles.tableCell}>
+                  {cable[field] ? (
+                    <time dateTime={cable[field]!}>{cable[field]!.slice(0, 10)}</time>
+                  ) : (
+                    '-'
+                  )}
+                </td>,
+              ]),
+            );
+            return {
+              ...dates,
+              cableId: visibleColumns.has('cableId') && (
+                <td className={styles.tableCell}>{cable.cableId}</td>
+              ),
+              revision: visibleColumns.has('revision') && (
+                <td className={styles.tableCell}>
+                  {isInlineEditable && draft ? (
+                    <Input
+                      size="small"
+                      value={draft.revision}
+                      onChange={(_, data) => onDraftChange(cable.id, 'revision', data.value)}
+                      onBlur={() => onTextFieldBlur(cable, 'revision')}
+                      disabled={isRowUpdating}
+                      aria-label="Cable revision"
+                    />
+                  ) : (
+                    (cable.revision ?? '-')
+                  )}
+                </td>
+              ),
+              mto: visibleColumns.has('mto') && (
+                <td className={styles.tableCell}>
+                  {isInlineEditable && draft ? (
+                    <Dropdown
+                      size="small"
+                      placeholder="Select MTO"
+                      selectedOptions={draft.mto ? [draft.mto] : []}
+                      value={draft.mto || undefined}
+                      onOptionSelect={(_, data) => {
+                        const nextMto = data.optionValue ?? '';
+                        onDraftChange(cable.id, 'mto', nextMto);
+                        onInlineMtoChange(cable, nextMto);
+                      }}
+                      clearable
+                      disabled={isRowUpdating}
+                      aria-label="Cable MTO"
+                    >
+                      {CABLE_MTO_OPTIONS.map((option) => (
+                        <Option key={option} value={option}>
+                          {option}
+                        </Option>
+                      ))}
+                    </Dropdown>
+                  ) : (
+                    (cable.mto ?? '-')
+                  )}
+                </td>
+              ),
+              tag: visibleColumns.has('tag') && (
+                <td className={styles.tableCell}>
+                  {isInlineEditable && draft ? (
+                    <Input
+                      size="small"
+                      value={draft.tag}
+                      onChange={(_, data) => onDraftChange(cable.id, 'tag', data.value)}
+                      onBlur={() => onTextFieldBlur(cable, 'tag')}
+                      disabled={isRowUpdating}
+                      aria-label="Cable tag"
+                    />
+                  ) : (
+                    (cable.tag ?? '-')
+                  )}
+                </td>
+              ),
+              typeName: visibleColumns.has('typeName') && (
+                <td className={styles.tableCell}>
+                  {isInlineEditable && draft ? (
+                    <Dropdown
+                      size="small"
+                      selectedOptions={draft.cableTypeId ? [draft.cableTypeId] : []}
+                      value={currentCableType?.name ?? ''}
+                      onOptionSelect={(_, data) => {
+                        const nextTypeId = data.optionValue ?? '';
+                        onDraftChange(cable.id, 'cableTypeId', nextTypeId);
+                        if (!data.optionValue) {
+                          return;
+                        }
+                        onInlineCableTypeChange(cable, data.optionValue);
+                      }}
+                      disabled={isRowUpdating}
+                      aria-label="Cable type"
+                    >
+                      {cableTypes.map((type) => (
+                        <Option key={type.id} value={type.id}>
+                          {type.name}
+                        </Option>
+                      ))}
+                    </Dropdown>
+                  ) : (
+                    cable.typeName
+                  )}
+                </td>
+              ),
+              diameterMm: visibleColumns.has('diameterMm') && (
+                <td className={`${styles.tableCell} ${styles.numericCell}`}>
+                  {cable.diameterMm ?? '-'}
+                </td>
+              ),
+              weightKgPerM: visibleColumns.has('weightKgPerM') && (
+                <td className={`${styles.tableCell} ${styles.numericCell}`}>
+                  {cable.weightKgPerM ?? '-'}
+                </td>
+              ),
+              fromLocation: visibleColumns.has('fromLocation') && (
+                <td className={styles.tableCell}>
+                  {isInlineEditable && draft ? (
+                    <Input
+                      size="small"
+                      value={draft.fromLocation}
+                      onChange={(_, data) => onDraftChange(cable.id, 'fromLocation', data.value)}
+                      onBlur={() => onTextFieldBlur(cable, 'fromLocation')}
+                      disabled={isRowUpdating}
+                      aria-label="From location"
+                    />
+                  ) : (
+                    (cable.fromLocation ?? '-')
+                  )}
+                </td>
+              ),
+              toLocation: visibleColumns.has('toLocation') && (
+                <td className={styles.tableCell}>
+                  {isInlineEditable && draft ? (
+                    <Input
+                      size="small"
+                      value={draft.toLocation}
+                      onChange={(_, data) => onDraftChange(cable.id, 'toLocation', data.value)}
+                      onBlur={() => onTextFieldBlur(cable, 'toLocation')}
+                      disabled={isRowUpdating}
+                      aria-label="To location"
+                    />
+                  ) : (
+                    (cable.toLocation ?? '-')
+                  )}
+                </td>
+              ),
+              routing: visibleColumns.has('routing') && (
+                <td className={styles.tableCell} style={routingCellAppearance(cable)}>
+                  {isInlineEditable && draft ? (
+                    <Input
+                      size="small"
+                      value={draft.routing}
+                      onChange={(_, data) => onDraftChange(cable.id, 'routing', data.value)}
+                      onBlur={() => onTextFieldBlur(cable, 'routing')}
+                      disabled={isRowUpdating}
+                      aria-label="Routing"
+                    />
+                  ) : (
+                    <CableRoutingValue cable={cable} />
+                  )}
+                </td>
+              ),
+              remarks: visibleColumns.has('remarks') && (
+                <td className={styles.tableCell} style={{ whiteSpace: 'pre-wrap' }}>
+                  {isInlineEditable && draft ? (
+                    <>
+                      <Textarea
+                        value={draft.remarks ?? ''}
+                        onChange={(_, data) => onDraftChange(cable.id, 'remarks', data.value)}
+                        onBlur={() => onTextFieldBlur(cable, 'remarks')}
+                        disabled={isRowUpdating}
+                        maxLength={32767}
+                        aria-label="Cable remarks"
+                      />
+                      {(draft.remarks ?? '') === (cable.remarks ?? '') &&
+                      obstacleTextParts(cable.remarks ?? '', true).some(
+                        (part) => part.dbId !== undefined,
+                      ) ? (
+                        <Caption1>
+                          Show in 3D:{' '}
+                          <CableObstacleRemarks
+                            projectId={cable.projectId}
+                            cableId={cable.id}
+                            remarks={cable.remarks}
+                            numbersOnly
                           />
-                        ) : (
-                          (cable.revision ?? '-')
-                        )}
-                      </td>
+                        </Caption1>
+                      ) : null}
+                    </>
+                  ) : (
+                    <CableObstacleRemarks
+                      projectId={cable.projectId}
+                      cableId={cable.id}
+                      remarks={cable.remarks}
+                    />
+                  )}
+                </td>
+              ),
+              delivery: visibleColumns.has('delivery') && (
+                <td className={styles.tableCell}>
+                  {isInlineEditable && draft ? (
+                    <Input
+                      size="small"
+                      value={draft.delivery}
+                      onChange={(_, data) => onDraftChange(cable.id, 'delivery', data.value)}
+                      onBlur={() => onTextFieldBlur(cable, 'delivery')}
+                      disabled={isRowUpdating}
+                      aria-label="Delivery"
+                    />
+                  ) : (
+                    (cable.delivery ?? '-')
+                  )}
+                </td>
+              ),
+              autoCalculatedLength: visibleColumns.has('autoCalculatedLength') && (
+                <td className={`${styles.tableCell} ${styles.numericCell}`}>
+                  <CableAutoCalculatedLength value={cable} compact />
+                </td>
+              ),
+              designLength: visibleColumns.has('designLength') && (
+                <td className={`${styles.tableCell} ${styles.numericCell}`}>
+                  {isInlineEditable && draft ? (
+                    <Input
+                      size="small"
+                      type="number"
+                      min={0}
+                      value={draft.designLength}
+                      onChange={(_, data) => onDraftChange(cable.id, 'designLength', data.value)}
+                      onBlur={() => onTextFieldBlur(cable, 'designLength')}
+                      disabled={isRowUpdating}
+                      aria-label="Design length"
+                    />
+                  ) : cable.designLength !== null ? (
+                    cable.designLength
+                  ) : (
+                    '-'
+                  )}
+                </td>
+              ),
+              installLength: visibleColumns.has('installLength') && (
+                <td className={`${styles.tableCell} ${styles.numericCell}`}>
+                  {cable.installLength ?? '-'}
+                </td>
+              ),
+              actions: showActions && (
+                <td className={styles.tableCell}>
+                  <div className={styles.actionsCell}>
+                    {onDetails ? (
+                      <Button size="small" onClick={() => onDetails(cable)}>
+                        Details
+                      </Button>
                     ) : null}
-                    {visibleColumns.has('mto') ? (
-                      <td className={styles.tableCell}>
-                        {isInlineEditable && draft ? (
-                          <Dropdown
-                            size="small"
-                            placeholder="Select MTO"
-                            selectedOptions={draft.mto ? [draft.mto] : []}
-                            value={draft.mto || undefined}
-                            onOptionSelect={(_, data) => {
-                              const nextMto = data.optionValue ?? '';
-                              onDraftChange(cable.id, 'mto', nextMto);
-                              onInlineMtoChange(cable, nextMto);
-                            }}
-                            clearable
-                            disabled={isRowUpdating}
-                            aria-label="Cable MTO"
-                          >
-                            {CABLE_MTO_OPTIONS.map((option) => (
-                              <Option key={option} value={option}>
-                                {option}
-                              </Option>
-                            ))}
-                          </Dropdown>
-                        ) : (
-                          (cable.mto ?? '-')
-                        )}
-                      </td>
+                    <Button
+                      size="small"
+                      appearance="secondary"
+                      onClick={() => onOpenVersions(cable)}
+                      disabled={disableActions}
+                    >
+                      Revisions
+                    </Button>
+                    {canManageCables ? (
+                      <>
+                        <Button
+                          size="small"
+                          onClick={() => onEdit(cable)}
+                          disabled={disableActions}
+                        >
+                          Edit
+                        </Button>
+                        <Button
+                          size="small"
+                          appearance="secondary"
+                          onClick={() => onDelete(cable)}
+                          disabled={disableActions}
+                        >
+                          Delete
+                        </Button>
+                      </>
                     ) : null}
-                    {visibleColumns.has('tag') ? (
-                      <td className={styles.tableCell}>
-                        {isInlineEditable && draft ? (
-                          <Input
-                            size="small"
-                            value={draft.tag}
-                            onChange={(_, data) => onDraftChange(cable.id, 'tag', data.value)}
-                            onBlur={() => onTextFieldBlur(cable, 'tag')}
-                            disabled={isRowUpdating}
-                            aria-label="Cable tag"
-                          />
-                        ) : (
-                          (cable.tag ?? '-')
-                        )}
-                      </td>
-                    ) : null}
-                    {visibleColumns.has('typeName') ? (
-                      <td className={styles.tableCell}>
-                        {isInlineEditable && draft ? (
-                          <Dropdown
-                            size="small"
-                            selectedOptions={draft.cableTypeId ? [draft.cableTypeId] : []}
-                            value={currentCableType?.name ?? ''}
-                            onOptionSelect={(_, data) => {
-                              const nextTypeId = data.optionValue ?? '';
-                              onDraftChange(cable.id, 'cableTypeId', nextTypeId);
-                              if (!data.optionValue) {
-                                return;
-                              }
-                              onInlineCableTypeChange(cable, data.optionValue);
-                            }}
-                            disabled={isRowUpdating}
-                            aria-label="Cable type"
-                          >
-                            {cableTypes.map((type) => (
-                              <Option key={type.id} value={type.id}>
-                                {type.name}
-                              </Option>
-                            ))}
-                          </Dropdown>
-                        ) : (
-                          cable.typeName
-                        )}
-                      </td>
-                    ) : null}
-                    {visibleColumns.has('diameterMm') ? (
-                      <td className={`${styles.tableCell} ${styles.numericCell}`}>
-                        {cable.diameterMm ?? '-'}
-                      </td>
-                    ) : null}
-                    {visibleColumns.has('weightKgPerM') ? (
-                      <td className={`${styles.tableCell} ${styles.numericCell}`}>
-                        {cable.weightKgPerM ?? '-'}
-                      </td>
-                    ) : null}
-                    {visibleColumns.has('fromLocation') ? (
-                      <td className={styles.tableCell}>
-                        {isInlineEditable && draft ? (
-                          <Input
-                            size="small"
-                            value={draft.fromLocation}
-                            onChange={(_, data) =>
-                              onDraftChange(cable.id, 'fromLocation', data.value)
-                            }
-                            onBlur={() => onTextFieldBlur(cable, 'fromLocation')}
-                            disabled={isRowUpdating}
-                            aria-label="From location"
-                          />
-                        ) : (
-                          (cable.fromLocation ?? '-')
-                        )}
-                      </td>
-                    ) : null}
-                    {visibleColumns.has('toLocation') ? (
-                      <td className={styles.tableCell}>
-                        {isInlineEditable && draft ? (
-                          <Input
-                            size="small"
-                            value={draft.toLocation}
-                            onChange={(_, data) =>
-                              onDraftChange(cable.id, 'toLocation', data.value)
-                            }
-                            onBlur={() => onTextFieldBlur(cable, 'toLocation')}
-                            disabled={isRowUpdating}
-                            aria-label="To location"
-                          />
-                        ) : (
-                          (cable.toLocation ?? '-')
-                        )}
-                      </td>
-                    ) : null}
-                    {visibleColumns.has('routing') ? (
-                      <td className={styles.tableCell} style={routingCellAppearance(cable)}>
-                        {isInlineEditable && draft ? (
-                          <Input
-                            size="small"
-                            value={draft.routing}
-                            onChange={(_, data) => onDraftChange(cable.id, 'routing', data.value)}
-                            onBlur={() => onTextFieldBlur(cable, 'routing')}
-                            disabled={isRowUpdating}
-                            aria-label="Routing"
-                          />
-                        ) : (
-                          <CableRoutingValue cable={cable} />
-                        )}
-                      </td>
-                    ) : null}
-                    {visibleColumns.has('remarks') ? (
-                      <td className={styles.tableCell} style={{ whiteSpace: 'pre-wrap' }}>
-                        {isInlineEditable && draft ? (
-                          <><Textarea value={draft.remarks ?? ''}
-                            onChange={(_, data) => onDraftChange(cable.id, 'remarks', data.value)}
-                            onBlur={() => onTextFieldBlur(cable, 'remarks')}
-                            disabled={isRowUpdating} maxLength={32767} aria-label="Cable remarks" />
-                            {(draft.remarks ?? '') === (cable.remarks ?? '') && obstacleTextParts(cable.remarks ?? '', true).some(part => part.dbId !== undefined)
-                              ? <Caption1>Show in 3D: <CableObstacleRemarks projectId={cable.projectId} cableId={cable.id} remarks={cable.remarks} numbersOnly /></Caption1> : null}</>
-                        ) : <CableObstacleRemarks projectId={cable.projectId} cableId={cable.id} remarks={cable.remarks} />}
-                      </td>
-                    ) : null}
-                    {visibleColumns.has('delivery') ? (
-                      <td className={styles.tableCell}>
-                        {isInlineEditable && draft ? (
-                          <Input
-                            size="small"
-                            value={draft.delivery}
-                            onChange={(_, data) => onDraftChange(cable.id, 'delivery', data.value)}
-                            onBlur={() => onTextFieldBlur(cable, 'delivery')}
-                            disabled={isRowUpdating}
-                            aria-label="Delivery"
-                          />
-                        ) : (
-                          (cable.delivery ?? '-')
-                        )}
-                      </td>
-                    ) : null}
-                    {visibleColumns.has('autoCalculatedLength') ? (
-                      <td className={`${styles.tableCell} ${styles.numericCell}`}>
-                        <CableAutoCalculatedLength value={cable} compact />
-                      </td>
-                    ) : null}
-                    {visibleColumns.has('designLength') ? (
-                      <td className={`${styles.tableCell} ${styles.numericCell}`}>
-                        {isInlineEditable && draft ? (
-                          <Input
-                            size="small"
-                            type="number"
-                            min={0}
-                            value={draft.designLength}
-                            onChange={(_, data) =>
-                              onDraftChange(cable.id, 'designLength', data.value)
-                            }
-                            onBlur={() => onTextFieldBlur(cable, 'designLength')}
-                            disabled={isRowUpdating}
-                            aria-label="Design length"
-                          />
-                        ) : cable.designLength !== null ? (
-                          cable.designLength
-                        ) : (
-                          '-'
-                        )}
-                      </td>
-                    ) : null}
-                    {visibleColumns.has('installLength') ? (
-                      <td className={`${styles.tableCell} ${styles.numericCell}`}>
-                        {cable.installLength ?? '-'}
-                      </td>
-                    ) : null}
-                    {(['pullDate', 'connectedFrom', 'connectedTo', 'tested'] as const).map(
-                      (field) =>
-                        visibleColumns.has(field) ? (
-                          <td key={field} className={styles.tableCell}>
-                            {cable[field] ? (
-                              <time dateTime={cable[field]!}>{cable[field]!.slice(0, 10)}</time>
-                            ) : (
-                              '-'
-                            )}
-                          </td>
-                        ) : null,
-                    )}
-                    {showActions ? (
-                      <td className={styles.tableCell}>
-                        <div className={styles.actionsCell}>
-                          {onDetails ? (
-                            <Button size="small" onClick={() => onDetails(cable)}>
-                              Details
-                            </Button>
-                          ) : null}
-                          <Button
-                            size="small"
-                            appearance="secondary"
-                            onClick={() => onOpenVersions(cable)}
-                            disabled={disableActions}
-                          >
-                            Revisions
-                          </Button>
-                          {canManageCables ? (
-                            <>
-                              <Button
-                                size="small"
-                                onClick={() => onEdit(cable)}
-                                disabled={disableActions}
-                              >
-                                Edit
-                              </Button>
-                              <Button
-                                size="small"
-                                appearance="secondary"
-                                onClick={() => onDelete(cable)}
-                                disabled={disableActions}
-                              >
-                                Delete
-                              </Button>
-                            </>
-                          ) : null}
-                        </div>
-                      </td>
-                    ) : null}
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+                  </div>
+                </td>
+              ),
+            };
+          }}
+          panel={(cable) => {
+            const { control, tone, automatic } = cableRoutingPresentation(cable);
+            const busy = pendingId === cable.id || inlineUpdatingIds.has(cable.id);
+            const segments = [
+              ...new Set(
+                cable.routing
+                  ?.split('/')
+                  .map((name) => name.trim())
+                  .filter((name) => name && name.toUpperCase() !== 'SECONDARY'),
+              ),
+            ];
+            return (
+              <>
+                <h3>{cable.tag || 'Cable ' + cable.cableId}</h3>
+                <div className="eg-buttons">
+                  {canManageCables && (
+                    <Button
+                      size="small"
+                      appearance="primary"
+                      disabled={busy}
+                      onClick={() => onEdit(cable)}
+                    >
+                      Edit
+                    </Button>
+                  )}
+                  {onDetails && (
+                    <Button size="small" disabled={busy} onClick={() => onDetails(cable)}>
+                      Full details
+                    </Button>
+                  )}
+                  <Button size="small" disabled={busy} onClick={() => onOpenVersions(cable)}>
+                    Revisions
+                  </Button>
+                </div>
+                <h4>Details</h4>
+                <dl>
+                  <dt>Type</dt>
+                  <dd>{cable.typeName}</dd>
+                  <dt>From</dt>
+                  <dd>{cable.fromLocation || 'Missing'}</dd>
+                  <dt>To</dt>
+                  <dd>{cable.toLocation || 'Missing'}</dd>
+                  <dt>Design [m]</dt>
+                  <dd>{cable.designLength ?? '—'}</dd>
+                  <dt>Installed [m]</dt>
+                  <dd>{cable.installLength ?? '—'}</dd>
+                </dl>
+                <h4>Routing</h4>
+                <CableRoutingValue cable={cable} />
+                <dl>
+                  <dt>Calculated route</dt>
+                  <dd>{automatic || '—'}</dd>
+                  <dt>Manual route</dt>
+                  <dd>{control.manualRouting || '—'}</dd>
+                  <dt>Protection</dt>
+                  <dd>
+                    {control.executionLocked
+                      ? 'Execution lock'
+                      : control.manualProtected
+                        ? 'Protected'
+                        : 'Unprotected'}
+                  </dd>
+                  <dt>Result</dt>
+                  <dd>
+                    {tone === 'warning'
+                      ? 'Needs review'
+                      : cable.autoRoutingStatus || 'Not calculated'}
+                  </dd>
+                </dl>
+                <strong>Calculated length [m]</strong>
+                <CableAutoCalculatedLength value={cable} />
+                <h4>Remarks and obstacles</h4>
+                <CableObstacleRemarks
+                  projectId={cable.projectId}
+                  cableId={cable.id}
+                  remarks={cable.remarks}
+                />
+                <div className="eg-buttons">
+                  {onPathFinder && (
+                    <Button size="small" onClick={() => onPathFinder(cable)}>
+                      Open in Path Finder
+                    </Button>
+                  )}
+                  {onShowTray &&
+                    segments.map((name) => (
+                      <Button size="small" key={name} onClick={() => onShowTray(name)}>
+                        Show tray {name}
+                      </Button>
+                    ))}
+                </div>
+              </>
+            );
+          }}
+        />
       )}
 
       <div className={styles.pagination}>

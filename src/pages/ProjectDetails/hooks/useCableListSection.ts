@@ -1,3 +1,10 @@
+import {
+  useEngineeringView,
+  orderBy,
+  pageOf,
+  type GridView,
+  matchesCable,
+} from '../engineeringView';
 import { excelImportErrorToast, excelImportSuccessToast } from '@/utils/excelImportFeedback';
 import { isBlankCableRouting } from '../../../../shared/cableRoutingControl';
 import { describeRoutingImportConflict } from '../../../../shared/cableRoutingImport';
@@ -60,6 +67,8 @@ type ShowToast = (options: {
 
 type UseCableListSectionParams = {
   active?: boolean;
+  accountId?: string;
+  gridProjectId?: string;
   projectId?: string;
   project: { id: string; projectNumber: string } | null;
   token: string | null;
@@ -77,7 +86,10 @@ type CableDialogController = {
   submitting: boolean;
   handleFieldChange: (
     field: keyof CableFormState,
-  ) => (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>, data: { value: string }) => void;
+  ) => (
+    event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>,
+    data: { value: string },
+  ) => void;
   handleCableTypeSelect: (event: unknown, data: { optionValue?: string }) => void;
   handleMtoSelect: (event: unknown, data: { optionValue?: string }) => void;
   handleSubmit: (event: FormEvent<HTMLFormElement>) => Promise<void>;
@@ -101,6 +113,7 @@ type UseCableListSectionResult = {
   cablesExporting: boolean;
   cablesGettingTemplate: boolean;
   pendingCableId: string | null;
+  grid: GridView;
   pagedCables: Cable[];
   totalCablePages: number;
   cablesPage: number;
@@ -200,6 +213,8 @@ const olderCableRead = (current: Cable, next: Cable) =>
 
 export const useCableListSection = ({
   active = false,
+  accountId,
+  gridProjectId,
   projectId,
   project,
   token,
@@ -250,8 +265,22 @@ export const useCableListSection = ({
   const [isExporting, setIsExporting] = useState<boolean>(false);
   const [isGettingTemplate, setIsGettingTemplate] = useState<boolean>(false);
   const [pendingCableId, setPendingCableId] = useState<string | null>(null);
-  const [page, setPage] = useState<number>(1);
-  const [pageSize, setPageSize] = useState<number>(CABLE_LIST_PER_PAGE);
+  const { view, change, setPage } = useEngineeringView(
+    accountId,
+    gridProjectId ?? projectId,
+    'cables',
+    CABLE_LIST_PER_PAGE,
+  );
+  const page = view.page;
+  const filterText = view.query,
+    filterCriteria = view.criteria as CableSearchCriteria;
+  const setFilterText = useCallback((query: string) => change({ query }), [change]);
+  const setFilterCriteria = useCallback(
+    (criteria: CableSearchCriteria) => change({ criteria }),
+    [change],
+  );
+  const pageSize = CABLE_LIST_PAGE_SIZE_OPTIONS.find((n) => n === view.size) ?? CABLE_LIST_PER_PAGE;
+  const setPageSize = (n: number) => change({ size: n });
 
   const [isDialogOpen, setDialogOpen] = useState<boolean>(false);
   const [dialogMode, setDialogMode] = useState<CableDialogMode>('create');
@@ -270,8 +299,6 @@ export const useCableListSection = ({
   const [inlineEditingEnabled, setInlineEditingEnabledState] = useState<boolean>(false);
   const [inlineUpdatingIds, setInlineUpdatingIds] = useState<Set<string>>(new Set());
   const [cableDrafts, setCableDrafts] = useState<Record<string, CableFormState>>({});
-  const [filterText, setFilterText] = useState<string>('');
-  const [filterCriteria, setFilterCriteria] = useState<CableSearchCriteria>('all');
 
   const sortCables = useCallback(
     (items: Cable[]) => [...items].sort((a, b) => a.cableId - b.cableId),
@@ -295,7 +322,7 @@ export const useCableListSection = ({
     return nextCableId;
   }, [cables]);
 
-  const filteredCables = useMemo(() => {
+  const searchedCables = useMemo(() => {
     const normalizedFilter = filterText.trim().toLowerCase();
     return cables.filter((cable) => {
       if (!normalizedFilter) {
@@ -344,6 +371,22 @@ export const useCableListSection = ({
     });
   }, [cables, filterText, filterCriteria]);
 
+  const filteredCables = useMemo(
+    () =>
+      orderBy(
+        view.quick === 'All cables'
+          ? searchedCables
+          : searchedCables.filter((row) => matchesCable(row, view.quick)),
+        view.sort,
+      ),
+    [searchedCables, view.quick, view.sort],
+  );
+  const grid: GridView = {
+    ...view,
+    change,
+    count: filteredCables.length,
+    selectedPage: pageOf(filteredCables, view.selection, pageSize),
+  };
   const totalPages = useMemo(() => {
     if (filteredCables.length === 0) {
       return 1;
@@ -360,10 +403,10 @@ export const useCableListSection = ({
   }, [page, pageSize, filteredCables]);
 
   useEffect(() => {
-    if (page > totalPages) {
+    if (cables.length && !isLoading && !error && page > totalPages) {
       setPage(totalPages);
     }
-  }, [page, totalPages]);
+  }, [page, totalPages, cables.length, isLoading, error, setPage]);
 
   const handleFilterTextChange = useCallback(
     (value: string) => {
@@ -418,7 +461,6 @@ export const useCableListSection = ({
         const response = await fetchCables(projectId);
         if (request !== latestRequest.current) return;
         setCables(sortCables(response.cables));
-        setPage(1);
       } catch (err) {
         if (request !== latestRequest.current) return;
         console.error('Failed to load cables', err);
@@ -447,7 +489,6 @@ export const useCableListSection = ({
 
   useEffect(() => {
     setCables([]);
-    setPage(1);
     void reloadCables({ showSpinner: true });
     return () => {
       latestRequest.current += 1;
@@ -642,14 +683,33 @@ export const useCableListSection = ({
   const pendingVisibleKey = pendingVisible
     .map((cable) => `${cable.id}:${cable.routingControlRevision ?? ''}`)
     .join('|');
-  const visibleClean = pagedCables.filter(cable => cable.projectId === projectId
-    && !(isDialogOpen && editingCableId === cable.id)
-    && !(cableDrafts[cable.id] && draftChanged(cableDrafts[cable.id], toCableFormState(cable))));
+  const visibleClean = pagedCables.filter(
+    (cable) =>
+      cable.projectId === projectId &&
+      !(isDialogOpen && editingCableId === cable.id) &&
+      !(cableDrafts[cable.id] && draftChanged(cableDrafts[cable.id], toCableFormState(cable))),
+  );
   const readToken = token ?? exportToken;
-  const visibleKey = pagedCables.map(cable => cable.id).join('|');
-  const visibleCleanKey = visibleClean.map(cable => cable.id).join('|');
-  const pollState = useRef({ projectId, token, pendingVisible, pollBlocked, visibleClean, readToken, active });
-  pollState.current = { projectId, token, pendingVisible, pollBlocked, visibleClean, readToken, active };
+  const visibleKey = pagedCables.map((cable) => cable.id).join('|');
+  const visibleCleanKey = visibleClean.map((cable) => cable.id).join('|');
+  const pollState = useRef({
+    projectId,
+    token,
+    pendingVisible,
+    pollBlocked,
+    visibleClean,
+    readToken,
+    active,
+  });
+  pollState.current = {
+    projectId,
+    token,
+    pendingVisible,
+    pollBlocked,
+    visibleClean,
+    readToken,
+    active,
+  };
   const pollScope = JSON.stringify([
     projectId,
     token,
@@ -657,6 +717,8 @@ export const useCableListSection = ({
     pageSize,
     filterText,
     filterCriteria,
+    view.quick,
+    view.sort,
     latestRequest.current,
     manualReadEpoch.current,
   ]);
@@ -728,62 +790,133 @@ export const useCableListSection = ({
   // Observe the finite job's small status record. Only progress changes and the
   // final save drain read the visible business rows, never the entire project.
   useEffect(() => {
-    if (!active || !projectId || projectSnapshot?.id !== projectId || !readToken || pollBlocked || !visibleKey || !pollState.current.visibleClean.length) return;
-    let closed = false, timer: ReturnType<typeof setTimeout> | undefined, operation: AbortController | undefined;
-    let failures = 0, lastProgress = '', drains = 2, deadline = Date.now() + PATHFINDER_CALCULATION_AUTHORITY_MS;
-    const ticket = latestRequest.current, epoch = manualReadEpoch.current;
-    const owner = () => !closed && pollState.current.active && pollState.current.projectId === projectId
-      && pollState.current.readToken === readToken && latestRequest.current === ticket && manualReadEpoch.current === epoch && !pollState.current.pollBlocked;
+    if (
+      !active ||
+      !projectId ||
+      projectSnapshot?.id !== projectId ||
+      !readToken ||
+      pollBlocked ||
+      !visibleKey ||
+      !pollState.current.visibleClean.length
+    )
+      return;
+    let closed = false,
+      timer: ReturnType<typeof setTimeout> | undefined,
+      operation: AbortController | undefined;
+    let failures = 0,
+      lastProgress = '',
+      drains = 2,
+      deadline = Date.now() + PATHFINDER_CALCULATION_AUTHORITY_MS;
+    const ticket = latestRequest.current,
+      epoch = manualReadEpoch.current;
+    const owner = () =>
+      !closed &&
+      pollState.current.active &&
+      pollState.current.projectId === projectId &&
+      pollState.current.readToken === readToken &&
+      latestRequest.current === ticket &&
+      manualReadEpoch.current === epoch &&
+      !pollState.current.pollBlocked;
     const poll = async () => {
       if (!owner() || Date.now() >= deadline) return;
-      let delay = 2000, again = false;
+      let delay = 2000,
+        again = false;
       operation = new AbortController();
       const timeout = setTimeout(() => operation?.abort(), 10000);
       try {
         const context = await fetchRecalculationContext(projectId, readToken, operation.signal);
         if (!owner()) return;
-        const progress = JSON.stringify([context.controlRevision, context.desiredGeneration, context.jobId, context.status,
-          context.completed, context.progress]);
-        const authorityLive = !!context.authority && Date.parse(context.authority.expiresAt) > Date.now();
+        const progress = JSON.stringify([
+          context.controlRevision,
+          context.desiredGeneration,
+          context.jobId,
+          context.status,
+          context.completed,
+          context.progress,
+        ]);
+        const authorityLive =
+          !!context.authority && Date.parse(context.authority.expiresAt) > Date.now();
         if (authorityLive) deadline = Math.min(deadline, Date.parse(context.authority!.expiresAt));
-        const running = context.enabled && !context.paused && authorityLive
-          && ['debouncing', 'collecting', 'queued', 'calculating', 'complete'].includes(context.status)
-          && (['debouncing', 'collecting', 'queued', 'calculating'].includes(context.status) || (context.progress?.saving ?? 0) > 0);
-        const finalDrain = !running && context.status === 'complete' && !context.paused && authorityLive && drains > 0;
+        const running =
+          context.enabled &&
+          !context.paused &&
+          authorityLive &&
+          ['debouncing', 'collecting', 'queued', 'calculating', 'complete'].includes(
+            context.status,
+          ) &&
+          (['debouncing', 'collecting', 'queued', 'calculating'].includes(context.status) ||
+            (context.progress?.saving ?? 0) > 0);
+        const finalDrain =
+          !running &&
+          context.status === 'complete' &&
+          !context.paused &&
+          authorityLive &&
+          drains > 0;
         if (context.jobId && (progress !== lastProgress || finalDrain)) {
-          const ids = pollState.current.visibleClean.map(cable => cable.id).slice(0, 100);
+          const ids = pollState.current.visibleClean.map((cable) => cable.id).slice(0, 100);
           if (ids.length) {
             const response = await fetchCableRows(projectId, ids);
             if (!owner()) return;
-            const fresh = new Map(response.cables.filter(cable => cable.projectId === projectId && ids.includes(cable.id)).map(cable => [cable.id, cable]));
-            setCables(previous => {
+            const fresh = new Map(
+              response.cables
+                .filter((cable) => cable.projectId === projectId && ids.includes(cable.id))
+                .map((cable) => [cable.id, cable]),
+            );
+            setCables((previous) => {
               if (!owner()) return previous;
-              const allowed = new Set(pollState.current.visibleClean.map(cable => cable.id));
+              const allowed = new Set(pollState.current.visibleClean.map((cable) => cable.id));
               let changed = false;
-              const next = previous.map(cable => {
+              const next = previous.map((cable) => {
                 const value = fresh.get(cable.id);
-                if (!value || !allowed.has(cable.id) || olderCableRead(cable, value) || JSON.stringify(cable) === JSON.stringify(value)) return cable;
-                changed = true; return value;
+                if (
+                  !value ||
+                  !allowed.has(cable.id) ||
+                  olderCableRead(cable, value) ||
+                  JSON.stringify(cable) === JSON.stringify(value)
+                )
+                  return cable;
+                changed = true;
+                return value;
               });
               return changed ? next : previous;
             });
           }
         }
-        failures = 0; lastProgress = progress;
+        failures = 0;
+        lastProgress = progress;
         if (running) drains = 2;
         else if (finalDrain) drains--;
         again = running || finalDrain;
       } catch (error) {
         if (!owner()) return;
-        if ([401, 403, 404].includes((error as { status?: number })?.status ?? 0)
-          || (error as { code?: string })?.code === 'INVALID_RESPONSE') return;
-        delay = Math.min(15000, 2000 * 2 ** Math.min(++failures, 3)); again = true;
-      } finally { clearTimeout(timeout); }
+        if (
+          [401, 403, 404].includes((error as { status?: number })?.status ?? 0) ||
+          (error as { code?: string })?.code === 'INVALID_RESPONSE'
+        )
+          return;
+        delay = Math.min(15000, 2000 * 2 ** Math.min(++failures, 3));
+        again = true;
+      } finally {
+        clearTimeout(timeout);
+      }
       if (again && owner() && Date.now() < deadline) timer = setTimeout(() => void poll(), delay);
     };
     void poll();
-    return () => { closed = true; operation?.abort(); if (timer) clearTimeout(timer); };
-  }, [active, projectId, projectSnapshot?.id, readToken, pollScope, visibleKey, visibleCleanKey, pollBlocked]);
+    return () => {
+      closed = true;
+      operation?.abort();
+      if (timer) clearTimeout(timer);
+    };
+  }, [
+    active,
+    projectId,
+    projectSnapshot?.id,
+    readToken,
+    pollScope,
+    visibleKey,
+    visibleCleanKey,
+    pollBlocked,
+  ]);
 
   const handleCableDraftChange = useCallback(
     (cableId: string, field: keyof CableFormState, value: string) => {
@@ -1275,7 +1408,9 @@ export const useCableListSection = ({
         error:
           err instanceof Error
             ? err
-            : { message: 'Import was not confirmed. Check the current cable list before retrying.' },
+            : {
+                message: 'Import was not confirmed. Check the current cable list before retrying.',
+              },
       }));
       showToast(excelImportErrorToast(err, file.name));
     } finally {
@@ -1401,6 +1536,7 @@ export const useCableListSection = ({
     cablesExporting: isExporting,
     cablesGettingTemplate: isGettingTemplate,
     pendingCableId,
+    grid,
     pagedCables,
     totalCablePages: totalPages,
     cablesPage: page,

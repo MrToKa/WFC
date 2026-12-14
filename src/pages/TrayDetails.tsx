@@ -750,6 +750,8 @@ export const TrayDetails = () => {
 
   const navigate = useNavigate();
   const [params] = useSearchParams();
+  const reportButton = useRef<HTMLButtonElement>(null);
+  const reportTarget = useRef<string | undefined>(undefined);
   const previewId = params.get('previewVariable');
   const { projectId, trayId } = useParams<{ projectId: string; trayId: string }>();
   const { user, token } = useAuth();
@@ -2423,6 +2425,13 @@ export const TrayDetails = () => {
     return {
       project,
       trays: reportTrays ?? [],
+      drawing: drawingResponse ? {
+        snapshot: drawingResponse.snapshot,
+        summary: drawingResponse.layout.summary,
+        useTrefoilClamps,
+        trefoilClampSpacingMm,
+        clamps: trefoilClampCalculation
+      } : undefined,
       tray,
       trayCables,
       projectCableTypes,
@@ -2466,6 +2475,7 @@ export const TrayDetails = () => {
     project,
     tray,
     reportTrays,
+    drawingResponse, useTrefoilClamps, trefoilClampSpacingMm, trefoilClampCalculation,
     trayCables,
     projectCableTypes,
     projectCables,
@@ -2508,6 +2518,20 @@ export const TrayDetails = () => {
   const reportSourceIdentity = JSON.stringify([drawingContext, drawingResponse?.snapshot, trayReportBaseContext, chartLoadCurvePoints,
     chartEvaluation, chartVerticalLines, chartHorizontalLines, chartSummary, isEditing, localDrawingDraft, bundleSaving, groundingPreferenceSaving, trefoilClampSettingsSaving]);
   const latestReportSourceIdentity = useRef(reportSourceIdentity); latestReportSourceIdentity.current = reportSourceIdentity;
+  useEffect(() => {
+    if (
+      params.get('section') === 'report' &&
+      trayId &&
+      tray?.id === trayId &&
+      drawingResponse &&
+      reportButton.current &&
+      reportTarget.current !== trayId
+    ) {
+      reportTarget.current = trayId;
+      reportButton.current.scrollIntoView?.({ block: 'center' });
+      reportButton.current.focus();
+    }
+  }, [params, trayId, tray, drawingResponse]);
   const canGenerateReport = Boolean(canEdit && token && trayReportBaseContext && drawingResponse && drawingResponse.snapshot.state !== 'blocked' && !localDrawingDraft && !isEditing && !drawingSaveUnknown && !drawingSaveError && !drawingExportUnknown && !bundleSaving && !groundingPreferenceSaving && !trefoilClampSettingsSaving && !isGeneratingReport && JSON.stringify(formValues) === JSON.stringify({ ...toTrayFormState(tray!), weightKgPerM: formatWeightValue(selectedMaterialTray?.weightKgPerM) }) && includeGroundingCable === tray?.includeGroundingCable && selectedGroundingCableTypeId === tray?.groundingCableTypeId);
 
   const handleGenerateReport = useCallback(async () => {
@@ -3379,6 +3403,7 @@ export const TrayDetails = () => {
         {canEdit ? (
           <Button
             appearance="primary"
+            ref={reportButton}
             onClick={() => void handleGenerateReport()}
             disabled={!canGenerateReport || isGeneratingReport}
           >

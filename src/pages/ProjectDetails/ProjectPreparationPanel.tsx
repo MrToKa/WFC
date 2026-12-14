@@ -9,13 +9,13 @@ import { formatPreparationDiagnostics } from './preparationDiagnostics';
 import { useToast } from '@/context/ToastContext';
 
 export type EnsureCalculationNetwork = ReturnType<typeof useProjectPreparation>['ensureForCalculation'];
-type Props = { pf: ReturnType<typeof usePathFinder>; active: boolean; onBusyChange?: (busy: boolean) => void;
+type Props = { focus?:{name?:string;trayId?:string};pf: ReturnType<typeof usePathFinder>; active: boolean; onBusyChange?: (busy: boolean) => void;
   onNetworkReady?: (key: string) => void; calculationNetworkRef?: Ref<EnsureCalculationNetwork> };
 const searchText = (text: string) => text.normalize('NFC').trim().replace(/\s+/gu, ' ').toLowerCase().replace(/^\/+/, '');
 const sameModel = (left: { modelVersionId: string | null; contentFingerprint: string | null; selectionRevision: string | null }, right: PreparationScope) =>
   left.modelVersionId === right.modelVersionId && left.contentFingerprint === right.contentFingerprint && left.selectionRevision === right.selectionRevision;
 
-export function ProjectPreparationPanel({ pf, active, onBusyChange, onNetworkReady, calculationNetworkRef }: Props) {
+export function ProjectPreparationPanel({ focus,pf, active, onBusyChange, onNetworkReady, calculationNetworkRef }: Props) {
   const state = useProjectPreparation(pf, active);
   useImperativeHandle(calculationNetworkRef, () => state.ensureForCalculation, [state.ensureForCalculation]);
   const { showToast } = useToast();
@@ -84,7 +84,7 @@ export function ProjectPreparationPanel({ pf, active, onBusyChange, onNetworkRea
     }
     return () => abort.abort();
   }, [permissionOwner, state.enabled, active, state.context, pf.preparationAccess, permissions]);
-  if (!state.enabled) return <Body1>Current administrator project access is required.</Body1>;
+
   const discovery = context && state.discovery && sameModel(state.discovery, context.scope) ? state.discovery : null;
   const plan = context && state.session?.plan.projectId === context.projectId && sameModel(state.session.plan, context.scope) ? state.session.plan : null;
   const saved = Boolean(state.networkReady && modelCurrent && pf.viewerPhase === 'ready'
@@ -187,6 +187,22 @@ export function ProjectPreparationPanel({ pf, active, onBusyChange, onNetworkRea
       }
     }
   };
+  const requested = useRef<Props['focus']>(undefined);
+  useEffect(() => {
+    if (!state.enabled || !active || !focus?.name || requested.current === focus) return;
+    if (!context || disabled || working || !modelCurrent || state.loading || displayPending) return;
+    const name = searchText(focus.name);
+    const matches = context.trays.filter((t) =>
+      focus.trayId
+        ? t.projectTrayId === focus.trayId
+        : [t.rawName, t.routeName].some((n) => searchText(n) === name),
+    );
+    requested.current = focus;
+    setQuery(focus.name);
+    if (matches.length === 1) void show(matches[0].projectTrayId);
+    else showToast({ intent: 'warning', title: 'Select a unique project tray to display.' });
+  });
+  if (!state.enabled) return <Body1>Current administrator project access is required.</Body1>;
   const hide = async (trayId: string) => {
     if (!context || disabled || reading || !modelCurrent || pending.current || pendingDisplay.current
       || currentDisplay?.trayId !== trayId || !['shown', 'failed', 'hide-failed'].includes(currentDisplay.status)) return;

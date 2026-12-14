@@ -693,6 +693,15 @@ describe('project tray inspection', () => {
     expect(show).toBeDisabled(); expect(within(card).getByText(/No model objects for this tray/)).toBeVisible();
     fireEvent.click(show); expect(showTray).not.toHaveBeenCalled(); expect(state.assignTray).not.toHaveBeenCalled();
   });
+  it('displays the tray selected in the grid once without changing assignments', async () => {
+    const { state, pf, tray, showTray } = setup();
+    const focus = { trayId: tray.projectTrayId, name: tray.rawName };
+    const view = render(<ProjectPreparationPanel pf={pf} active focus={focus} />);
+    await waitFor(() => expect(showTray).toHaveBeenCalledTimes(1));
+    view.rerender(<ProjectPreparationPanel pf={pf} active focus={focus} />);
+    expect(showTray).toHaveBeenCalledTimes(1);
+    expect(state.assignTray).not.toHaveBeenCalled();
+  });
   it.each(['refused', 'error'] as const)('reports a %s display without claiming success or changing assignments', async outcome => {
     const { state, pf, tray, showTray } = setup();
     if (outcome === 'refused') showTray.mockResolvedValueOnce(false); else showTray.mockRejectedValueOnce(new Error('Viewer failure'));

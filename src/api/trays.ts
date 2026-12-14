@@ -31,12 +31,41 @@ export async function measureCapturedTrayAutoLength(token: string, context: Tray
   return parsed.data.autoLength;
 }
 
-export async function fetchTrays(projectId: string, options: { drawingMetrics?: true; token?: string } = {}): Promise<{ trays: Tray[]; freeSpaceByTrayId?: Record<string, number | null> }> {
-  const response = await request<{ trays: Tray[]; freeSpaceByTrayId?: Record<string, number | null> }>(`/api/projects/${projectId}/trays${options.drawingMetrics ? '?drawingMetrics=1' : ''}`, { token: options.token });
+export type TrayMeasurements = Record<
+  string,
+  { occupiedWidthMm: number; freeWidthMm: number } | null
+>;
+export async function fetchTrays(
+  projectId: string,
+  options: { drawingMetrics?: true; token?: string } = {},
+): Promise<{
+  trays: Tray[];
+  measurements?: TrayMeasurements;
+  drawingRevision?: string;
+  inputHashes?: Record<string, string>;
+  freeSpaceByTrayId?: Record<string, number | null>;
+}> {
+  const response = await request<{
+    trays: Tray[];
+    freeSpaceByTrayId?: Record<string, number | null>;
+  }>(`/api/projects/${projectId}/trays${options.drawingMetrics ? '?drawingMetrics=1' : ''}`, {
+    token: options.token,
+  });
   if (options.drawingMetrics) {
     const parsed = projectDrawingMetricsSchema.safeParse(response);
-    if (!parsed.success || parsed.data.project.id !== projectId) throw new ApiError(502, 'Shared drawing metrics are unavailable. Refresh the trays.');
-    return { trays: parsed.data.trays as unknown as Tray[], freeSpaceByTrayId: parsed.data.freeSpaceByTrayId };
+    if (!parsed.success || parsed.data.project.id !== projectId)
+      throw new ApiError(502, 'Shared drawing metrics are unavailable. Refresh the trays.');
+    return {
+      trays: parsed.data.trays as unknown as Tray[],
+      freeSpaceByTrayId: parsed.data.freeSpaceByTrayId,
+      drawingRevision: parsed.data.revisions.drawingInputRevision,
+      inputHashes: Object.fromEntries(
+        parsed.data.provenance.map((item) => [item.trayId, item.inputSha256]),
+      ),
+      measurements: Object.fromEntries(
+        parsed.data.provenance.map((item) => [item.trayId, item.widths ?? null]),
+      ),
+    };
   }
   return response;
 }

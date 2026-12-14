@@ -441,6 +441,29 @@ describe('admin PathFinder interface', { timeout: 60_000 }, () => {
     expect(list.queryByRole('button', { name: /=CABLE-1From:/ })).toBeNull(); expect(list.getByRole('button', { name: /=CABLE-2From:/ })).toBeVisible();
     expect(pf.calculate).not.toHaveBeenCalled(); expect(saveEndpointBinding).not.toHaveBeenCalled();
   });
+  it('opens the selected list cable once without calculating a new route', () => {
+    const view = mount();
+    const workspace = workspaceCapture.render.mock.calls.at(-1)?.[0] as PathFinderCableWorkspaceProps;
+    const openProjectCable = vi.fn(() => true);
+    (workspace.workspaceRef as { current: PathFinderCableWorkspaceHandle | null }).current = {
+      openProjectCable,
+    };
+    const focus = { cableId: pf.data.cables[0].id };
+    const panel = (
+      <PathFinderTab
+        projectId={projectId}
+        loadedProjectId={projectId}
+        token="isolated-test-token"
+        accountId={accountId}
+        isAdmin
+        focus={focus}
+      />
+    );
+    view.rerender(panel);
+    view.rerender(panel);
+    expect(openProjectCable).toHaveBeenCalledExactlyOnceWith(pf.data.cables[0]);
+    expect(pf.calculate).not.toHaveBeenCalled();
+  });
   it('opens the routing workspace from the advanced project cable list', async () => {
     mount();
     const workspace = workspaceCapture.render.mock.calls.at(-1)?.[0] as PathFinderCableWorkspaceProps;

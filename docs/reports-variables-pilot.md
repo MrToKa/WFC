@@ -9,10 +9,18 @@ The pilot starts from main at b3fa77b290224cb9f793b395b8d3dacff8d5a4bb. Deploy t
 - Project settings contains calculation inputs, routing policies and report template assignments. Existing links to the old Variables API tab route authorized users directly to the catalog.
 - A report uses the current catalog and drawing snapshot. If either changes before finalization, refresh and generate a new report. Completed retries keep their original receipts.
 
+## Stage 2 · Cable list and Trays
+
+- Click a row or press Enter to inspect it. Escape closes the preview. Use Table layout to change density, widths and order. The existing Cable list Columns command still controls which fields are visible. Hold Shift while sorting to add a column.
+- Layout preferences are local to the account and browser. The current tab remembers the search, filters, sort, page, scroll and selection per project. Cable Excel export uses the text search and visible columns. Tray Excel export covers the project. Quick filters only change the on-screen list.
+- Compare trays uses saved measurements. A negative free width may reflect a geometric overlap even when bottom-row occupancy fits. The reserve reduction already includes the deficit. Keep the mechanical load assessment separate.
+- Resolver revision 2 adds 23 fields for a total of 94 tray fields. Startup publishes the updated system definitions with the existing overrides. Check for name conflicts with custom aliases before upgrading. An older revision of the pilot API cannot restart against the newer catalog.
+- Inspect a tray and verify the snapshot revision, cross-section, load and clamp counts. Change a drawing in another session and check that stale list data cannot authorize a report. Export report opens the full view for final confirmation.
+
 ## Before rollout
 
 1. Back up the database, project files, templates and deployed images together. Restore into an isolated test stack with separate storage, ports and credentials. Do not mount production volumes into this stack.
-2. Start the pilot API against the restored database. Initialization creates the catalog tables and seeds 104 system definitions with 31 legacy aliases. The application stores no project IDs in global definitions. The first publication remains available in History.
+2. Start the pilot API against the restored database. Initialization creates the catalog tables and seeds 127 system definitions with 31 legacy aliases. The application stores no project IDs in global definitions. The first publication remains available in History.
 3. On each workstation and browser origin with old settings, use New draft → Import browser settings → Back up local settings. The backup includes only the two report-specific key prefixes. Keep it private. The server cannot discover settings on other devices.
 4. Inspect each legacy source. Review custom text for project-specific or confidential content. Set a distinct display name and global value. Do not promote a project-specific literal. Resolve conflicts before saving. Local values do not override the published catalog. Use Inspect a backup from another browser to review a JSON file without replacing current settings.
 5. Check the actual assigned project templates, including headers and footers. Template check supports local DOCX files without uploading them. Table and image markers must occupy a standalone paragraph in the document body. Unknown markers and missing required images prevent export. Optional missing values retain *****. Document number, type, part and revision are requested only when referenced.

@@ -177,7 +177,7 @@ export async function readProjectDrawingFreeSpace(c: PoolClient, projectId: stri
   const ids = (await c.query<{ id: string }>('SELECT id FROM trays WHERE project_id=$1 ORDER BY name,id LIMIT 2001', [projectId])).rows;
   if (ids.length > 2000) return fail('DRAWING_EXPORT_TRAY_LIMIT', 413, 'Export at most 2000 trays in one request.');
   const deadline = Date.now() + 30000, freeSpaceByTrayId: Record<string, number | null> = {};
-  const provenance: Array<{ trayId: string; layoutSha256: string; inputSha256: string; state: string }> = [];
+  const provenance: Array<{ trayId: string; layoutSha256: string; inputSha256: string; state: string; widths: { occupiedWidthMm: number; freeWidthMm: number } | null }> = [];
   const trays = [];
   const sourceCache: DrawingSourceCache = new Map();
   let project: TrayDrawingResponse['data']['project'] | undefined, commands = 0, memberships = 0;
@@ -195,8 +195,10 @@ export async function readProjectDrawingFreeSpace(c: PoolClient, projectId: stri
     if (commands > 2_000_000 || memberships > 500_000) return fail('DRAWING_EXPORT_CAPACITY_LIMIT', 413);
     // Retain the existing Type A/MV free-space exclusion from the XLSX summary.
     const excluded = data.tray.purpose?.trim().toLowerCase() === 'type a (pink color) for mv cables';
-    freeSpaceByTrayId[row.id] = excluded ? null : measureTrayDrawingFreeSpace(data, layout, blocked)?.freeWidthPercent ?? null;
-    provenance.push({ trayId: row.id, layoutSha256: drawingDigest(layout), inputSha256: drawingDigest(drawingInputHashInput(data, drawingDigest(captured.sources))), state: blocked ? 'blocked' : 'ready' });
+    const measured = excluded ? null : measureTrayDrawingFreeSpace(data, layout, blocked);
+    freeSpaceByTrayId[row.id] = measured?.freeWidthPercent ?? null;
+    const widths = measured ? { occupiedWidthMm: measured.occupiedWidthMm, freeWidthMm: measured.freeWidthMm } : null;
+    provenance.push({ trayId: row.id, widths, layoutSha256: drawingDigest(layout), inputSha256: drawingDigest(drawingInputHashInput(data, drawingDigest(captured.sources))), state: blocked ? 'blocked' : 'ready' });
   }
   if (!project) { const p = await ensureProjectExists(projectId, c); if (!p) return fail('PROJECT_NOT_FOUND', 404); project = drawingProjectSchema.parse(mapProjectRow(p)); }
   return { project, trays, freeSpaceByTrayId, provenance, revisions: { catalogRevision: state.catalogRevision, drawingPolicyRevision: state.drawingPolicyRevision, drawingInputRevision: state.drawingInputRevision }, layoutAlgorithmVersion: TRAY_DRAWING_ALGORITHM };

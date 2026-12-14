@@ -132,8 +132,20 @@ try {
   assert.equal(
     (await pool.query('SELECT count(*)::int AS n FROM variable_tokens WHERE version_id=1')).rows[0]
       .n,
-    135,
+    158,
   );
+  // Simulate an existing installation with a published custom constant.
+  await pool.query(
+    'UPDATE variable_catalog_versions SET resolver_revision = 1, changes = $1 WHERE active',
+    [JSON.stringify(changes)],
+  );
+  await initializeReportCatalog(pool);
+  const upgraded = await call('');
+  assert.equal(upgraded.resolverRevision, 2);
+  assert.equal(upgraded.base, restored.version);
+  assert.deepEqual(upgraded.changes, changes);
+  await initializeReportCatalog(pool);
+  assert.equal((await call('')).version, upgraded.version);
   console.log(
     'Passed catalog schema, authorization, conflicts, concurrent publish, history and restore.',
   );

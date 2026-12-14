@@ -136,6 +136,7 @@ export const ProjectDetails = () => {
 
   const {
     cables,
+    grid: cableGrid,
     pagedCables,
     totalCablePages,
     cablesPage,
@@ -178,6 +179,8 @@ export const ProjectDetails = () => {
     setFilterCriteria: setCableFilterCriteria,
     cableDialog,
   } = useCableListSection({
+    accountId: user?.id,
+    gridProjectId: projectId,
     active: selectedTab === 'cable-list',
     projectId: cableProjectId,
     project,
@@ -255,6 +258,11 @@ export const ProjectDetails = () => {
 
   const {
     trays,
+    grid: trayGrid,
+    capacities,
+    drawingRevision,
+    inputHashes,
+    openEditTrayDialog,
     pagedTrays,
     totalTrayPages,
     traysPage,
@@ -264,7 +272,6 @@ export const ProjectDetails = () => {
     traysError,
     trayMetricsLoading,
     trayMetricsError,
-    freeSpaceByTrayId: serverTrayFreeSpaceById,
     traysImporting,
     traysExporting,
     traysGettingTemplate,
@@ -285,6 +292,9 @@ export const ProjectDetails = () => {
     handleGetTraysTemplate,
     trayDialog,
   } = useTraysSection({
+    accountId: user?.id,
+    gridProjectId: projectId,
+    targets: project?.cableLayout,
     projectId: tableProjectId,
     project,
     token: canEdit && tableProjectId ? token : null,
@@ -534,9 +544,20 @@ export const ProjectDetails = () => {
     reloadProject,
   });
 
-  const minFreeSpacePercent = project?.cableLayout?.minFreeSpacePercent ?? null;
-  const maxFreeSpacePercent = project?.cableLayout?.maxFreeSpacePercent ?? null;
-  const trayFreeSpaceById = serverTrayFreeSpaceById;
+  const [focus, setFocus] = useState<{
+    scope: string;
+    cableId?: string;
+    trayId?: string;
+    name?: string;
+  }>();
+  const openModel = (target: { cableId?: string; trayId?: string; name?: string }) => {
+    if (!user?.isAdmin) return;
+    setFocus({ scope: controlScope, ...target });
+    setSearchParams({ tab: 'pathfinder' });
+  };
+  useEffect(() => {
+    if (selectedTab !== 'pathfinder') setFocus(undefined);
+  }, [selectedTab]);
   const handleTabSelect = useCallback(
     (_event: unknown, data: { value: TabValue }) => {
       const requested = data.value as ProjectDetailsTab;
@@ -826,7 +847,8 @@ export const ProjectDetails = () => {
             cables={cables} cableError={cablesError} cablesLoading={cablesLoading} /> : undefined} projectId={projectId ?? null} loadedProjectId={project.id} token={token} canDrawTrays={canEdit} onTraysChanged={() => reloadTrays({ showSpinner: false })} />
       ) : null}
       {modelTab === 'pathfinder' && user?.isAdmin ? (
-        <PathFinderTab obstacleRequest={obstacleRequest} controlsVisible={selectedTab === 'pathfinder'} key={projectId}
+        <PathFinderTab focus={selectedTab === "pathfinder" && focus?.scope === controlScope ? focus : undefined}
+          obstacleRequest={obstacleRequest} controlsVisible={selectedTab === 'pathfinder'} key={projectId}
           projectId={projectId ?? null} loadedProjectId={project.id} token={token} isAdmin={Boolean(user.isAdmin)} accountId={user.id}
           secondaryTriggerDistance={project.secondaryTriggerDistance} onSaveSecondaryTriggerDistance={saveSecondaryTriggerDistance}
           onRefreshProject={() => reloadProject({ showSpinner: false })} />
@@ -955,7 +977,16 @@ export const ProjectDetails = () => {
           metricsError={trayMetricsError}
           items={pagedTrays}
           pendingId={pendingTrayId}
-          freeSpaceByTrayId={trayFreeSpaceById}
+          key={user?.id}
+          grid={trayGrid}
+          capacities={capacities}
+          revision={drawingRevision}
+          inputHashes={inputHashes}
+          all={trays}
+          onEdit={openEditTrayDialog}
+          canExportHistory={canExportHistory}
+          onShow={user?.isAdmin ? tray => openModel({ trayId: tray.id, name: tray.name }) : undefined}
+          onReport={tray => navigate('/projects/' + project.id + '/trays/' + tray.id + '?section=report')}
           onDetails={openTrayDetails}
           onDelete={(tray) => void handleDeleteTray(tray)}
           formatNumeric={formatNumeric}
@@ -965,8 +996,6 @@ export const ProjectDetails = () => {
           onPreviousPage={handleTraysPreviousPage}
           onNextPage={handleTraysNextPage}
           onPageSelect={handleTraysPageSelect}
-          minFreeSpacePercent={minFreeSpacePercent}
-          maxFreeSpacePercent={maxFreeSpacePercent}
         />
       ) : null}
 
@@ -1000,6 +1029,9 @@ export const ProjectDetails = () => {
 
       {selectedTab === 'cable-list' ? (
         <CableListTab
+          grid={cableGrid}
+          onPathFinder={user?.isAdmin ? c => openModel({ cableId: c.id }) : undefined}
+          onShowTray={user?.isAdmin ? name => openModel({ name }) : undefined}
           key={user?.id}
           changeLog={<>
             {assistant}

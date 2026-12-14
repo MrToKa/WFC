@@ -1,3 +1,5 @@
+import type { TrayDrawingResponse } from '@/api/trayDrawing';
+import type { TrefoilClampWeight } from './trefoilClamps';
 import JSZip from 'jszip';
 
 import type { Project, Tray, Cable, ProjectFile, CableType } from '@/api/client';
@@ -80,6 +82,16 @@ export const resolveTrayReportImageFallbacks = (
 };
 
 export type TrayPlaceholderContext = {
+  drawing?: {
+    snapshot: Pick<
+      TrayDrawingResponse['snapshot'],
+      'state' | 'drawingInputRevision' | 'layoutAlgorithmVersion' | 'diagnostics'
+    >;
+    summary: TrayDrawingResponse['layout']['summary'];
+    useTrefoilClamps: boolean;
+    trefoilClampSpacingMm: number;
+    clamps: TrefoilClampWeight;
+  };
   project: Project;
   trays: Tray[];
   tray: Tray;
@@ -308,7 +320,8 @@ export const buildTrayPlaceholderValues = (
     !Number.isNaN(trayOccupiedWidthMm) &&
     trayFreeSpacePercent !== null &&
     !Number.isNaN(trayFreeSpacePercent) &&
-    (context.freeWidthMm == null || Math.abs(trayWidthSourceMm - trayOccupiedWidthMm - context.freeWidthMm) < 1e-6)
+    (context.freeWidthMm == null ||
+      Math.abs(trayWidthSourceMm - trayOccupiedWidthMm - context.freeWidthMm) < 1e-6)
       ? `((${numberFormatter.format(trayWidthSourceMm)} - ${numberFormatter.format(
           trayOccupiedWidthMm,
         )}) / ${numberFormatter.format(trayWidthSourceMm)}) * 100 = ${percentageFormatter.format(
@@ -420,31 +433,67 @@ export const buildTrayPlaceholderValues = (
       : null;
 
   // Detail section
-  addValue('details:connection-gap', formatNumberWithUnit(numberFormatter, project.connectionGap, 'm'));
-  addValue('details:end-connection-length', formatNumberWithUnit(numberFormatter, project.endConnectionLength, 'm'));
-  addValue('details:additional-bending-percent', formatPercent(percentageFormatter, project.additionalBendingPercent));
-  addValue('details:secondary-trigger-distance', formatNumberWithUnit(numberFormatter, project.secondaryTriggerDistance, 'm'));
+  addValue(
+    'details:connection-gap',
+    formatNumberWithUnit(numberFormatter, project.connectionGap, 'm'),
+  );
+  addValue(
+    'details:end-connection-length',
+    formatNumberWithUnit(numberFormatter, project.endConnectionLength, 'm'),
+  );
+  addValue(
+    'details:additional-bending-percent',
+    formatPercent(percentageFormatter, project.additionalBendingPercent),
+  );
+  addValue(
+    'details:secondary-trigger-distance',
+    formatNumberWithUnit(numberFormatter, project.secondaryTriggerDistance, 'm'),
+  );
   addValue('table:cable-report:main', context.mtoSummary);
   const free = context.freeWidthMm ?? null;
   const width = trayWidthSourceMm !== null && trayWidthSourceMm > 0 ? trayWidthSourceMm : null;
-  const target = width !== null && minFreeSpacePercent !== null ? width * (1 - minFreeSpacePercent / 100) : null;
-  const numeric = (id: string, value: number | null) => addValue('tray-details:' + id, formatNumber(numberFormatter, value));
-  numeric('cable-count', new Set(trayCables.map(cable => cable.id ?? cable.cableId)).size);
+  const target =
+    width !== null && minFreeSpacePercent !== null ? width * (1 - minFreeSpacePercent / 100) : null;
+  const numeric = (id: string, value: number | null) =>
+    addValue('tray-details:' + id, formatNumber(numberFormatter, value));
+  numeric('cable-count', new Set(trayCables.map((cable) => cable.id ?? cable.cableId)).size);
   numeric('free-width', free);
   numeric('width-deficit', free === null ? null : Math.max(0, -free));
-  numeric('width-used', width === null || trayOccupiedWidthMm === null ? null : 100 * trayOccupiedWidthMm / width);
+  numeric(
+    'width-used',
+    width === null || trayOccupiedWidthMm === null ? null : (100 * trayOccupiedWidthMm) / width,
+  );
   numeric('target-maximum-occupied-width', target);
-  numeric('required-width-reduction', target === null || trayOccupiedWidthMm === null ? null : Math.max(0, trayOccupiedWidthMm - target));
+  numeric(
+    'required-width-reduction',
+    target === null || trayOccupiedWidthMm === null
+      ? null
+      : Math.max(0, trayOccupiedWidthMm - target),
+  );
   numeric('tray-length-in-metres', tray.lengthMm === null ? null : tray.lengthMm / 1000);
   numeric('useful-tray-height', usefulTrayHeightMm);
   numeric('support-count', supportsCount);
   addValue('tray-details:length-source', tray.lengthSource);
-  addValue('tray-details:grounding-weight-per-metre', includeGroundingCable ? formatNumber(numberFormatter, context.groundingCableWeightKgPerM) : 'Not applicable');
-  addValue('tray-details:width-status', width === null || free === null || trayFreeSpacePercent === null
-    ? 'MISSING_DATA' : free < 0 ? 'DEFICIT'
-    : minFreeSpacePercent !== null && trayFreeSpacePercent < minFreeSpacePercent ? 'BELOW_MINIMUM'
-    : maxFreeSpacePercent !== null && trayFreeSpacePercent > maxFreeSpacePercent ? 'ABOVE_MAXIMUM'
-    : minFreeSpacePercent === null && maxFreeSpacePercent === null ? 'NO_TARGET' : 'OK');
+  addValue(
+    'tray-details:grounding-weight-per-metre',
+    includeGroundingCable
+      ? formatNumber(numberFormatter, context.groundingCableWeightKgPerM)
+      : 'Not applicable',
+  );
+  addValue(
+    'tray-details:width-status',
+    width === null || free === null || trayFreeSpacePercent === null
+      ? 'MISSING_DATA'
+      : free < 0
+        ? 'DEFICIT'
+        : minFreeSpacePercent !== null && trayFreeSpacePercent < minFreeSpacePercent
+          ? 'BELOW_MINIMUM'
+          : maxFreeSpacePercent !== null && trayFreeSpacePercent > maxFreeSpacePercent
+            ? 'ABOVE_MAXIMUM'
+            : minFreeSpacePercent === null && maxFreeSpacePercent === null
+              ? 'NO_TARGET'
+              : 'OK',
+  );
   addValue('details:project-number', fallbackText(project.projectNumber));
   addValue('details:project-name', fallbackText(project.name));
   addValue('details:customer', fallbackText(project.customer));
@@ -748,6 +797,79 @@ export const buildTrayPlaceholderValues = (
     totalWeightFormula ?? formatNumber(numberFormatter, totalWeightKg),
   );
 
+  // Resolve the accepted measurement and frozen layout used by both preview and DOCX.
+  const { drawing } = context;
+  const snapshot = drawing?.snapshot;
+  const summary = snapshot?.state === 'blocked' ? null : drawing?.summary;
+  const clamps = summary && drawing?.useTrefoilClamps ? drawing.clamps : null;
+  const accepted =
+    tray.lengthSource === 'auto' && tray.lengthCalculation?.lengthMm === tray.lengthMm
+      ? tray.lengthCalculation
+      : null;
+  const missing = MISSING_VALUE_PLACEHOLDER;
+  const quantity = (v: number | null | undefined) => formatNumber(numberFormatter, v);
+  addValue(
+    'tray-details:occupied-width-with-spacing',
+    quantity(summary?.occupiedWidthWithBundleSpacingMm),
+  );
+  addValue(
+    'tray-details:occupied-width-without-spacing',
+    quantity(summary?.occupiedWidthWithoutBundleSpacingMm),
+  );
+  addValue(
+    'tray-details:bundle-spacing-contribution',
+    quantity(summary?.bundleSpacingContributionMm),
+  );
+  addValue('tray-details:central-free-gap', quantity(summary?.centralFreeGapMm));
+  addValue('tray-details:left-occupied-width', quantity(summary?.leftOccupiedWidthMm));
+  addValue('tray-details:right-occupied-width', quantity(summary?.rightOccupiedWidthMm));
+  addValue('tray-details:layout-overflow', quantity(summary?.overflowMm));
+  addValue('tray-details:bottom-row-segments', quantity(summary?.segmentCount));
+  addValue(
+    'tray-details:trefoil-clamps-enabled',
+    drawing ? formatBoolean(drawing.useTrefoilClamps) : missing,
+  );
+  addValue(
+    'tray-details:trefoil-clamp-spacing',
+    quantity(drawing?.useTrefoilClamps ? drawing.trefoilClampSpacingMm : null),
+  );
+  addValue('tray-details:trefoil-groups', quantity(clamps?.groupCount));
+  addValue('tray-details:trefoil-clamp-count', quantity(clamps?.totalCount));
+  addValue('tray-details:trefoil-clamp-weight', quantity(clamps?.totalWeightKg));
+  addValue('tray-details:trefoil-clamp-weight-per-metre', quantity(clamps?.weightPerMeterKg));
+  addValue(
+    'tray-details:trefoil-clamps-table',
+    clamps ? formatRowCount(numberFormatter, clamps.rows.length) : missing,
+  );
+  addValue(
+    'tray-details:length-calculated-at',
+    accepted ? formatDateTime(dateTimeFormatter, accepted.calculatedAt) : missing,
+  );
+  addValue('tray-details:length-element-count', quantity(accepted?.elementCount));
+  addValue(
+    'tray-details:length-origin',
+    accepted ? ('source' in accepted ? accepted.source : 'published-geometry') : missing,
+  );
+  addValue('tray-details:drawing-revision', snapshot?.drawingInputRevision ?? missing);
+  addValue('tray-details:drawing-state', snapshot?.state ?? missing);
+  addValue('tray-details:layout-version', snapshot?.layoutAlgorithmVersion ?? missing);
+  addValue(
+    'tray-details:drawing-diagnostics',
+    snapshot
+      ? snapshot.diagnostics.map((item) => item.code + ' - ' + item.message).join('\n') || 'None'
+      : missing,
+  );
+  addValue('tray-details:limit-span', quantity(chartEvaluation.limitHighlight?.span));
+  if (clamps?.rows.length)
+    tablesById['tray-details:trefoil-clamps-table'] = {
+      headers: ['Model', 'Groups', 'Clamps', 'Weight [kg]'],
+      rows: clamps.rows.map((row) => [
+        row.clamp.model,
+        quantity(row.groupCount),
+        quantity(row.totalCount),
+        quantity(row.totalWeightKg),
+      ]),
+    };
   // Cables listing
   addValue(
     'tray-details:cables-table',

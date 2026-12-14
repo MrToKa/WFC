@@ -1,4 +1,8 @@
-﻿import type { ChangeEvent, ReactNode, RefObject } from 'react';
+import { EngineeringGrid, GridTools, useGridLayout } from './EngineeringGrid';
+import { type GridView, type TrayCapacity, trayFilters } from './engineeringView';
+import { TrayInspector, CapacityStatus } from './TrayInspector';
+import { useAuth } from '@/context/AuthContext';
+import type { ChangeEvent, ReactNode, RefObject } from 'react';
 import { useMemo } from 'react';
 
 import {
@@ -9,7 +13,7 @@ import {
   Input,
   Option,
   Spinner,
-  mergeClasses
+  mergeClasses,
 } from '@fluentui/react-components';
 
 import type { Tray } from '@/api/client';
@@ -18,7 +22,30 @@ import { TablePagination } from './TablePagination';
 
 import type { ProjectDetailsStyles } from '../ProjectDetails.styles';
 
+const trayColumns = Object.entries({
+  name: 'Name',
+  type: 'Type',
+  purpose: 'Purpose',
+  widthMm: 'Width [mm]',
+  heightMm: 'Height [mm]',
+  lengthMm: 'Length [mm]',
+  occupied: 'Occupied [mm]',
+  free: 'Free [mm]',
+  percent: 'Free [%]',
+  status: 'Status',
+  actions: 'Actions',
+}).map(([id, label]) => ({ id, label }));
+
 type TraysTabProps = {
+  grid: GridView;
+  all: Tray[];
+  capacities: Record<string, TrayCapacity>;
+  revision?: string;
+  inputHashes: Record<string, string>;
+  onShow?: (tray: Tray) => void;
+  onReport?: (tray: Tray) => void;
+  onEdit?: (tray: Tray) => void;
+  canExportHistory: boolean;
   changeLog?: ReactNode;
   styles: ProjectDetailsStyles;
   isAdmin: boolean;
@@ -44,9 +71,6 @@ type TraysTabProps = {
   metricsError?: string | null;
   items: Tray[];
   pendingId: string | null;
-  freeSpaceByTrayId: Record<string, number | null>;
-  minFreeSpacePercent: number | null;
-  maxFreeSpacePercent: number | null;
   onDetails: (tray: Tray) => void;
   onDelete: (tray: Tray) => void;
   formatNumeric: (value: number | null) => string;
@@ -59,6 +83,15 @@ type TraysTabProps = {
 };
 
 export const TraysTab = ({
+  grid,
+  all,
+  capacities,
+  revision,
+  inputHashes,
+  onShow,
+  onReport,
+  onEdit,
+  canExportHistory,
   changeLog,
   styles,
   isAdmin,
@@ -84,9 +117,6 @@ export const TraysTab = ({
   metricsError = null,
   items,
   pendingId,
-  freeSpaceByTrayId,
-  minFreeSpacePercent,
-  maxFreeSpacePercent,
   onDetails,
   onDelete,
   formatNumeric,
@@ -95,252 +125,224 @@ export const TraysTab = ({
   totalPages,
   onPreviousPage,
   onNextPage,
-  onPageSelect
+  onPageSelect,
 }: TraysTabProps) => {
-  const selectedCriteria = useMemo<string[]>(
-    () => [searchCriteria],
-    [searchCriteria]
-  );
+  const { user, token } = useAuth();
+  const layout = useGridLayout(user?.id ? '2jcp.layout.trays.' + user.id : '', trayColumns, true);
+  const selectedCriteria = useMemo<string[]>(() => [searchCriteria], [searchCriteria]);
 
   const freeSpaceFormatter = useMemo(
     () =>
       new Intl.NumberFormat(undefined, {
         minimumFractionDigits: 2,
-        maximumFractionDigits: 2
+        maximumFractionDigits: 2,
       }),
-    []
+    [],
   );
 
   return (
-  <div className={styles.tabPanel} role="tabpanel" aria-label="Trays">
-    <div className={styles.actionsRow}>
-      <Button onClick={onRefresh} disabled={isRefreshing}>
-        {isRefreshing ? 'Refreshing...' : 'Refresh'}
-      </Button>
-      {isAdmin ? (
-        <>
-          <Button appearance="primary" onClick={onCreate}>
-            Add tray
-          </Button>
-          <Button onClick={onImportClick} disabled={isImporting}>
-            {isImporting ? 'Importing...' : 'Import from Excel'}
-          </Button>
-          <Button
-            appearance="secondary"
-            onClick={onGetTemplate}
-            disabled={isGettingTemplate}
-          >
-            {isGettingTemplate ? 'Getting template...' : 'Get upload template'}
-          </Button>
-          <input
-            ref={fileInputRef}
-            className={styles.hiddenInput}
-            type="file"
-            accept=".xlsx"
-            onChange={onImportFileChange}
-          />
-        </>
-      ) : null}
-      {canExport ? (
-          <Button
-            appearance="secondary"
-            onClick={onExport}
-            disabled={isExporting}
-          >
+    <div className={styles.tabPanel} role="tabpanel" aria-label="Trays">
+      <div className={styles.actionsRow}>
+        <Button onClick={onRefresh} disabled={isRefreshing}>
+          {isRefreshing ? 'Refreshing...' : 'Refresh'}
+        </Button>
+        {isAdmin ? (
+          <>
+            <Button appearance="primary" onClick={onCreate}>
+              Add tray
+            </Button>
+            <Button onClick={onImportClick} disabled={isImporting}>
+              {isImporting ? 'Importing...' : 'Import from Excel'}
+            </Button>
+            <Button appearance="secondary" onClick={onGetTemplate} disabled={isGettingTemplate}>
+              {isGettingTemplate ? 'Getting template...' : 'Get upload template'}
+            </Button>
+            <input
+              ref={fileInputRef}
+              className={styles.hiddenInput}
+              type="file"
+              accept=".xlsx"
+              onChange={onImportFileChange}
+            />
+          </>
+        ) : null}
+        {canExport ? (
+          <Button appearance="secondary" onClick={onExport} disabled={isExporting}>
             {isExporting ? 'Exporting...' : 'Export to Excel'}
           </Button>
-      ) : null}
-    </div>
-
-    <div className={styles.filtersRow}>
-      <Input
-        value={searchText}
-        placeholder="Filter trays"
-        onChange={(_, data) => onSearchTextChange(data.value)}
-        aria-label="Filter trays"
-      />
-      <Dropdown
-        selectedOptions={selectedCriteria}
-        value={
-          searchCriteria === 'all' ? 'All fields' :
-          searchCriteria === 'name' ? 'Name' :
-          searchCriteria === 'type' ? 'Type' :
-          searchCriteria === 'purpose' ? 'Purpose' :
-          searchCriteria === 'width' ? 'Width' :
-          'Height'
-        }
-        onOptionSelect={(_, data) =>
-          onSearchCriteriaChange(data.optionValue as TraySearchCriteria)
-        }
-        aria-label="Search criteria"
-      >
-        <Option value="all">All fields</Option>
-        <Option value="name">Name</Option>
-        <Option value="type">Type</Option>
-        <Option value="purpose">Purpose</Option>
-        <Option value="width">Width</Option>
-        <Option value="height">Height</Option>
-      </Dropdown>
-    </div>
-
-    {error ? <Body1 className={styles.errorText}>{error}</Body1> : null}
-
-    {metricsLoading ? <div role="status"><Spinner size="tiny" label="Calculating free-space percentages... Trays are available below." /></div> : null}
-    {metricsError ? <Body1 role="status">{metricsError}</Body1> : null}
-
-    {isLoading ? (
-      <Spinner label="Loading trays..." />
-    ) : items.length === 0 ? (
-      <div className={styles.emptyState}>
-        <Caption1>No trays found</Caption1>
-        <Body1>
-          {isAdmin
-            ? 'Use the buttons above to add or import trays for this project.'
-            : 'There are no trays recorded for this project yet.'}
-        </Body1>
-      </div>
-    ) : (
-      <div className={styles.tableContainer}>
-        <table className={styles.table}>
-          <thead>
-            <tr>
-              <th className={styles.tableHeadCell}>Name</th>
-              <th className={styles.tableHeadCell}>Type</th>
-              <th className={styles.tableHeadCell}>Purpose</th>
-              <th
-                className={mergeClasses(
-                  styles.tableHeadCell,
-                  styles.numericCell
-                )}
-              >
-                Width [mm]
-              </th>
-              <th
-                className={mergeClasses(
-                  styles.tableHeadCell,
-                  styles.numericCell
-                )}
-              >
-                Height [mm]
-              </th>
-              <th
-                className={mergeClasses(
-                  styles.tableHeadCell,
-                  styles.numericCell
-                )}
-              >
-                Length
-              </th>
-              <th
-                className={mergeClasses(
-                  styles.tableHeadCell,
-                  styles.numericCell
-                )}
-              >
-                Cable tray free space [%]
-              </th>
-              <th className={styles.tableHeadCell}>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {items.map((tray) => {
-              const isBusy = pendingId === tray.id;
-              const freeSpacePercent =
-                tray.id in freeSpaceByTrayId
-                  ? freeSpaceByTrayId[tray.id]
-                  : null;
-              const freeSpaceDisplay =
-                freeSpacePercent === null
-                  ? '-'
-                  : `${freeSpaceFormatter.format(freeSpacePercent)} %`;
-              const freeSpaceClass =
-                freeSpacePercent === null
-                  ? undefined
-                  : minFreeSpacePercent !== null &&
-                    freeSpacePercent < minFreeSpacePercent
-                  ? styles.lowFreeSpace
-                  : maxFreeSpacePercent !== null &&
-                    freeSpacePercent > maxFreeSpacePercent
-                  ? styles.highFreeSpace
-                  : undefined;
-              return (
-                <tr key={tray.id}>
-                  <td className={styles.tableCell}>{tray.name}</td>
-                  <td className={styles.tableCell}>{tray.type ?? '-'}</td>
-                  <td className={styles.tableCell}>{tray.purpose ?? '-'}</td>
-                  <td
-                    className={mergeClasses(
-                      styles.tableCell,
-                      styles.numericCell
-                    )}
-                  >
-                    {formatNumeric(tray.widthMm)}
-                  </td>
-                  <td
-                    className={mergeClasses(
-                      styles.tableCell,
-                      styles.numericCell
-                    )}
-                  >
-                    {formatNumeric(tray.heightMm)}
-                  </td>
-                  <td
-                    className={mergeClasses(
-                      styles.tableCell,
-                      styles.numericCell
-                    )}
-                  >
-                    {formatNumeric(tray.lengthMm)}
-                  </td>
-                  <td
-                    className={mergeClasses(
-                      styles.tableCell,
-                      styles.numericCell,
-                      freeSpaceClass
-                    )}
-                  >
-                    {freeSpaceDisplay}
-                  </td>
-                  <td className={styles.tableCell}>
-                    <div className={styles.actionsCell}>
-                      <Button
-                        size="small"
-                        onClick={() => onDetails(tray)}
-                        disabled={isBusy}
-                      >
-                        Details
-                      </Button>
-                      {isAdmin ? (
-                        <Button
-                          size="small"
-                          appearance="secondary"
-                          onClick={() => onDelete(tray)}
-                          disabled={isBusy}
-                        >
-                          Delete
-                        </Button>
-                      ) : null}
-                    </div>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-        {showPagination ? (
-          <TablePagination
-            styles={styles}
-            page={page}
-            totalPages={totalPages}
-            onPrevious={onPreviousPage}
-            onNext={onNextPage}
-            onPageSelect={onPageSelect}
-            dropdownAriaLabel="Select trays page"
-          />
         ) : null}
       </div>
-    )}
-    {changeLog}
-  </div>
+
+      <div className={styles.filtersRow}>
+        <Input
+          value={searchText}
+          placeholder="Filter trays"
+          onChange={(_, data) => onSearchTextChange(data.value)}
+          aria-label="Filter trays"
+        />
+        <Dropdown
+          selectedOptions={selectedCriteria}
+          value={
+            searchCriteria === 'all'
+              ? 'All fields'
+              : searchCriteria === 'name'
+                ? 'Name'
+                : searchCriteria === 'type'
+                  ? 'Type'
+                  : searchCriteria === 'purpose'
+                    ? 'Purpose'
+                    : searchCriteria === 'width'
+                      ? 'Width'
+                      : 'Height'
+          }
+          onOptionSelect={(_, data) =>
+            onSearchCriteriaChange(data.optionValue as TraySearchCriteria)
+          }
+          aria-label="Search criteria"
+        >
+          <Option value="all">All fields</Option>
+          <Option value="name">Name</Option>
+          <Option value="type">Type</Option>
+          <Option value="purpose">Purpose</Option>
+          <Option value="width">Width</Option>
+          <Option value="height">Height</Option>
+        </Dropdown>
+      </div>
+
+      <GridTools
+        view={isLoading ? undefined : grid}
+        filters={trayFilters}
+        tools={layout.tools}
+        reset={() => {
+          grid.change({ selection: null, page: 1, quick: 'All trays', sort: [] });
+          onSearchTextChange('');
+          onSearchCriteriaChange('all');
+        }}
+      />
+      {canExport && (searchText || grid.quick !== 'All trays') && (
+        <Caption1>Excel export includes all project trays.</Caption1>
+      )}
+      {error ? <Body1 className={styles.errorText}>{error}</Body1> : null}
+
+      {metricsLoading ? (
+        <div role="status">
+          <Spinner
+            size="tiny"
+            label="Calculating free-space percentages... Trays are available below."
+          />
+        </div>
+      ) : null}
+      {metricsError ? <Body1 role="status">{metricsError}</Body1> : null}
+
+      {isLoading ? (
+        <Spinner label="Loading trays..." />
+      ) : items.length === 0 ? (
+        <div className={styles.emptyState}>
+          <Caption1>No trays found</Caption1>
+          <Body1>
+            {searchText || grid.quick !== 'All trays'
+              ? 'Try another search or clear the filters.'
+              : isAdmin
+                ? 'Add or import trays for this project.'
+                : 'There are no trays recorded for this project yet.'}
+          </Body1>
+        </div>
+      ) : (
+        <>
+          <EngineeringGrid
+            view={grid}
+            label="Trays"
+            rows={items}
+            layout={layout}
+            cells={(tray) => {
+              const v = capacities[tray.id],
+                isBusy = pendingId === tray.id;
+              const numeric = mergeClasses(styles.tableCell, styles.numericCell);
+              const width = (n?: number) => <td className={numeric}>{formatNumeric(n ?? null)}</td>;
+              return {
+                name: <td className={styles.tableCell}>{tray.name}</td>,
+                type: <td className={styles.tableCell}>{tray.type ?? '—'}</td>,
+                purpose: <td className={styles.tableCell}>{tray.purpose ?? '—'}</td>,
+                widthMm: width(tray.widthMm ?? undefined),
+                heightMm: width(tray.heightMm ?? undefined),
+                lengthMm: (
+                  <td className={numeric}>
+                    {formatNumeric(tray.lengthMm)}
+                    {tray.lengthSource && (
+                      <div>
+                        <Caption1>{tray.lengthSource}</Caption1>
+                      </div>
+                    )}
+                  </td>
+                ),
+                occupied: width(v.occupied),
+                free: width(v.free),
+                percent: (
+                  <td
+                    className={mergeClasses(
+                      numeric,
+                      v.status === 'Over capacity' || v.status === 'Below reserve'
+                        ? styles.lowFreeSpace
+                        : v.status === 'Above target'
+                          ? styles.highFreeSpace
+                          : undefined,
+                    )}
+                  >
+                    {v.percent == null ? '—' : freeSpaceFormatter.format(v.percent) + ' %'}
+                  </td>
+                ),
+                status: (
+                  <td className={styles.tableCell}>
+                    {metricsLoading ? 'Calculating…' : <CapacityStatus value={v} />}
+                  </td>
+                ),
+                actions: (
+                  <td className={styles.tableCell}>
+                    <div className="eg-buttons">
+                      <Button size="small" onClick={() => onDetails(tray)} disabled={isBusy}>
+                        Details
+                      </Button>
+                      {isAdmin && (
+                        <Button size="small" onClick={() => onDelete(tray)} disabled={isBusy}>
+                          Delete
+                        </Button>
+                      )}
+                    </div>
+                  </td>
+                ),
+              };
+            }}
+            panel={(tray) => (
+              <TrayInspector
+                tray={tray}
+                all={all}
+                capacities={capacities}
+                revision={revision}
+                inputHash={inputHashes[tray.id]}
+                token={token}
+                refresh={onRefresh}
+                onDetails={() => onDetails(tray)}
+                onEdit={isAdmin && onEdit ? () => onEdit(tray) : undefined}
+                onShow={onShow ? () => onShow(tray) : undefined}
+                onReport={isAdmin && onReport ? () => onReport(tray) : undefined}
+                canExportHistory={canExportHistory}
+              />
+            )}
+          />
+          {showPagination ? (
+            <TablePagination
+              styles={styles}
+              page={page}
+              totalPages={totalPages}
+              onPrevious={onPreviousPage}
+              onNext={onNextPage}
+              onPageSelect={onPageSelect}
+              dropdownAriaLabel="Select trays page"
+            />
+          ) : null}
+        </>
+      )}
+      {changeLog}
+    </div>
   );
 };

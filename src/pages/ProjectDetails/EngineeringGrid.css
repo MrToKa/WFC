@@ -1,0 +1,205 @@
+.eg-tools,
+.eg-buttons {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.eg-tools {
+  padding-block: 6px;
+}
+.eg-tools [role='status'] {
+  color: var(--colorNeutralForeground2);
+  margin-inline: auto 6px;
+}
+.eg-config {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(50px, 1fr) 36px 36px 36px;
+  gap: 4px;
+  align-items: center;
+  padding: 4px 0;
+}
+.eg-config input {
+  min-width: 0;
+  accent-color: var(--colorBrandBackground);
+}
+.eg-config button {
+  min-width: 30px;
+}
+.eg-config select,
+.eg-panel select,
+.eg-tools select {
+  background: var(--colorNeutralBackground1);
+  color: var(--colorNeutralForeground1);
+  padding: 5px;
+}
+.eg-frame {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  position: relative;
+  align-items: flex-start;
+  gap: 10px;
+}
+.eg-scroll,
+.eg-panel {
+  max-height: clamp(280px, 60vh, 900px);
+  overflow: auto;
+  border: 1px solid var(--colorNeutralStroke1);
+  border-radius: 8px;
+  overscroll-behavior: contain;
+}
+.eg-scroll {
+  flex: 1;
+  min-width: 0;
+  scroll-padding: 56px 0 0 160px;
+}
+.eg-table {
+  min-width: 100%;
+  table-layout: fixed;
+  border-spacing: 0;
+  border-collapse: separate;
+  --row: 40px;
+}
+.eg-Compact {
+  --row: 32px;
+  font-size: 13px;
+}
+.eg-Comfortable {
+  --row: 48px;
+}
+.eg-frame .eg-table :is(td, th) {
+  box-sizing: border-box;
+  height: var(--row);
+  padding: 3px 10px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  word-break: normal;
+  border-bottom: 1px solid var(--colorNeutralStroke2);
+  font-variant-numeric: tabular-nums;
+}
+.eg-table th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--colorNeutralBackground3);
+  text-align: left;
+}
+.eg-table th button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  width: 100%;
+  text-align: inherit;
+  padding: 5px 0;
+  cursor: pointer;
+}
+.eg-table th button:hover,
+.eg-table th button span {
+  color: var(--colorBrandForeground1);
+}
+.eg-table tr[tabindex] {
+  cursor: pointer;
+}
+.eg-table tr:focus-visible {
+  outline: 2px solid var(--colorStrokeFocus2);
+  outline-offset: -2px;
+}
+.eg-table :is(td, th):first-child {
+  position: sticky;
+  left: 0;
+  box-shadow: 1px 0 var(--colorNeutralStroke1);
+}
+.eg-table td:first-child {
+  z-index: 1;
+  background: var(--colorNeutralBackground1);
+  font-weight: 600;
+}
+.eg-table th:first-child {
+  z-index: 3;
+}
+.eg-table tbody tr:hover td {
+  background-color: var(--colorNeutralBackground1Hover);
+}
+.eg-table tbody tr[aria-selected='true'] td {
+  background-color: var(--colorBrandBackground2);
+}
+.eg-table tbody tr[aria-selected='true'] td:first-child {
+  border-inline-start: 3px solid var(--colorBrandStroke1);
+}
+.eg-table td > div {
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+.eg-table td :is(input, textarea, [role='combobox']) {
+  max-width: 100%;
+  min-width: 0;
+}
+.eg-panel {
+  box-sizing: border-box;
+  padding: 14px;
+  flex: 0 0 auto;
+  width: min(38%, 420px);
+  min-width: min(320px, 100%);
+  background: var(--colorNeutralBackground1);
+  overflow-wrap: anywhere;
+  resize: horizontal;
+  max-width: min(65%, 620px);
+}
+.eg-panel h3 {
+  margin: 2px 0 12px;
+  color: var(--colorBrandForeground1);
+}
+.eg-panel dl {
+  display: grid;
+  grid-template-columns: 40% 1fr;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.eg-panel dd {
+  margin: 0;
+  font-weight: 600;
+}
+.eg-panel dt {
+  color: var(--colorNeutralForeground2);
+}
+.eg-panel details {
+  padding: 10px 0;
+  border-top: 1px solid var(--colorNeutralStroke2);
+}
+.eg-panel summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.eg-panel canvas,
+.eg-panel select {
+  max-width: 100%;
+}
+.eg-panel canvas {
+  background: white;
+}
+@media (max-width: 1099px) {
+  .eg-frame {
+    flex-direction: column;
+  }
+  .eg-panel {
+    order: -1;
+    width: 100%;
+    flex: auto;
+    resize: none;
+    max-width: 100%;
+    max-height: 55vh;
+  }
+  .eg-scroll {
+    width: 100%;
+    flex: auto;
+    box-sizing: border-box;
+  }
+}
+@media (max-width: 600px) {
+  .eg-table td:first-child,
+  .eg-table th:first-child {
+    left: auto;
+  }
+}
