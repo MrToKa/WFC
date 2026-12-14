@@ -1,3 +1,4 @@
+import { definitions } from '../../../shared/reportVariables';
 export const TRAY_REPORT_VARIABLES = [
   {
     id: 'tray-details:cables-weight-sum-formula',
@@ -87,53 +88,6 @@ export const TRAY_REPORT_VARIABLES = [
   },
 ] as const;
 
-// These are Variables API row IDs, shared by the template, editor and exporter.
-export const TRAY_REPORT_PLACEHOLDERS: Record<string, string> = {
-  'details:project-number': '{{PROJECTNUMBER}}',
-  'details:project-name': '{{PROJECTNAME}}',
-  'details:customer': '{{CUSTOMER}}',
-  'details:current-user': '{{PREPAREDBY}}',
-  'details:manager': '{{MANAGER}}',
-  'details:cable-spacing': '{{CABLESPACING}}',
-  'details:bundle-spacing-free': '{{BUNDLESPACINGFREE}}',
-  'details:min-free-space': '{{MINFREEWIDTH}}',
-  'details:max-free-space': '{{MAXFREEWIDTH}}',
-  'tray-details:name': '{{TRAYNAME}}',
-  'tray-details:type': '{{TRAYTYPE}}',
-  'tray-details:manufacturer': '{{TRAYMANUFACTURER}}',
-  'tray-details:purpose': '{{TRAYPURPOSE}}',
-  'tray-details:width': '{{TRAYWIDTH}}',
-  'tray-details:height': '{{TRAYHEIGHT}}',
-  'tray-details:length': '{{TRAYLENGTH}}',
-  'tray-details:occupied-space': '{{DIAMETERSSUM}}',
-  'tray-details:free-space': '{{FREESPACE}}',
-  'tray-details:grounding-note': '{{GROUNDINGNOTE}}',
-  'tray-details:rung-height': '{{RUNGHEIGHT}}',
-  'tray-details:useful-height': '{{USEFULTRAY}}',
-  'tray-details:tray-type-image': '{{TRAYPICTURE}}',
-  'tray-details:load-curve-name': '{{LOADCURVENAME}}',
-  'tray-details:safety-factor': '{{SAFETYFACTOR}}',
-  'tray-details:calculated-span': '{{CALCULATEDSPAN}}',
-  'tray-details:calculated-load': '{{DESIGNLOAD}}',
-  'tray-details:allowable-load': '{{ALLOWABLELOAD}}',
-  'tray-details:load-curve-status': '{{LOADSTATUS}}',
-  'tray-details:load-curve-canvas': '{{DIAGRAMTRAYPIC}}',
-  'tray-details:weight-load-per-meter': '{{TRAYLOADPERMETER}}',
-  'tray-details:total-own-weight': '{{TRAYCALCWEIGHT}}',
-  'tray-details:cables-weight-load-per-meter': '{{CABLESWEIGHTPERMETER}}',
-  'tray-details:cables-total-weight': '{{CABLESWEIGHTCALCULATIONS}}',
-  'tray-details:total-weight-load-per-meter': '{{TOTALPERPOINT}}',
-  'tray-details:total-weight': '{{TOTALCALC}}',
-  'tray-details:cables-table': '{{CABLESTABLE}}',
-  'tray-details:support-type': '{{SUPPORTTYPE}}',
-  'tray-details:support-length': '{{SUPPORTLENGTH}}',
-  'tray-details:support-distance': '{{DISTANCE}}',
-  'tray-details:supports-count': '{{SUPPORTSCOUNT}}',
-  'tray-details:support-weight-per-piece': '{{SUPPORTWEIGHT}}',
-  'tray-details:supports-total-weight': '{{SUPPTOTALWEIGHT}}',
-  'tray-details:supports-weight-per-meter': '{{SUPPWEIGHTPERMETER}}',
-  'tray-details:concept-canvas': '{{FILLPICTURE}}',
-  ...Object.fromEntries(
-    TRAY_REPORT_VARIABLES.map((variable) => [variable.id, variable.placeholder]),
-  ),
-};
+export const TRAY_REPORT_PLACEHOLDERS: Record<string, string> = Object.fromEntries(
+  definitions().filter(field => field.source !== 'Document').map(field => [field.id, field.token]),
+);

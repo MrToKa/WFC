@@ -1,3 +1,4 @@
+import { applicationName } from '@/app/identity';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 
 type OwnedWindow = { window: Window; dispose: () => void; synchronize: () => void };
@@ -99,7 +100,7 @@ export function useControlPanelWindow(scopeKey: string, enabled = true) {
     try {
       const source = homeRef.current.ownerDocument;
       const target = popup.document;
-      target.title = 'ACS App — Control panel';
+      target.title = applicationName + ' — Control panel';
       target.body.replaceChildren();
       let parent: HTMLElement = target.body;
       const ancestors: HTMLElement[] = [];

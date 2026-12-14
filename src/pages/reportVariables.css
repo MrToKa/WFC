@@ -1,0 +1,122 @@
+.rv {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.rv h1,
+.rv h2 {
+  margin: 0;
+  line-height: 1.3;
+}
+.rv [role='tablist'] {
+  overflow: auto;
+}
+.rv [role='alert'] {
+  color: var(--colorPaletteRedForeground1);
+}
+.rvBar,
+.rvContent {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.rvBar {
+  padding-block: 8px;
+}
+.rvBar > span {
+  color: var(--colorNeutralForeground2);
+}
+.rvBar > button {
+  margin-inline-start: auto;
+}
+.rvBar .fui-Input {
+  min-width: min(16rem, 100%);
+}
+.rvContent {
+  align-items: flex-start;
+}
+.rvGrid,
+.rvPanel {
+  background: var(--colorNeutralBackground2);
+  border: 1px solid var(--colorNeutralStroke2);
+  border-radius: 10px;
+  overflow: auto;
+  max-height: calc(100dvh - 265px);
+  min-height: 240px;
+}
+.rvPanel {
+  padding: 18px;
+  width: min(400px, 85vw);
+  overflow-wrap: anywhere;
+  box-sizing: border-box;
+}
+.rvPanel fieldset {
+  border: none;
+  padding: 0;
+  min-width: 0;
+}
+.rvPanel,
+.rvPanel fieldset {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.rvPanel :is(input, select) {
+  max-width: 100%;
+}
+.rvPanel p {
+  margin: 0;
+}
+.rvPanel a {
+  color: var(--colorBrandForegroundLink);
+}
+.rv select {
+  background: var(--colorNeutralBackground2);
+  color: inherit;
+  border: 1px solid var(--colorNeutralStroke1);
+  padding: 7px;
+  border-radius: 5px;
+}
+.rv table {
+  border-collapse: separate;
+  border-spacing: 0;
+  width: 100%;
+  font-size: 13px;
+}
+.rv td,
+.rv th {
+  padding: 8px 12px;
+  text-align: left;
+  border-bottom: 1px solid var(--colorNeutralStroke2);
+}
+.rv th {
+  position: sticky;
+  top: 0;
+  background: var(--colorNeutralBackground3);
+  white-space: nowrap;
+  z-index: 1;
+}
+.rv tr:hover,
+.rv tr[aria-selected='true'] {
+  background: var(--colorBrandBackground2);
+}
+.rv small {
+  display: block;
+  color: var(--colorNeutralForeground2);
+}
+.rv code {
+  color: var(--colorBrandForegroundLink);
+}
+.rv td:last-child {
+  white-space: nowrap;
+}
+@media (max-width: 900px) {
+  .rvContent {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+  .rvPanel {
+    width: 100%;
+  }
+}

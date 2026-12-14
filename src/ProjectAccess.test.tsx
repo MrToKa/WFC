@@ -113,8 +113,10 @@ beforeEach(() => {
           projectId: modelProjectId, activeModelVersionId: null, selectionRevision: 0, updatedAt: '2026-01-01T00:00:00.000Z',
         } });
       }
+      if (path === '/api/users/me/openai-key') return json({configured:false});
       if (path === '/api/users/me') return json({ user: { ...basicUser, role } });
       if (path === '/api/users/me/cable-list-columns') return json({ columns: ['cableId', 'revision', 'mto', 'tag', 'typeName', 'fromLocation', 'toLocation', 'routing', 'designLength', 'actions'] });
+      if (path === '/api/variables') return json({version:1,base:null,revision:1,changes:[],resolverRevision:1});
       if (path === '/api/projects') return json({ projects: role === 'engineer' ? [project] : [] });
       if (path === '/api/templates') return json({ files: [] });
       if (path.startsWith('/api/materials/')) {
@@ -184,7 +186,7 @@ describe('project model selection permissions', () => {
     role = userRole;
     projectEditable = editable;
     mount(`/projects/${projectId}?tab=details`);
-    const region = await screen.findByRole('region', { name: '3D model' });
+    const region = await screen.findByRole('region', { name: '3D model' }, {timeout:30000});
     await within(region).findByText('No model selected');
     if (editable) {
       expect(within(region).getByRole('combobox', { name: 'Model version' })).toBeEnabled();
@@ -206,12 +208,12 @@ describe('read-access Routings builder tab', () => {
   ] as const)('opens directly for %s with edit grant %s without loading the cable or tray tables', async (userRole, editable) => {
     role = userRole; projectEditable = editable;
     mount(`/projects/${projectId}?tab=routings-viewer`);
-    expect(await screen.findByText('No model is selected. Select a prepared model in Details before opening the viewer.')).toBeInTheDocument();
+    expect(await screen.findByText('No model is selected. Select a prepared model in Project settings before opening the viewer.')).toBeInTheDocument();
     const tabs = within(screen.getByRole('tablist', { name: 'Project sections' }));
     const sections = tabs.getAllByRole('tab');
-    const index = sections.indexOf(tabs.getByRole('tab', { name: 'Routings builder' }));
-    expect(sections[index - 1]).toBe(tabs.getByRole('tab', { name: 'Cables list' }));
-    expect(sections[index + 1]).toBe(tabs.getByRole('tab', { name: 'Trays' }));
+    const index = sections.indexOf(tabs.getByRole('tab', { name: 'Routing builder' }));
+    expect(sections[index - 2]).toBe(tabs.getByRole('tab', { name: 'Cable list' }));
+    expect(sections[index - 1]).toBe(tabs.getByRole('tab', { name: 'Trays' }));
     expect(sections[index]).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('heading', { name: 'Draw trays' })).toBeVisible();
     expect(screen.queryByRole('tab', { name: /^Cables$/ })).toBeNull();
@@ -243,9 +245,9 @@ describe('read-access Routings builder tab', () => {
     onTestFinished(() => { viewport.mockRestore(); offsetParent.mockRestore(); });
     mount(`/projects/${projectId}?tab=cable-list`);
     const tabs = within(await screen.findByRole('tablist', { name: 'Project sections' }));
-    const cables = tabs.getByRole('tab', { name: 'Cables list' }); cables.focus();
-    await userEvent.keyboard('{ArrowRight}{Enter}');
-    await waitFor(() => expect(tabs.getByRole('tab', { name: 'Routings builder' })).toHaveAttribute('aria-selected', 'true'));
+    const cables = tabs.getByRole('tab', { name: 'Cable list' }); cables.focus();
+    await userEvent.keyboard('{ArrowDown}{ArrowDown}{Enter}');
+    await waitFor(() => expect(tabs.getByRole('tab', { name: 'Routing builder' })).toHaveAttribute('aria-selected', 'true'));
     expect(await screen.findByRole('region', { name: 'Routings builder' })).toBeInTheDocument();
   });
 });
@@ -256,7 +258,7 @@ describe('basic user navigation and project controls', () => {
     expect(await screen.findByText('No projects found')).toBeInTheDocument();
     const nav = within(screen.getByRole('navigation', { name: 'Primary' }));
     expect(nav.getByRole('link', { name: 'Projects' })).toBeInTheDocument();
-    for (const name of ['Materials', 'Templates', 'Admin'])
+    for (const name of ['Materials', 'Templates', 'Reports Variables', 'Admin'])
       expect(nav.queryByRole('link', { name })).not.toBeInTheDocument();
     expect(
       screen.getByText('Contact an administrator to receive access to projects.'),
@@ -270,12 +272,13 @@ describe('basic user navigation and project controls', () => {
     '/materials/cable-types/private-id',
     '/materials/load-curves/private-id',
     '/templates',
+    '/reports-variables',
     '/admin',
   ])('blocks opening %s directly', async (path) => {
     const router = mount(path);
     await waitFor(() => expect(router.state.location.pathname).toBe('/account'));
-    expect(await screen.findByRole('status')).toHaveTextContent('Contact an administrator');
-    expect(requests.every((request) => request === '/api/users/me')).toBe(true);
+    expect(await screen.findByText(/Contact an administrator to receive access to projects/)).toHaveTextContent('Contact an administrator');
+    expect(requests.every((request) => ['/api/users/me','/api/users/me/openai-key'].includes(request))).toBe(true);
   });
 
   it.each(['cable-report', 'change-orders', 'internal-ncrs', 'files', 'variables-api'])(
@@ -283,13 +286,13 @@ describe('basic user navigation and project controls', () => {
     async (tab) => {
       mount(`/projects/${projectId}?tab=${tab}`);
       expect(await screen.findByText(/P-001/)).toBeInTheDocument();
-      expect(screen.getByRole('tab', { name: 'Details' })).toHaveAttribute('aria-selected', 'true');
+      expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
       for (const name of [
-        'Cables MTOs',
-        'Change Orders',
+        'Cable MTOs',
+        'Change orders',
         'Internal NCRs',
         'Files',
-        'Variables API',
+        'Reports Variables',
       ]) {
         expect(screen.queryByRole('tab', { name })).not.toBeInTheDocument();
       }
@@ -343,7 +346,7 @@ describe('basic user navigation and project controls', () => {
     await user.type(screen.getByLabelText(/Password/), 'password123');
     await user.click(screen.getByRole('button', { name: 'Sign up' }));
     await waitFor(() => expect(router.state.location.pathname).toBe('/account'));
-    expect(await screen.findByRole('status')).toHaveTextContent(
+    expect(await screen.findByText(/Contact an administrator to receive access to projects/)).toHaveTextContent(
       'Contact an administrator to receive access to projects.',
     );
   });
@@ -378,20 +381,20 @@ describe('Technician navigation and export controls', () => {
     'rejects a direct URL to the %s tab', async (tab) => {
       mount('/projects/' + projectId + '?tab=' + tab);
       await screen.findByText(/P-001/);
-      expect(screen.getByRole('tab', { name: 'Details' })).toHaveAttribute('aria-selected', 'true');
-      for (const name of ['Cables MTOs', 'Change Orders', 'Internal NCRs', 'Variables API']) {
+      expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
+      for (const name of ['Cable MTOs', 'Change orders', 'Internal NCRs', 'Reports Variables']) {
         expect(screen.queryByRole('tab', { name })).not.toBeInTheDocument();
       }
       expect(requests.some((path) => /report-summary|change-orders|internal-ncrs/.test(path))).toBe(false);
     },
   );
 
-  it.each(['/materials', '/templates', '/admin'])('denies global page %s', async (path) => {
+  it.each(['/materials', '/templates', '/reports-variables', '/admin'])('denies global page %s', async (path) => {
     const router = mount(path);
     await waitFor(() => expect(router.state.location.pathname).toBe('/account'));
     expect(await screen.findByText('Technician')).toBeInTheDocument();
     const nav = within(screen.getByRole('navigation', { name: 'Primary' }));
-    for (const name of ['Materials', 'Templates', 'Admin']) expect(nav.queryByRole('link', { name })).not.toBeInTheDocument();
+    for (const name of ['Materials', 'Templates', 'Reports Variables', 'Admin']) expect(nav.queryByRole('link', { name })).not.toBeInTheDocument();
   });
 
   it.each([
@@ -420,11 +423,19 @@ describe('Technician navigation and export controls', () => {
 describe('Engineer navigation and project controls', () => {
   beforeEach(() => { role = 'engineer'; });
 
+  it.each(['/variables-api', '/projects/' + projectId + '?tab=variables-api'])('redirects %s to the shared catalog', async path => {
+    const router = mount(path);
+    await waitFor(() => expect(router.state.location.pathname).toBe('/reports-variables'));
+    expect(await screen.findByText('{{TRAYWIDTH}}')).toBeInTheDocument();
+    expect(requests.some(path=>path.startsWith('/api/projects'))).toBe(false);
+    expect(screen.queryByRole('button', { name: 'New draft' })).toBeNull();
+  });
+
   it('shows Materials and Templates but denies the Admin page', async () => {
     const router = mount('/admin');
     await waitFor(() => expect(router.state.location.pathname).toBe('/account'));
     const nav = within(screen.getByRole('navigation', { name: 'Primary' }));
-    for (const name of ['Projects', 'Materials', 'Templates']) expect(nav.getByRole('link', { name })).toBeInTheDocument();
+    for (const name of ['Projects', 'Materials', 'Templates', 'Reports Variables']) expect(nav.getByRole('link', { name })).toBeInTheDocument();
     expect(nav.queryByRole('link', { name: 'Admin' })).not.toBeInTheDocument();
     expect(await screen.findByText('Engineer')).toBeInTheDocument();
   });

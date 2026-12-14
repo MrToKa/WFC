@@ -58,7 +58,7 @@ async function exportCommand(snap, key = randomUUID()) {
   zip.file('_rels/.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
   zip.file('word/document.xml', '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Synthetic export transport control</w:t></w:r></w:p></w:body></w:document>');
   const bytes = await zip.generateAsync({ type: 'nodebuffer' });
-  return { schemaVersion: 'pathfinder.tray-drawing-export.write.v1', snapshotId: snap.snapshot.snapshotId, expectedContentSha256: snap.snapshot.contentSha256, idempotencyKey: key, files: [...smallFiles(), { kind: 'report', fileName: 'synthetic-report.docx', contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', base64: bytes.toString('base64') }] };
+  return { schemaVersion: 'pathfinder.tray-drawing-export.write.v1', catalogVersion: (await pool.query('SELECT version FROM variable_catalog_versions WHERE active')).rows[0].version, snapshotId: snap.snapshot.snapshotId, expectedContentSha256: snap.snapshot.contentSha256, idempotencyKey: key, files: [...smallFiles(), { kind: 'report', fileName: 'synthetic-report.docx', contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', base64: bytes.toString('base64') }] };
 }
 try {
   const ids = [owned.projectId, owned.adminId, owned.engineerId, owned.basicId, owned.technicianId, owned.trayA, owned.trayB, ...(Array.isArray(owned.types) ? owned.types : [])];

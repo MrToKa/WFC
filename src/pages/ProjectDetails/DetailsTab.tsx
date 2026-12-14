@@ -80,6 +80,7 @@ type FormattedDates = {
 } | null;
 
 type DetailsTabProps = {
+  settings?: boolean;
   assistant?: React.ReactNode;
   purposeManagement?: TrayPurposeManagement;
   purposeRevision?: number;
@@ -112,7 +113,7 @@ type DetailsTabProps = {
   onTrayTemplateChange: (purpose: string, fileId: string | null) => Promise<void>;
 };
 
-export const DetailsTab = ({ assistant,
+export const DetailsTab = ({ assistant, settings = true,
   purposeManagement,
   purposeRevision = 0,
   canExport = false,
@@ -143,7 +144,9 @@ export const DetailsTab = ({ assistant,
   const rerouteHelpId = useId();
 
   return (
-    <div className={styles.tabPanel} role="tabpanel" aria-label="Details">
+    <div className={styles.tabPanel} role="tabpanel" aria-label={settings ? "Project settings" : "Overview"}>
+      {settings && <h2>Project settings</h2>}
+      {!settings && <>
       {formattedDates ? (
         <div className={styles.metadata}>
           <div className={styles.panel}>
@@ -165,12 +168,15 @@ export const DetailsTab = ({ assistant,
         <Caption1>Project manager</Caption1>
         <Body1>{project.manager ? project.manager : 'No manager specified.'}</Body1>
       </div>
+      </>}
       <ProjectModelSection
         className={styles.panel}
         projectId={modelProjectId}
         token={modelToken}
         canEdit={Boolean(isAdmin && modelToken && project.id === modelProjectId)}
       />
+      {settings && <>
+      <h3>Cable positioning and routing</h3>
       <CablePositioningCard
         key={`positioning:${project.id}:${purposeRevision}`}
         className={styles.panel}
@@ -188,6 +194,7 @@ export const DetailsTab = ({ assistant,
         token={modelToken}
         isAdmin={routingPolicyAdmin}
       />
+      <h3>Length and tray calculations</h3>
       <div className={styles.numericFieldsRow}>
         {numericFields.map((field) => {
           const currentValue = project[field.field];
@@ -884,6 +891,7 @@ export const DetailsTab = ({ assistant,
           </>
         )}
       </div> : null}
+      </>}
       {assistant}
       <Accordion collapsible defaultOpenItems={[]} key={project.id}>
         <AccordionItem value="change-tracker" className={styles.panel}>

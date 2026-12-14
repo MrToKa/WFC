@@ -96,7 +96,7 @@ export function useRoutingsViewer({ projectId, loadedProjectId, token, container
         const snapshot = await fetchProjectModels(scope.projectId, scope.token, { signal: run.metadata.signal });
         if (!current(run)) return;
         const id = snapshot.selection.activeModelVersionId;
-        if (!id) { update(run, { phase: 'no-model', message: 'No model is selected. Select a prepared model in Details before opening the viewer.' }); return; }
+        if (!id) { update(run, { phase: 'no-model', message: 'No model is selected. Select a prepared model in Project settings before opening the viewer.' }); return; }
         const model = snapshot.versions.find(version => version.id === id);
         if (!model) { update(run, { phase: 'missing-model', message: 'The selected model is missing from the project model list. Retry to check the current selection.' }); return; }
         if (model.health !== 'healthy') { update(run, { model, phase: 'unavailable', message: 'The active model is unavailable or has not been verified. Retry to check its availability.' }); return; }

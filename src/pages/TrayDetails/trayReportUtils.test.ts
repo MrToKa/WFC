@@ -1,3 +1,5 @@
+import { definitions } from '../../../shared/reportVariables';
+import { checkReportTemplate } from '../../../shared/checkReportTemplate';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
@@ -132,7 +134,11 @@ const paragraphXml = (text: string) =>
 describe('tray report Variables API', () => {
   it.each([
     { label: 'missing catalog image', id: null, contentType: null },
-    { label: 'non-image catalog attachment', id: 'catalog-document', contentType: 'application/pdf' },
+    {
+      label: 'non-image catalog attachment',
+      id: 'catalog-document',
+      contentType: 'application/pdf',
+    },
     { label: 'untyped catalog attachment', id: 'catalog-document', contentType: null },
   ])('keeps an honest export fallback for a $label', async ({ id, contentType }) => {
     const context = createContext();
@@ -168,9 +174,13 @@ describe('tray report Variables API', () => {
     } as const;
     const replacements = resolveTrayReportImageFallbacks({}, sources, {});
     const output = await replaceDocxPlaceholders(
-      await inputBlob(paragraphXml(Object.keys(sources).map((token) =>
-        `<w:p><w:r><w:t>${token}</w:t></w:r></w:p>`,
-      ).join(''))),
+      await inputBlob(
+        paragraphXml(
+          Object.keys(sources)
+            .map((token) => `<w:p><w:r><w:t>${token}</w:t></w:r></w:p>`)
+            .join(''),
+        ),
+      ),
       replacements,
     );
     const xml = await xmlOf(output);
@@ -292,14 +302,19 @@ describe('tray report Variables API', () => {
       '140 + 10 = 150 mm',
     );
   });
-  it('shows the zero clamp and fails a layout that exceeds the tray width', () => {
+  it('preserves the signed deficit and fails a layout that exceeds the tray width', () => {
     const context = createContext();
     context.trayOccupiedWidthMm = 650;
-    context.trayFreeSpacePercent = 0;
-    context.minFreeSpacePercent = null;
+    context.trayFreeSpacePercent = -8.33;
+    context.freeWidthMm = -50;
+    context.minFreeSpacePercent = 20;
     context.maxFreeSpacePercent = null;
     const values = buildTrayPlaceholderValues(context).values;
-    expect(values['tray-details:free-space']).toBe('max(0, ((600 - 650) / 600) * 100) = 0 %');
+    expect(values['tray-details:free-space']).toMatch(/^\(\(600 - 650\) \/ 600\) \* 100 = -8/);
+    expect(values['tray-details:free-width']).toBe('-50');
+    expect(values['tray-details:width-deficit']).toBe('50');
+    expect(values['tray-details:width-status']).toBe('DEFICIT');
+    expect(values['tray-details:required-width-reduction']).toBe('170');
     expect(values['tray-details:free-space-verification']).toMatch(/^FAIL/);
   });
   it('reports an overload with a negative reserve', () => {
@@ -359,7 +374,9 @@ describe('tray report Variables API', () => {
 
 describe('Word export', () => {
   it('keeps distinct image bytes and dimensions when long names collide with each other and existing media', async () => {
-    const reference = await JSZip.loadAsync(readFileSync('Template files/ReportMacroTemplate_MV.docx'));
+    const reference = await JSZip.loadAsync(
+      readFileSync('Template files/ReportMacroTemplate_MV.docx'),
+    );
     const curveBytes = await reference.file('word/media/image2.png')!.async('uint8array');
     const bundleBytes = await reference.file('word/media/image3.png')!.async('uint8array');
     expect(curveBytes).not.toEqual(bundleBytes);
@@ -367,43 +384,71 @@ describe('Word export', () => {
     const prefix = 'a'.repeat(80);
     const existingName = `${'a'.repeat(48)}-1.png`;
     const zip = new JSZip();
-    zip.file('word/document.xml', paragraphXml(
-      '<w:p><w:r><w:t>{{DIAGRAMTRAYPIC}}</w:t></w:r></w:p>' +
-      '<w:p><w:r><w:t>{{FILLPICTURE}}</w:t></w:r></w:p>',
-    ));
-    zip.file('word/_rels/document.xml.rels',
-      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
-      `<Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/${existingName}"/>` +
-      '</Relationships>',
+    zip.file(
+      'word/document.xml',
+      paragraphXml(
+        '<w:p><w:r><w:t>{{DIAGRAMTRAYPIC}}</w:t></w:r></w:p>' +
+          '<w:p><w:r><w:t>{{FILLPICTURE}}</w:t></w:r></w:p>',
+      ),
     );
-    zip.file('[Content_Types].xml',
+    zip.file(
+      'word/_rels/document.xml.rels',
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+        `<Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/${existingName}"/>` +
+        '</Relationships>',
+    );
+    zip.file(
+      '[Content_Types].xml',
       '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="png" ContentType="image/png"/></Types>',
     );
     zip.file(`word/media/${existingName}`, curveBytes);
     const images: Record<string, DocxImageDefinition> = {
-      '{{DIAGRAMTRAYPIC}}': { data: curveBytes, widthEmu: 1828800, heightEmu: 914400,
-        fileName: `${prefix}_LoadCurve`, contentType: 'image/png', description: 'Expected load curve' },
-      '{{FILLPICTURE}}': { data: bundleBytes, widthEmu: 914400, heightEmu: 3657600,
-        fileName: `${prefix}_Bundles`, contentType: 'image/png', description: 'Expected portrait bundles' },
+      '{{DIAGRAMTRAYPIC}}': {
+        data: curveBytes,
+        widthEmu: 1828800,
+        heightEmu: 914400,
+        fileName: `${prefix}_LoadCurve`,
+        contentType: 'image/png',
+        description: 'Expected load curve',
+      },
+      '{{FILLPICTURE}}': {
+        data: bundleBytes,
+        widthEmu: 914400,
+        heightEmu: 3657600,
+        fileName: `${prefix}_Bundles`,
+        contentType: 'image/png',
+        description: 'Expected portrait bundles',
+      },
     };
     const output = await replaceDocxPlaceholders(
       new Blob([Uint8Array.from(await zip.generateAsync({ type: 'uint8array' }))]),
-      resolveTrayReportImageFallbacks({}, {
-        '{{DIAGRAMTRAYPIC}}': 'loadCurve', '{{FILLPICTURE}}': 'bundles',
-      }, images),
+      resolveTrayReportImageFallbacks(
+        {},
+        {
+          '{{DIAGRAMTRAYPIC}}': 'loadCurve',
+          '{{FILLPICTURE}}': 'bundles',
+        },
+        images,
+      ),
       { images },
     );
     const result = await JSZip.loadAsync(await blobBytes(output));
     const rels = new DOMParser().parseFromString(
-      await result.file('word/_rels/document.xml.rels')!.async('string'), 'application/xml',
+      await result.file('word/_rels/document.xml.rels')!.async('string'),
+      'application/xml',
     );
-    const relationships = new Map(Array.from(rels.getElementsByTagName('Relationship')).map((node) =>
-      [node.getAttribute('Id')!, node.getAttribute('Target')!] as const,
-    ));
+    const relationships = new Map(
+      Array.from(rels.getElementsByTagName('Relationship')).map(
+        (node) => [node.getAttribute('Id')!, node.getAttribute('Target')!] as const,
+      ),
+    );
     expect(relationships.get('rId9')).toBe(`media/${existingName}`);
-    expect(await result.file(`word/media/${existingName}`)!.async('uint8array')).toEqual(curveBytes);
+    expect(await result.file(`word/media/${existingName}`)!.async('uint8array')).toEqual(
+      curveBytes,
+    );
     const document = new DOMParser().parseFromString(
-      await result.file('word/document.xml')!.async('string'), 'application/xml',
+      await result.file('word/document.xml')!.async('string'),
+      'application/xml',
     );
     const wordNs = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
     const drawingNs = 'http://schemas.openxmlformats.org/drawingml/2006/main';
@@ -412,8 +457,9 @@ describe('Word export', () => {
     const paragraphs = Array.from(document.getElementsByTagNameNS(wordNs, 'p'));
     const targets: string[] = [];
     for (const image of Object.values(images)) {
-      const paragraph = paragraphs.find((node) =>
-        node.getElementsByTagNameNS(wpNs, 'docPr')[0]?.getAttribute('name') === image.description,
+      const paragraph = paragraphs.find(
+        (node) =>
+          node.getElementsByTagNameNS(wpNs, 'docPr')[0]?.getAttribute('name') === image.description,
       )!;
       expect(paragraph).toBeDefined();
       const blip = paragraph.getElementsByTagNameNS(drawingNs, 'blip')[0];
@@ -426,9 +472,10 @@ describe('Word export', () => {
       expect(extent.getAttribute('cy')).toBe(String(image.heightEmu));
     }
     expect(new Set(targets).size).toBe(2);
-    expect((await result.file('word/document.xml')!.async('string'))).not.toMatch(/\{\{[A-Z]+\}\}/);
+    expect(await result.file('word/document.xml')!.async('string')).not.toMatch(/\{\{[A-Z]+\}\}/);
     const contentTypes = new DOMParser().parseFromString(
-      await result.file('[Content_Types].xml')!.async('string'), 'application/xml',
+      await result.file('[Content_Types].xml')!.async('string'),
+      'application/xml',
     );
     expect(contentTypes.getElementsByTagName('Default')).toHaveLength(1);
   });
@@ -504,8 +551,31 @@ describe('Word export', () => {
     );
     expect(xml).toContain('TRAYNAME old');
   });
-  it.each(['LV', 'MV'])(
-    'generates the shipped %s template entirely through Variables API, including images and cable table',
+  it('uses the same width marker for different projects and keeps zero distinct from missing', () => {
+    const first = createContext(),
+      second = createContext();
+    second.project.name = 'Other project';
+    second.tray.widthMm = 300;
+    second.freeWidthMm = 0;
+    const a = buildTrayPlaceholderValues(first).values,
+      b = buildTrayPlaceholderValues(second).values;
+    expect(TRAY_REPORT_PLACEHOLDERS['tray-details:width']).toBe('{{TRAYWIDTH}}');
+    expect(a['tray-details:width']).toBe('600 mm');
+    expect(b['tray-details:width']).toBe('300 mm');
+    expect(a['tray-details:free-width']).toBe('*****');
+    expect(b['tray-details:free-width']).toBe('0');
+  });
+  it('resolves every non-document placeholder through the report generator', () => {
+    const bundle = buildTrayPlaceholderValues(createContext());
+    for (const field of definitions().filter((row) => row.source !== 'Document')) {
+      expect(
+        bundle.values[field.id] ?? bundle.tables[field.id] ?? bundle.images[field.id],
+        field.id,
+      ).toBeDefined();
+    }
+  });
+  it.each(['LV', 'MV', 'Space'])(
+    'generates the shipped %s template through Reports Variables, including images and cable table',
     async (voltage) => {
       const context = createContext();
       const bundle = buildTrayPlaceholderValues(context);
@@ -543,16 +613,30 @@ describe('Word export', () => {
       const templateBytes = Uint8Array.from(
         readFileSync(`Template files/ReportMacroTemplate_${voltage}.docx`),
       );
+      const check = await checkReportTemplate(templateBytes, definitions());
+      expect(check.errors).toEqual([]);
+      expect(new Set(check.occurrences.map((hit) => hit.token)).size).toBe(
+        voltage === 'Space' ? 31 : voltage === 'MV' ? 60 : 59,
+      );
+      for (const field of definitions())
+        for (const alias of field.aliases) {
+          if (tables[field.token]) tables[alias] = tables[field.token];
+          else if (images[field.token]) images[alias] = images[field.token];
+          else
+            replacements[alias] =
+              field.source === 'Document' ? 'DOC-001' : replacements[field.token];
+        }
       const template = new Blob([templateBytes]);
       const output = await replaceDocxPlaceholders(template, replacements, { tables, images });
       const bytes = await blobBytes(output);
       const zip = await JSZip.loadAsync(bytes);
       const xml = await zip.file('word/document.xml')!.async('string');
       expect(xml).not.toMatch(/\{\{[A-Z]+\}\}/);
-      expect(xml).toContain('PASS - Design load');
+      if (voltage !== 'Space') expect(xml).toContain('PASS - Design load');
       expect(xml).toContain('LV-C001');
       expect(xml).toContain('w:tblHeader');
-      expect(xml.match(/<w:drawing>/g)).toHaveLength(voltage === 'MV' ? 5 : 3);
+      if (voltage !== 'Space')
+        expect(xml.match(/<w:drawing>/g)).toHaveLength(voltage === 'MV' ? 5 : 3);
       if (voltage === 'MV') {
         expect(xml).toContain(
           'The minimum distance of cable bundle/trefoil is 2x outer cable diameter (2d).',
@@ -572,6 +656,8 @@ describe('Word export', () => {
       for (const name of Object.keys(zip.files).filter((name) => /^word\/.*\.xml$/.test(name))) {
         const part = await zip.file(name)!.async('string');
         expect(part).not.toMatch(/\{\{[A-Z]+\}\}/);
+        if (voltage === 'Space')
+          for (const hit of check.occurrences) expect(part).not.toContain(hit.token);
         const doc = new DOMParser().parseFromString(part, 'application/xml');
         for (const node of Array.from(
           doc.getElementsByTagNameNS(
@@ -585,7 +671,7 @@ describe('Word export', () => {
       expect(await zip.file('[Content_Types].xml')!.async('string')).toContain('image/png');
       if (process.env.REPORT_QA) {
         mkdirSync('.data/report-qa', { recursive: true });
-        const exampleName = voltage === 'LV' ? 'filled-example' : 'filled-example-MV';
+        const exampleName = voltage === 'LV' ? 'filled-example' : 'filled-example-' + voltage;
         writeFileSync(`.data/report-qa/${exampleName}.docx`, Buffer.from(bytes));
       }
     },

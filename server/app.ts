@@ -1,3 +1,4 @@
+import { reportVariablesRouter } from './routes/reportVariables.js';
 import { pageAssistantRouter, catalogQuestionRouter } from './assistant/pageRoutes.js';
 import { materialChangeLogsRouter } from './routes/materialChangeLogsRoutes.js';
 import { withMaterialAuditActor } from './services/materialAuditContext.js';
@@ -148,6 +149,7 @@ export const createApp = (): Express => {
   app.use('/api/materials', authenticate, requireCatalogAccess, withMaterialAuditActor);
   app.use('/api/materials', catalogQuestionRouter);
   app.use('/api/materials/change-logs', materialChangeLogsRouter);
+  app.use('/api/variables', authenticate, reportVariablesRouter(pool));
   app.use('/api/templates', authenticate, requireCatalogAccess);
   app.use('/api/materials/cable-installation-materials', materialCableInstallationMaterialsRouter);
   app.use('/api/materials/tray-installation-materials', materialTrayInstallationMaterialsRouter);

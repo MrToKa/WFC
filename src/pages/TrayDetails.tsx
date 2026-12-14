@@ -1,8 +1,14 @@
+import { TrayValuesPreview } from './TrayDetails/TrayValuesPreview';
+import './reportVariables.css';
 import { AssistantPanel } from './AssistantPanel';
 import { generateId } from '@/utils/generateId';
 import { TrayReportGeneration } from '@/utils/trayReportGeneration';
 import { LoadCurveDrawingService } from './TrayDetails/loadCurveDrawingService';
-import { TRAY_REPORT_PLACEHOLDERS } from './TrayDetails/trayReportVariables';
+import { getCatalog } from '@/api/reportVariables';
+import { definitions } from '../../shared/reportVariables';
+import { checkReportTemplate } from '../../shared/checkReportTemplate';
+import { CABLE_MTO_OPTIONS } from '@/api/types/cable';
+import { fetchCableReportSummary } from '@/api/cables';
 import { canEditProject, canExportChangeLogs, canReadCatalogs } from '@/utils/permissions';
 import type { ChangeEvent, FormEvent } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -21,7 +27,7 @@ import {
   tokens
 } from '@fluentui/react-components';
 import type { CheckboxOnChangeData } from '@fluentui/react-components';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ApiError,
   deleteTray,
@@ -44,17 +50,6 @@ import type {
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import { useProjectTrayPurposes } from '@/hooks/useProjectTrayPurposes';
-import {
-  getProjectPlaceholders,
-  setProjectPlaceholders,
-  clearProjectPlaceholders
-} from '@/utils/projectPlaceholders';
-import {
-  getCustomVariables,
-  setCustomVariables,
-  clearCustomVariables,
-  type CustomVariable
-} from '@/utils/customVariablesStorage';
 import {
   getTrayBundleOverrides,
   clearTrayBundleOverrides,
@@ -754,6 +749,8 @@ export const TrayDetails = () => {
   const loadCurveCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const previewId = params.get('previewVariable');
   const { projectId, trayId } = useParams<{ projectId: string; trayId: string }>();
   const { user, token } = useAuth();
   const { showToast } = useToast();
@@ -2432,6 +2429,7 @@ export const TrayDetails = () => {
       projectCables,
       trayTemplatePurposeCount,
       trayFreeSpacePercent: freeWidthPercent,
+      freeWidthMm,
       trayOccupiedWidthMm: occupiedWidthMm,
       occupiedWidthFormula,
       includeGroundingCable,
@@ -2472,6 +2470,7 @@ export const TrayDetails = () => {
     projectCableTypes,
     projectCables,
     trayTemplatePurposeCount,
+    freeWidthMm,
     freeWidthPercent,
     occupiedWidthMm,
     occupiedWidthFormula,
@@ -2575,80 +2574,8 @@ export const TrayDetails = () => {
       return;
     }
 
-    const placeholderKeyCandidates = [
-      canonicalProjectId,
-      projectId && projectId !== canonicalProjectId ? projectId : null
-    ].filter(
-      (value, index, array): value is string =>
-        Boolean(value) && array.indexOf(value) === index
-    );
-
-    let storedPlaceholders: Record<string, string> = {};
-    let placeholdersSourceKey: string | null = null;
-
-    for (const candidate of placeholderKeyCandidates) {
-      if (!candidate) {
-        continue;
-      }
-      const candidateValues = getProjectPlaceholders(candidate);
-      if (Object.keys(candidateValues).length > 0) {
-        storedPlaceholders = candidateValues;
-        placeholdersSourceKey = candidate;
-        break;
-      }
-    }
-
-    if (
-      placeholdersSourceKey &&
-      placeholdersSourceKey !== canonicalProjectId
-    ) {
-      setProjectPlaceholders(canonicalProjectId, storedPlaceholders);
-      clearProjectPlaceholders(placeholdersSourceKey);
-    }
-
-    const resolveCustomVariables = (): CustomVariable[] => {
-      if (!canonicalProjectId) {
-        return [];
-      }
-      const keyCandidates = [
-        canonicalProjectId,
-        projectId && projectId !== canonicalProjectId ? projectId : null
-      ].filter(
-        (value, index, array): value is string =>
-          Boolean(value) && array.indexOf(value) === index
-      );
-
-      let variables: CustomVariable[] = [];
-      let sourceKey: string | null = null;
-
-      for (const candidate of keyCandidates) {
-        if (!candidate) {
-          continue;
-        }
-        const candidateVariables = getCustomVariables(candidate);
-        if (candidateVariables.length > 0) {
-          variables = candidateVariables;
-          sourceKey = candidate;
-          break;
-        }
-      }
-
-      if (
-        sourceKey &&
-        sourceKey !== canonicalProjectId &&
-        variables.length > 0
-      ) {
-        setCustomVariables(canonicalProjectId, variables);
-        clearCustomVariables(sourceKey);
-      }
-
-      return variables;
-    };
-
-    const customVariables = resolveCustomVariables();
-    const customVariableIds = new Set(customVariables.map((item) => item.id));
-    const customPlaceholderTokens = new Set<string>();
-
+      const catalog = await generation.wait(getCatalog(token));
+      const fields = definitions(catalog.changes);
       generation.assertCurrent();
       const frozenLoadCurveCanvas = document.createElement('canvas');
       const frozenBundleCanvas = document.createElement('canvas');
@@ -2721,7 +2648,27 @@ export const TrayDetails = () => {
       const { blob: templateBlob } =
         await generation.wait(templateDownloadPromise);
 
-    const placeholderBundle = buildTrayPlaceholderValues({
+      const bytes = await generation.wait(templateBlob.arrayBuffer());
+      const check = await generation.wait(checkReportTemplate(new Uint8Array(bytes), fields));
+      if (check.errors.length) throw new Error(check.errors.slice(0, 4).join(' · '));
+      const used = new Set(check.occurrences.map(item => item.token));
+      const documentData = new Map<string, string>();
+      for (const field of fields.filter(item => item.source === 'Document')) {
+        if (![field.token, ...field.aliases].some(marker => used.has(marker))) continue;
+        const value = window.prompt('Enter ' + field.name.toLowerCase() + ' for this report')?.trim();
+        if (!value || /[{}]/.test(value)) throw new Error('Provide a valid ' + field.name.toLowerCase() + '.');
+        documentData.set(field.id, value);
+      }
+      let mtoSummary: string | undefined;
+      if (check.occurrences.some(item => item.id === 'table:cable-report:main')) {
+        const input = window.prompt('Select MTO scope (' + CABLE_MTO_OPTIONS.join(', ') + ')');
+        const mto = CABLE_MTO_OPTIONS.find(value => value.toLowerCase() === input?.trim().toLowerCase());
+        if (!mto) throw new Error('Select a valid Cable MTO scope.');
+        const { summary } = await generation.wait(fetchCableReportSummary(projectId, { mto }));
+        mtoSummary = mto + ' · ' + summary.cableCount + ' cables · ' + summary.totalDesignLength + ' m';
+      }
+      const placeholderBundle = buildTrayPlaceholderValues({
+      mtoSummary,
       ...trayReportBaseContext,
       projectFiles: projectFilesList,
       loadCurveImageFileName: loadCurve,
@@ -2735,38 +2682,13 @@ export const TrayDetails = () => {
       > = {};
       const imagePlaceholderSources: Record<string, PlaceholderImageSource> = {};
 
-      for (const variable of customVariables) {
-        const placeholderToken = storedPlaceholders[variable.id];
-        if (!placeholderToken) {
-          continue;
-        }
-        const replacementValue =
-          variable.name.trim() === ''
-            ? MISSING_VALUE_PLACEHOLDER
-            : variable.name.trim();
-        textReplacements[placeholderToken] = replacementValue;
-        customPlaceholderTokens.add(placeholderToken);
-      }
-
-      for (const [rowId, placeholder] of [
-        ...Object.entries(TRAY_REPORT_PLACEHOLDERS),
-        ...Object.entries(storedPlaceholders),
-      ]) {
-        if (customVariableIds.has(rowId)) {
-          continue;
-        }
-        const trimmedPlaceholder = placeholder?.trim();
-        if (!trimmedPlaceholder) {
-          continue;
-        }
-
+      for (const field of fields) {
+        const rowId = field.id;
+        for (const trimmedPlaceholder of [field.token, ...field.aliases]) {
+        if (!used.has(trimmedPlaceholder)) continue;
         const tableDefinition = placeholderBundle.tables[rowId];
         if (tableDefinition) {
           tableReplacements[trimmedPlaceholder] = tableDefinition;
-          continue;
-        }
-
-        if (customPlaceholderTokens.has(trimmedPlaceholder)) {
           continue;
         }
 
@@ -2815,21 +2737,18 @@ export const TrayDetails = () => {
           continue;
         }
 
-        const resolvedValue = placeholderBundle.values[rowId] ?? '';
-        if (
-          trimmedPlaceholder in textReplacements &&
-          textReplacements[trimmedPlaceholder] !== resolvedValue &&
-          resolvedValue !== ''
-        ) {
-          console.warn(
-            `Placeholder "${trimmedPlaceholder}" has multiple values; keeping the first one.`
-          );
-          continue;
+        const value = field.value ?? documentData.get(rowId) ?? placeholderBundle.values[rowId] ?? MISSING_VALUE_PLACEHOLDER;
+        const unitFlags = new Set(check.occurrences.filter(hit => hit.token === trimmedPlaceholder).map(hit => hit.inlineUnit));
+        const bare = value.replace(/\s+(mm|m|kg\/m|kg|kN\/m|kN|%)$/i, '');
+        if (unitFlags.size > 1 && bare !== value) throw new Error('Use consistent units after ' + trimmedPlaceholder);
+        textReplacements[trimmedPlaceholder] = unitFlags.has(true) ? bare : value;
         }
-        textReplacements[trimmedPlaceholder] = resolvedValue;
       }
 
       const resolvedImagePlaceholders = await generation.wait(prepareImageDefinitions(pendingImagePlaceholders));
+      for (const imageToken of Object.keys(imagePlaceholderSources)) {
+        if (!resolvedImagePlaceholders[imageToken]) throw new Error('Missing image for ' + imageToken);
+      }
       const resolvedTextReplacements = resolveTrayReportImageFallbacks(
         textReplacements,
         imagePlaceholderSources,
@@ -2853,6 +2772,7 @@ export const TrayDetails = () => {
 
       if (latestDrawingContext.current !== drawingContext) throw new Error('The selected tray or login changed. Generate a fresh report.');
       const exportBody = {
+        catalogVersion: catalog.version,
         schemaVersion: 'pathfinder.tray-drawing-export.write.v1' as const,
         snapshotId: drawingResponse.snapshot.snapshotId, expectedContentSha256: drawingResponse.snapshot.contentSha256,
         idempotencyKey: generateId(), files: [
@@ -2928,6 +2848,9 @@ export const TrayDetails = () => {
 
   return (
     <section className={styles.root}>
+      {previewId && canReadCatalogs(user) && trayReportBaseContext && token && drawingResponse && (
+        <TrayValuesPreview key={JSON.stringify([projectId, trayId, user?.id])} id={previewId} token={token} context={trayReportBaseContext} />
+      )}
       <fieldset disabled={isGeneratingReport} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
       <TrayDetailsHeader
         tray={tray}

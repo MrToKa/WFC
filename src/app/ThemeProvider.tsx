@@ -88,7 +88,9 @@ export const ThemeProvider = ({ children }: PropsWithChildren) => {
     setMode((previous) => (previous === 'light' ? 'dark' : 'light'));
   }, []);
 
-  const theme = useMemo(() => (mode === 'dark' ? webDarkTheme : webLightTheme), [mode]);
+  const theme = useMemo(() => (mode === 'dark'
+    ? { ...webDarkTheme, colorNeutralBackground1: '#11161e', colorNeutralBackground2: '#1a202b', colorNeutralBackground3: '#242e3c', colorBrandForegroundLink: '#75baff', colorBrandBackground2: '#173758' }
+    : { ...webLightTheme, colorNeutralBackground1: '#f5f7fa', colorNeutralBackground2: '#ffffff', colorNeutralBackground3: '#eaf0f6', colorBrandForegroundLink: '#005697' }), [mode]);
 
   const value = useMemo<ThemeContextValue>(
     () => ({

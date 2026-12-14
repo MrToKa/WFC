@@ -1,3 +1,4 @@
+import { initializeReportCatalog } from './services/reportCatalog.js';
 import { initializeProjectTrayPurposeSchema } from './services/projectTrayPurposeService.js';
 import { initializeStandardMaterialCategories } from './services/standardMaterialCategorySchema.js';
 import { TRAY_AUTO_LENGTH_CAPTURE_SQL } from './services/trayAutoLengthCaptureService.js';
@@ -31,6 +32,7 @@ export async function initializeDatabase(): Promise<void> {
     );
   `);
 
+  await initializeReportCatalog(pool);
   await pool.query(`
     CREATE TABLE IF NOT EXISTS account_openai_keys (
       user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,

@@ -1,5 +1,7 @@
+import { useAuth } from '@/context/AuthContext';
+import { canReadCatalogs } from '@/utils/permissions';
 import { lazy, type ComponentType } from 'react';
-import { createBrowserRouter, Navigate, type RouteObject } from 'react-router-dom';
+import { createBrowserRouter, Navigate, useSearchParams, type RouteObject } from 'react-router-dom';
 import { AppShell } from '@/app/AppShell';
 import { RedirectIfAuthenticated, RequireAdmin, RequireCatalogAccess, RequireAuth } from '@/components/AuthGuards';
 
@@ -9,6 +11,7 @@ const lazyPage = <Name extends string>(
 ) => lazy(async () => ({ default: (await load())[name] }));
 
 const Account = lazyPage(() => import('@/pages/Account'), 'Account');
+const ReportsVariables = lazyPage(() => import('@/pages/ReportsVariables'), 'ReportsVariables');
 const Materials = lazyPage(() => import('@/pages/Materials'), 'Materials');
 const Templates = lazyPage(() => import('@/pages/Templates'), 'Templates');
 const AdminPanel = lazyPage(() => import('@/pages/AdminPanel'), 'AdminPanel');
@@ -53,6 +56,14 @@ const MaterialSupportDetails = lazyPage(
   'MaterialSupportDetails',
 );
 
+function ProjectEntry() {
+  const [params] = useSearchParams();
+  const { user } = useAuth();
+  return params.get('tab') === 'variables-api' && canReadCatalogs(user)
+    ? <Navigate replace to="/reports-variables" />
+    : <ProjectDetails />;
+}
+
 export const routes: RouteObject[] = [
   {
     path: '/',
@@ -73,6 +84,11 @@ export const routes: RouteObject[] = [
           </RequireAuth>
         ),
       },
+      {
+        path: 'reports-variables',
+        element: <RequireCatalogAccess><ReportsVariables /></RequireCatalogAccess>,
+      },
+      { path: 'variables-api', element: <Navigate replace to="/reports-variables" /> },
       {
         path: 'materials',
         element: (
@@ -157,7 +173,7 @@ export const routes: RouteObject[] = [
         path: 'projects/:projectId',
         element: (
           <RequireAuth>
-            <ProjectDetails />
+            <ProjectEntry />
           </RequireAuth>
         ),
       },

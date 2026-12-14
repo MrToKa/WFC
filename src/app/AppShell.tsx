@@ -1,3 +1,4 @@
+import { applicationName } from './identity';
 import { AssistantPanel } from '@/pages/AssistantPanel';
 import { Suspense } from 'react';
 import {
@@ -29,8 +30,9 @@ const AUTH_LINKS: NavLinkConfig[] = [
 const ADMIN_LINKS: NavLinkConfig[] = [
   { to: '/materials', label: 'Materials' },
   { to: '/templates', label: 'Templates' },
-  { to: '/admin', label: 'Admin' },
+  { to: '/reports-variables', label: 'Reports Variables' },
   { to: '/preparer', label: 'Model preparer' },
+  { to: '/admin', label: 'Admin' },
 ] as const;
 
 const GUEST_LINKS: NavLinkConfig[] = [
@@ -62,13 +64,17 @@ const useStyles = makeStyles({
     flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: '1rem',
-    ...shorthands.padding('0.75rem', '1.5rem'),
+    gap: '0.5rem',
+    ...shorthands.padding('0.5rem', '1rem'),
     '@media (max-width: 768px)': {
       ...shorthands.padding('0.75rem', '1rem'),
     },
   },
   brandLink: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '10px',
+    minWidth: 0,
     textDecoration: 'none',
     color: tokens.colorNeutralForeground1,
     ':focus-visible': {
@@ -79,13 +85,16 @@ const useStyles = makeStyles({
   },
   brandText: {
     fontWeight: tokens.fontWeightSemibold,
-    fontSize: tokens.fontSizeHero700,
-    lineHeight: tokens.lineHeightHero700,
+    fontSize: '13px',
+    lineHeight: '16px',
+    maxWidth: '168px',
+    '@media (max-width: 720px)': { display: 'none' },
+    margin: 0,
   },
   headerNav: {
     display: 'flex',
     alignItems: 'center',
-    gap: '0.75rem',
+    gap: '0.25rem',
     flexWrap: 'wrap',
     minWidth: 0,
     '@media (max-width: 768px)': {
@@ -152,7 +161,7 @@ const useStyles = makeStyles({
   main: {
     minWidth: 0,
     overflow: 'auto',
-    ...shorthands.padding('1.5rem'),
+    ...shorthands.padding('1rem'),
     '@media (max-width: 768px)': {
       ...shorthands.padding('1rem'),
     },
@@ -188,9 +197,12 @@ export const AppShell = () => {
     <div className={styles.root}>
       <header className={styles.header}>
         <div className={styles.headerContent}>
-          <Link to="/" className={styles.brandLink}>
+          <Link to="/" className={styles.brandLink} aria-label={applicationName} title={applicationName}>
+            <img src="/2jcp.png" alt="" width="112" height="32"
+              style={{ background: 'white', padding: 4, borderRadius: 4 }}
+              onError={event => { event.currentTarget.hidden = true; }} />
             <Text as="h1" className={styles.brandText}>
-              ACS App
+              {applicationName}
             </Text>
           </Link>
           <nav aria-label="Primary" className={styles.headerNav}>

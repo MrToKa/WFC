@@ -89,6 +89,8 @@ export type TrayPlaceholderContext = {
   projectFiles: ProjectFile[];
   trayTemplatePurposeCount: number;
   trayFreeSpacePercent: number | null;
+  freeWidthMm?: number | null;
+  mtoSummary?: string;
   trayOccupiedWidthMm: number | null;
   occupiedWidthFormula?: string | null;
   includeGroundingCable: boolean;
@@ -301,14 +303,15 @@ export const buildTrayPlaceholderValues = (
 
   const trayFreeSpaceFormula =
     trayWidthSourceMm !== null &&
-    !Number.isNaN(trayWidthSourceMm) &&
+    trayWidthSourceMm > 0 &&
     trayOccupiedWidthMm !== null &&
     !Number.isNaN(trayOccupiedWidthMm) &&
     trayFreeSpacePercent !== null &&
-    !Number.isNaN(trayFreeSpacePercent)
-      ? `${trayOccupiedWidthMm > trayWidthSourceMm ? 'max(0, ' : ''}((${numberFormatter.format(trayWidthSourceMm)} - ${numberFormatter.format(
+    !Number.isNaN(trayFreeSpacePercent) &&
+    (context.freeWidthMm == null || Math.abs(trayWidthSourceMm - trayOccupiedWidthMm - context.freeWidthMm) < 1e-6)
+      ? `((${numberFormatter.format(trayWidthSourceMm)} - ${numberFormatter.format(
           trayOccupiedWidthMm,
-        )}) / ${numberFormatter.format(trayWidthSourceMm)}) * 100${trayOccupiedWidthMm > trayWidthSourceMm ? ')' : ''} = ${percentageFormatter.format(
+        )}) / ${numberFormatter.format(trayWidthSourceMm)}) * 100 = ${percentageFormatter.format(
           trayFreeSpacePercent,
         )} %`
       : null;
@@ -417,6 +420,31 @@ export const buildTrayPlaceholderValues = (
       : null;
 
   // Detail section
+  addValue('details:connection-gap', formatNumberWithUnit(numberFormatter, project.connectionGap, 'm'));
+  addValue('details:end-connection-length', formatNumberWithUnit(numberFormatter, project.endConnectionLength, 'm'));
+  addValue('details:additional-bending-percent', formatPercent(percentageFormatter, project.additionalBendingPercent));
+  addValue('details:secondary-trigger-distance', formatNumberWithUnit(numberFormatter, project.secondaryTriggerDistance, 'm'));
+  addValue('table:cable-report:main', context.mtoSummary);
+  const free = context.freeWidthMm ?? null;
+  const width = trayWidthSourceMm !== null && trayWidthSourceMm > 0 ? trayWidthSourceMm : null;
+  const target = width !== null && minFreeSpacePercent !== null ? width * (1 - minFreeSpacePercent / 100) : null;
+  const numeric = (id: string, value: number | null) => addValue('tray-details:' + id, formatNumber(numberFormatter, value));
+  numeric('cable-count', new Set(trayCables.map(cable => cable.id ?? cable.cableId)).size);
+  numeric('free-width', free);
+  numeric('width-deficit', free === null ? null : Math.max(0, -free));
+  numeric('width-used', width === null || trayOccupiedWidthMm === null ? null : 100 * trayOccupiedWidthMm / width);
+  numeric('target-maximum-occupied-width', target);
+  numeric('required-width-reduction', target === null || trayOccupiedWidthMm === null ? null : Math.max(0, trayOccupiedWidthMm - target));
+  numeric('tray-length-in-metres', tray.lengthMm === null ? null : tray.lengthMm / 1000);
+  numeric('useful-tray-height', usefulTrayHeightMm);
+  numeric('support-count', supportsCount);
+  addValue('tray-details:length-source', tray.lengthSource);
+  addValue('tray-details:grounding-weight-per-metre', includeGroundingCable ? formatNumber(numberFormatter, context.groundingCableWeightKgPerM) : 'Not applicable');
+  addValue('tray-details:width-status', width === null || free === null || trayFreeSpacePercent === null
+    ? 'MISSING_DATA' : free < 0 ? 'DEFICIT'
+    : minFreeSpacePercent !== null && trayFreeSpacePercent < minFreeSpacePercent ? 'BELOW_MINIMUM'
+    : maxFreeSpacePercent !== null && trayFreeSpacePercent > maxFreeSpacePercent ? 'ABOVE_MAXIMUM'
+    : minFreeSpacePercent === null && maxFreeSpacePercent === null ? 'NO_TARGET' : 'OK');
   addValue('details:project-number', fallbackText(project.projectNumber));
   addValue('details:project-name', fallbackText(project.name));
   addValue('details:customer', fallbackText(project.customer));

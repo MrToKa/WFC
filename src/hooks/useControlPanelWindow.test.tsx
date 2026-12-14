@@ -128,7 +128,7 @@ describe('stable control panel window', () => {
     document.body.className = 'dark-theme'; document.documentElement.dir = 'rtl';
     const view = render(<div className="control-theme"><Harness /></div>);
     fireEvent.click(screen.getByRole('button', { name: 'Pop-up control panel' }));
-    expect(popup.document.title).toBe('ACS App — Control panel');
+    expect(popup.document.title).toBe('2JCP engineering and installations management app — Control panel');
     expect(popup.document.body.className).toBe('dark-theme');
     expect(popup.document.documentElement.dir).toBe('rtl');
     expect(popup.document.querySelector('.control-theme')).not.toBeNull();

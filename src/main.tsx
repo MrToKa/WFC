@@ -1,3 +1,4 @@
+import { applicationName } from '@/app/identity';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { RouterProvider } from 'react-router-dom';
@@ -6,6 +7,7 @@ import { router } from '@/routes/router';
 import { AuthProvider } from '@/context/AuthContext';
 import { ToastProvider } from '@/context/ToastContext';
 
+document.title = applicationName;
 const rootElement = document.getElementById('root');
 
 if (!rootElement) {

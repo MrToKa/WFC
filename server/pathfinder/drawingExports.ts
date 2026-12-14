@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS pf_drawing_export_files(
  export_id uuid NOT NULL REFERENCES pf_drawing_exports(id) ON DELETE CASCADE,kind text NOT NULL,file_id uuid NOT NULL,
  object_key text NOT NULL,content_sha256 text NOT NULL,size_bytes bigint NOT NULL,PRIMARY KEY(export_id,kind)
 );
+ALTER TABLE pf_drawing_exports ADD COLUMN IF NOT EXISTS catalog_version integer;
 CREATE OR REPLACE FUNCTION pf_drawing_export_record_guard() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
  IF TG_OP='DELETE' AND NOT EXISTS(SELECT 1 FROM projects WHERE id=OLD.project_id) THEN RETURN OLD;END IF;
  IF TG_OP='UPDATE' AND OLD.receipt IS NULL AND NEW.receipt IS NOT NULL AND
@@ -79,6 +80,13 @@ async function prior(c: PoolClient, projectId: string, trayId: string, who: JobP
 
 /** Objects are journalled before upload. Unknown commit outcomes retain their objects;
  * retry reconciles the exact command rather than deleting possibly committed files. */
+async function verifyCatalog(c:PoolClient,version:number | undefined) {
+  if(version===undefined)fail('REPORT_CATALOG_CHANGED');
+  await c.query("SELECT pg_advisory_xact_lock_shared(hashtext('report-catalog-v1'))");
+  const result=await c.query('SELECT version FROM variable_catalog_versions WHERE active');
+  if(result.rows[0]?.version!==version)fail('REPORT_CATALOG_CHANGED');
+}
+
 export async function exportTrayDrawing(pool: Pool, projectId: string, trayId: string, who: JobPrincipal, raw: DrawingExportWrite) {
   const { command, files, requestSha256 } = decodeDrawingExport(raw);
   const planned = await drawingAccessTransaction(pool, projectId, who, async (c, authority) => {
@@ -87,14 +95,16 @@ export async function exportTrayDrawing(pool: Pool, projectId: string, trayId: s
       if (existing.request_sha256 !== requestSha256) return fail('IDEMPOTENCY_CONFLICT');
       validateDrawingExportStage(existing.stage, projectId, existing.id, files);
       if (existing.receipt) return { receipt: drawingExportReceiptSchema.parse(existing.receipt), stage: existing.stage };
+      await verifyCatalog(c,command.catalogVersion);
       await assertCurrentDrawingSnapshot(c, projectId, trayId, command.snapshotId, command.expectedContentSha256, authority);
       return { receipt: null, stage: existing.stage };
     }
+    await verifyCatalog(c,command.catalogVersion);
     await assertCurrentDrawingSnapshot(c, projectId, trayId, command.snapshotId, command.expectedContentSha256, authority);
     const exportId = randomUUID();
     const stage: Stage = { exportId, files: files.map(({ bytes: _bytes, ...file }) => ({ ...file, id: randomUUID(), objectKey: `projects/${projectId}/drawing-exports/${exportId}/${file.kind}-${randomUUID()}` })) };
     validateDrawingExportStage(stage, projectId, exportId, files);
-    await c.query('INSERT INTO pf_drawing_exports(id,project_id,tray_id,actor_id,login_id,idempotency_key,request_sha256,snapshot_id,content_sha256,stage) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)', [exportId, projectId, trayId, who.userId, who.loginId, command.idempotencyKey, requestSha256, command.snapshotId, command.expectedContentSha256, stage]);
+    await c.query('INSERT INTO pf_drawing_exports(id,project_id,tray_id,actor_id,login_id,idempotency_key,request_sha256,snapshot_id,content_sha256,stage,catalog_version) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)', [exportId, projectId, trayId, who.userId, who.loginId, command.idempotencyKey, requestSha256, command.snapshotId, command.expectedContentSha256, stage, command.catalogVersion??null]);
     return { receipt: null, stage };
   }, { edit: true });
   if (planned.receipt) return { ...planned.receipt, duplicate: true };
@@ -113,6 +123,7 @@ export async function exportTrayDrawing(pool: Pool, projectId: string, trayId: s
     // absent filename slots, before taking the state snapshot lock. Uploads and
     // byte verification have already finished outside this transaction.
     await c.query('LOCK TABLE project_files,project_file_versions IN SHARE ROW EXCLUSIVE MODE');
+    await verifyCatalog(c,command.catalogVersion);
     await assertCurrentDrawingSnapshot(c, projectId, trayId, command.snapshotId, command.expectedContentSha256, authority);
     // Output records and file versions commit together and do not become source
     // dependencies merely because a generated report was saved.

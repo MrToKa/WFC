@@ -1,7 +1,6 @@
 import { useProjectTrayPurposes } from '@/hooks/useProjectTrayPurposes';
 import { ControlPanelPart, ControlPanelWindow } from '@/components/ControlPanelWindow';
 import { projectTrayPurposesRequest } from '@/api/projectTrayPurposes';
-import { TRAY_REPORT_VARIABLES } from './TrayDetails/trayReportVariables';
 import { canEditProject, canExportChangeLogs, canReadCatalogs } from '@/utils/permissions';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -34,12 +33,8 @@ import { CableListChangeLog, SectionChangeLog } from './ProjectDetails/SectionCh
 import { ProjectFilesTab } from './ProjectDetails/ProjectFilesTab';
 import { RoxtecTab } from './ProjectDetails/RoxtecTab';
 import { ChangeOrdersTab } from './ProjectDetails/ChangeOrdersTab';
-import {
-  VariablesApiTab,
-  type VariablesApiSection,
-  type VariablesApiTable,
-  type VariablesApiRow,
-} from './ProjectDetails/VariablesApiTab';
+import './projectNavigation.css';
+import { Settings20Regular, Navigation20Regular, Home20Regular, Folder20Regular, PlugConnected20Regular, Box20Regular, Map20Regular, DrawShape20Regular, Location20Regular, List20Regular, Grid20Regular, Document20Regular, History20Regular, Warning20Regular } from '@fluentui/react-icons';
 import { useCableListSection } from './ProjectDetails/hooks/useCableListSection';
 import { useCableReportSummary } from './ProjectDetails/hooks/useCableReportSummary';
 import { useCableTypesSection } from './ProjectDetails/hooks/useCableTypesSection';
@@ -55,18 +50,13 @@ import { useTrayTypeDetails } from './ProjectDetails/hooks/useTrayTypeDetails';
 import { useProjectFilesSection } from './ProjectDetails/hooks/useProjectFilesSection';
 import { useCableLayoutSettings } from './ProjectDetails/hooks/useCableLayoutSettings';
 import { useCustomBundleRanges } from './ProjectDetails/hooks/useCustomBundleRanges';
-import {
-  PROJECT_FILE_CATEGORIES,
-  PROJECT_FILE_CATEGORY_LABELS,
-  getProjectFileCategory,
-} from './ProjectDetails/projectFileUtils';
-import { useMaterialData } from './TrayDetails/hooks';
 
 import { AssistantPanel } from './AssistantPanel';
 import { LocatorPanel } from './ProjectDetails/LocatorPanel';
 
 const VALID_TABS: ProjectDetailsTab[] = [
   'details',
+  'settings',
   'locator',
   'cables',
   'cable-list',
@@ -78,7 +68,6 @@ const VALID_TABS: ProjectDetailsTab[] = [
   'cable-report',
   'change-orders',
   'internal-ncrs',
-  'variables-api',
 ];
 
 const ADMIN_TABS: ProjectDetailsTab[] = [
@@ -86,7 +75,6 @@ const ADMIN_TABS: ProjectDetailsTab[] = [
   'change-orders',
   'internal-ncrs',
   'files',
-  'variables-api',
 ];
 
 export const ProjectDetails = () => {
@@ -110,40 +98,11 @@ export const ProjectDetails = () => {
   purposeScope.current = JSON.stringify([projectId, token]);
   const canViewAll = canReadCatalogs(user);
   const requestedTab = searchParams.get('tab');
-  const locatorRequested = requestedTab === 'locator' || requestedTab === 'location-review';
-  const routingTabRequested = locatorRequested || requestedTab === 'routings-viewer' || searchParams.get('tab') === 'pathfinder' && Boolean(user?.isAdmin);
-  const { materialTrays } = useMaterialData(routingTabRequested ? undefined : projectId, canViewAll && !routingTabRequested);
+  const [collapsed, setCollapsed] = useState(false);
   const canExport = Boolean(token && (canViewAll || user?.role === 'technician'));
   const canExportHistory = canExportChangeLogs(user, token);
   const canReadFiles = canViewAll || user?.role === 'technician';
   const canManageCables = canEdit && Boolean(token);
-
-  const findMaterialTrayByType = useCallback(
-    (trayType: string | null | undefined) => {
-      if (!trayType) {
-        return null;
-      }
-      const normalized = trayType.trim().toLowerCase();
-      if (!normalized) {
-        return null;
-      }
-      return (
-        materialTrays.find(
-          (materialTray) => materialTray.type.trim().toLowerCase() === normalized,
-        ) ?? null
-      );
-    },
-    [materialTrays],
-  );
-
-  const findMaterialTrayManufacturer = useCallback(
-    (trayType: string | null | undefined): string | null => {
-      const match = findMaterialTrayByType(trayType);
-      const manufacturer = match?.manufacturer?.trim();
-      return manufacturer ? (manufacturer === '' ? null : manufacturer) : null;
-    },
-    [findMaterialTrayByType],
-  );
 
   const canReadAssistant = canEdit || user?.role === 'technician';
   const tabParam = (requestedTab === 'location-review' ? 'locator' : requestedTab) as ProjectDetailsTab | null;
@@ -578,591 +537,6 @@ export const ProjectDetails = () => {
   const minFreeSpacePercent = project?.cableLayout?.minFreeSpacePercent ?? null;
   const maxFreeSpacePercent = project?.cableLayout?.maxFreeSpacePercent ?? null;
   const trayFreeSpaceById = serverTrayFreeSpaceById;
-  const variablesApiSections = useMemo<VariablesApiSection[]>(() => {
-    if (!project) {
-      return [];
-    }
-
-    const numberFormatter = new Intl.NumberFormat();
-    const percentFormatter = new Intl.NumberFormat(undefined, {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    });
-    const dateTimeFormatter = new Intl.DateTimeFormat(undefined, {
-      dateStyle: 'medium',
-      timeStyle: 'short',
-    });
-
-    const fallbackText = (value: string | null | undefined): string => {
-      if (value === null || value === undefined) {
-        return '-';
-      }
-      const trimmed = value.trim();
-      return trimmed === '' ? '-' : trimmed;
-    };
-
-    const formatNumberWithUnit = (value: number | null | undefined, unit?: string): string => {
-      const formatted = formatNumeric(typeof value === 'number' ? value : (value ?? null));
-      return formatted === '-' ? '-' : unit ? `${formatted} ${unit}` : formatted;
-    };
-
-    const yesNo = (value: boolean | null | undefined): string => {
-      if (value === null || value === undefined) {
-        return '-';
-      }
-      return value ? 'Yes' : 'No';
-    };
-
-    const formatPercentValue = (value: number | null | undefined): string => {
-      if (value === null || value === undefined) {
-        return '-';
-      }
-      return `${percentFormatter.format(value)} %`;
-    };
-
-    const formatRowCount = (count: number): string => {
-      const normalized = count < 0 ? 0 : count;
-      return `${numberFormatter.format(normalized)} ${normalized === 1 ? 'row' : 'rows'}`;
-    };
-
-    const formatDateTime = (value: string | null | undefined): string => {
-      if (!value) {
-        return '-';
-      }
-      return dateTimeFormatter.format(new Date(value));
-    };
-
-    const buildTableVariable = ({
-      sectionId,
-      tableId,
-      label,
-      displayName,
-      recordCount,
-      note,
-    }: {
-      sectionId: string;
-      tableId: string;
-      label: string;
-      displayName?: string;
-      recordCount?: number | null;
-      note?: string;
-    }): VariablesApiTable => {
-      const safeCount =
-        typeof recordCount === 'number' && Number.isFinite(recordCount) ? recordCount : null;
-      const summaryParts: string[] = [];
-
-      if (note) {
-        summaryParts.push(note);
-      } else {
-        summaryParts.push('Entire table export');
-      }
-
-      if (safeCount !== null) {
-        summaryParts.push(formatRowCount(safeCount));
-      }
-
-      return {
-        id: `${sectionId}:${tableId}`,
-        label,
-        rows: [
-          {
-            id: `table:${sectionId}:${tableId}`,
-            name: displayName ?? label,
-            value: summaryParts.join(' — '),
-          },
-        ],
-      };
-    };
-
-    const sections: VariablesApiSection[] = [];
-
-    const currentUserDisplay = (() => {
-      if (!user) {
-        return '-';
-      }
-      const name = [user.firstName, user.lastName].filter(Boolean).join(' ').trim();
-      return name !== '' ? name : (user.email ?? '-');
-    })();
-
-    const detailRows: VariablesApiRow[] = [
-      {
-        id: 'details:project-number',
-        name: 'Project number',
-        value: fallbackText(project.projectNumber),
-      },
-      {
-        id: 'details:project-name',
-        name: 'Project name',
-        value: fallbackText(project.name),
-      },
-      {
-        id: 'details:customer',
-        name: 'Customer',
-        value: fallbackText(project.customer),
-      },
-      {
-        id: 'details:manager',
-        name: 'Manager',
-        value: fallbackText(project.manager),
-      },
-      {
-        id: 'details:description',
-        name: 'Description',
-        value: fallbackText(project.description),
-      },
-      {
-        id: 'details:current-user',
-        name: 'Current user',
-        value: currentUserDisplay,
-      },
-      {
-        id: 'details:created-at',
-        name: 'Created at',
-        value: formattedDates?.created ?? '-',
-      },
-      {
-        id: 'details:updated-at',
-        name: 'Last updated',
-        value: formattedDates?.updated ?? '-',
-      },
-      {
-        id: 'details:connection-gap',
-        name: 'Connection gap',
-        value: formatNumberWithUnit(project.connectionGap, 'm'),
-      },
-      {
-        id: 'details:secondary-tray-length',
-        name: 'Secondary tray length',
-        value: formatNumberWithUnit(project.secondaryTrayLength, 'm'),
-      },
-      {
-        id: 'details:support-distance',
-        name: 'Support distance',
-        value: formatNumberWithUnit(project.supportDistance, 'm'),
-      },
-      {
-        id: 'details:support-weight',
-        name: 'Support weight',
-        value: formatNumberWithUnit(project.supportWeight, 'kg'),
-      },
-      {
-        id: 'details:tray-load-safety-factor',
-        name: 'Tray load safety factor',
-        value: formatNumberWithUnit(project.trayLoadSafetyFactor, '%'),
-      },
-      {
-        id: 'details:additional-bending-percent',
-        name: 'Additional % for bending',
-        value: formatNumberWithUnit(project.additionalBendingPercent, '%'),
-      },
-      {
-        id: 'details:end-connection-length',
-        name: 'For end connection',
-        value: formatNumberWithUnit(project.endConnectionLength, 'm'),
-      },
-      {
-        id: 'details:cable-spacing',
-        name: 'Cable spacing',
-        value: formatNumberWithUnit(project.cableLayout?.cableSpacing, 'mm'),
-      },
-      {
-        id: 'details:bundle-spacing-free',
-        name: 'Bundle spacing counted as free space',
-        value: yesNo(project.cableLayout?.considerBundleSpacingAsFree),
-      },
-      {
-        id: 'details:min-free-space',
-        name: 'Minimum tray free space',
-        value: formatNumberWithUnit(project.cableLayout?.minFreeSpacePercent, '%'),
-      },
-      {
-        id: 'details:max-free-space',
-        name: 'Maximum tray free space',
-        value: formatNumberWithUnit(project.cableLayout?.maxFreeSpacePercent, '%'),
-      },
-    ];
-
-    const detailTables: VariablesApiTable[] =
-      detailRows.length > 0
-        ? [
-            {
-              id: 'details:main',
-              label: 'Main table',
-              rows: detailRows,
-            },
-          ]
-        : [];
-
-    detailTables.push(
-      buildTableVariable({
-        sectionId: 'details',
-        tableId: 'tray-report-templates',
-        label: 'Tray report templates',
-        displayName: 'Tray report templates table',
-        recordCount: trayTemplateRows.length,
-      }),
-    );
-
-    sections.push({
-      id: 'details',
-      label: 'Details',
-      tables: detailTables,
-    });
-
-    sections.push({
-      id: 'cables',
-      label: 'Cable types',
-      tables: [
-        buildTableVariable({
-          sectionId: 'cables',
-          tableId: 'main',
-          label: 'Main table',
-          displayName: 'Cable types main table',
-          recordCount: cableTypes.length,
-        }),
-      ],
-    });
-
-    sections.push({
-      id: 'cable-list',
-      label: 'Cables list',
-      tables: [
-        buildTableVariable({
-          sectionId: 'cable-list',
-          tableId: 'main',
-          label: 'Main table',
-          displayName: 'Cables list main table',
-          recordCount: cables.length,
-        }),
-      ],
-    });
-
-    sections.push({
-      id: 'cable-report',
-      label: 'Cables MTOs',
-      tables: [
-        buildTableVariable({
-          sectionId: 'cable-report',
-          tableId: 'main',
-          label: 'Main table',
-          displayName: 'Cables MTOs main table',
-          recordCount: cables.length,
-        }),
-      ],
-    });
-
-    const cableTypeNameById = new Map<string, string>();
-    cableTypes.forEach((type) => {
-      cableTypeNameById.set(type.id, type.name ?? type.id);
-    });
-
-    const trayTables: VariablesApiTable[] = [
-      buildTableVariable({
-        sectionId: 'trays',
-        tableId: 'main',
-        label: 'Main table',
-        displayName: 'Trays main table',
-        recordCount: trays.length,
-      }),
-    ];
-
-    const sampleTray = trays[0] ?? null;
-    const sampleFreeSpace = sampleTray ? formatPercentValue(trayFreeSpaceById[sampleTray.id] ?? null) : '-';
-    const sampleOccupiedWidth = '-';
-    const describeDynamicValue = (value: string): string =>
-      value === '-' ? 'Dynamic per tray during export' : `${value} (example)`;
-    const calculatedValueNote = 'Calculated per tray during export';
-    const pushTraySection = (sectionId: string, label: string, rows: VariablesApiRow[]) => {
-      if (rows.length === 0) {
-        return;
-      }
-      trayTables.push({
-        id: `trays:${sectionId}`,
-        label,
-        rows,
-      });
-    };
-
-    pushTraySection('details', 'Tray info', [
-      {
-        id: 'tray-details:name',
-        name: 'Tray name',
-        value: describeDynamicValue(fallbackText(sampleTray?.name ?? null)),
-      },
-      {
-        id: 'tray-details:type',
-        name: 'Tray type',
-        value: describeDynamicValue(fallbackText(sampleTray?.type ?? null)),
-      },
-      {
-        id: 'tray-details:manufacturer',
-        name: 'Tray manufacturer',
-        value: describeDynamicValue(
-          fallbackText(findMaterialTrayManufacturer(sampleTray?.type ?? null)),
-        ),
-      },
-      {
-        id: 'tray-details:purpose',
-        name: 'Tray purpose',
-        value: describeDynamicValue(fallbackText(sampleTray?.purpose ?? null)),
-      },
-      {
-        id: 'tray-details:width',
-        name: 'Tray width [mm]',
-        value: describeDynamicValue(formatNumberWithUnit(sampleTray?.widthMm ?? null, 'mm')),
-      },
-      {
-        id: 'tray-details:height',
-        name: 'Tray height [mm]',
-        value: describeDynamicValue(formatNumberWithUnit(sampleTray?.heightMm ?? null, 'mm')),
-      },
-      {
-        id: 'tray-details:length',
-        name: 'Tray length [mm]',
-        value: describeDynamicValue(formatNumberWithUnit(sampleTray?.lengthMm ?? null, 'mm')),
-      },
-      {
-        id: 'tray-details:rung-height',
-        name: 'Rung height [mm]',
-        value: describeDynamicValue('-'),
-      },
-      {
-        id: 'tray-details:useful-height',
-        name: 'Useful tray height [mm]',
-        value: describeDynamicValue('-'),
-      },
-      {
-        id: 'tray-details:material-weight-per-meter',
-        name: 'Tray weight per meter [kg/m]',
-        value: describeDynamicValue('-'),
-      },
-      {
-        id: 'tray-details:tray-type-image',
-        name: 'Tray type picture',
-        value: 'Tray type template image',
-      },
-      {
-        id: 'tray-details:occupied-space',
-        name: 'Space occupied by cables [mm]',
-        value: describeDynamicValue(sampleOccupiedWidth),
-      },
-      {
-        id: 'tray-details:free-space',
-        name: 'Tray free space [%]',
-        value: describeDynamicValue(sampleFreeSpace),
-      },
-      {
-        id: 'tray-details:grounding-flag',
-        name: 'Grounding cable included',
-        value: describeDynamicValue(sampleTray ? yesNo(sampleTray.includeGroundingCable) : '-'),
-      },
-      {
-        id: 'tray-details:grounding-type',
-        name: 'Grounding cable type',
-        value: describeDynamicValue(
-          sampleTray?.groundingCableTypeId
-            ? (cableTypeNameById.get(sampleTray.groundingCableTypeId) ??
-                sampleTray.groundingCableTypeId)
-            : '-',
-        ),
-      },
-      {
-        id: 'tray-details:grounding-note',
-        name: 'Grounding cable note',
-        value: calculatedValueNote,
-      },
-      {
-        id: 'tray-details:created-at',
-        name: 'Tray created at',
-        value: describeDynamicValue(formatDateTime(sampleTray?.createdAt ?? null)),
-      },
-      {
-        id: 'tray-details:updated-at',
-        name: 'Tray updated at',
-        value: describeDynamicValue(formatDateTime(sampleTray?.updatedAt ?? null)),
-      },
-    ]);
-
-    pushTraySection('report-verification', 'Tray report calculations and verification',
-      TRAY_REPORT_VARIABLES.map(({ id, name }) => ({ id, name, value: calculatedValueNote }))
-    );
-
-    pushTraySection('load-curve', 'Tray load curve', [
-      {
-        id: 'tray-details:load-curve-name',
-        name: 'Assigned load curve',
-        value: calculatedValueNote,
-      },
-      {
-        id: 'tray-details:safety-factor',
-        name: 'Safety factor [%]',
-        value: calculatedValueNote,
-      },
-      {
-        id: 'tray-details:calculated-span',
-        name: 'Calculated point span [m]',
-        value: calculatedValueNote,
-      },
-      {
-        id: 'tray-details:calculated-load',
-        name: 'Calculated point load [kN/m]',
-        value: calculatedValueNote,
-      },
-      {
-        id: 'tray-details:limit-highlight',
-        name: 'Limit highlight span [m]',
-        value: calculatedValueNote,
-      },
-      {
-        id: 'tray-details:allowable-load',
-        name: 'Allowable load at span [kN/m]',
-        value: calculatedValueNote,
-      },
-      {
-        id: 'tray-details:load-curve-status',
-        name: 'Load curve status message',
-        value: calculatedValueNote,
-      },
-      {
-        id: 'tray-details:load-curve-canvas',
-        name: 'Load curve canvas',
-        value: 'Canvas snapshot for selected tray during export',
-      },
-    ]);
-
-    pushTraySection('own-weight', 'Tray own weight calculations', [
-      {
-        id: 'tray-details:weight-load-per-meter',
-        name: 'Tray weight load per meter [kg/m]',
-        value: calculatedValueNote,
-      },
-      {
-        id: 'tray-details:total-own-weight',
-        name: 'Tray total own weight [kg]',
-        value: calculatedValueNote,
-      },
-    ]);
-
-    pushTraySection('cables-weight', 'Cables on tray weight calculations', [
-      {
-        id: 'tray-details:cables-weight-load-per-meter',
-        name: 'Cables weight load per meter [kg/m]',
-        value: calculatedValueNote,
-      },
-      {
-        id: 'tray-details:cables-total-weight',
-        name: 'Total weight on the tray [kg]',
-        value: calculatedValueNote,
-      },
-    ]);
-    pushTraySection('cables-table', 'Cables laying on the tray table', [
-      {
-        id: 'tray-details:cables-table',
-        name: 'Cables laying on the tray',
-        value: 'Entire table export for selected tray',
-      },
-    ]);
-
-    pushTraySection('total-weight', 'Total weight calculations', [
-      {
-        id: 'tray-details:total-weight-load-per-meter',
-        name: 'Total weight load per meter [kg/m]',
-        value: calculatedValueNote,
-      },
-      {
-        id: 'tray-details:total-weight',
-        name: 'Total weight [kg]',
-        value: calculatedValueNote,
-      },
-    ]);
-
-    pushTraySection('supports', 'Supports weight calculations', [
-      {
-        id: 'tray-details:support-type',
-        name: 'Support type',
-        value: calculatedValueNote,
-      },
-      {
-        id: 'tray-details:support-length',
-        name: 'Support length [mm]',
-        value: calculatedValueNote,
-      },
-      {
-        id: 'tray-details:support-distance',
-        name: 'Distance between supports [m]',
-        value: calculatedValueNote,
-      },
-      {
-        id: 'tray-details:supports-count',
-        name: 'Supports count',
-        value: calculatedValueNote,
-      },
-      {
-        id: 'tray-details:support-weight-per-piece',
-        name: 'Support weight per piece [kg]',
-        value: calculatedValueNote,
-      },
-      {
-        id: 'tray-details:supports-total-weight',
-        name: 'Supports total weight [kg]',
-        value: calculatedValueNote,
-      },
-      {
-        id: 'tray-details:supports-weight-per-meter',
-        name: 'Supports weight load per meter [kg/m]',
-        value: calculatedValueNote,
-      },
-    ]);
-
-    pushTraySection('visualization', 'Tray cables laying concept', [
-      {
-        id: 'tray-details:concept-canvas',
-        name: 'Tray cables laying concept canvas',
-        value: 'Canvas snapshot for selected tray during export',
-      },
-    ]);
-
-    sections.push({
-      id: 'trays',
-      label: 'Trays',
-      tables: trayTables,
-    });
-
-    const fileTables: VariablesApiTable[] = PROJECT_FILE_CATEGORIES.map((category) =>
-      buildTableVariable({
-        sectionId: 'files',
-        tableId: `category-${category}`,
-        label: PROJECT_FILE_CATEGORY_LABELS[category],
-        displayName: `${PROJECT_FILE_CATEGORY_LABELS[category]} files`,
-        recordCount: projectFiles.filter((file) => getProjectFileCategory(file) === category)
-          .length,
-        note: `${PROJECT_FILE_CATEGORY_LABELS[category]} files table`,
-      }),
-    );
-
-    sections.push({
-      id: 'files',
-      label: 'Files',
-      tables: fileTables,
-    });
-
-    return sections;
-  }, [
-    cableTypes,
-    cables,
-    formattedDates,
-    project,
-    projectFiles,
-    user,
-    trays,
-    trayFreeSpaceById,
-    trayTemplateRows,
-    findMaterialTrayManufacturer,
-  ]);
-
-  const variablesTabLoading =
-    projectFilesLoading || cableTypesLoading || cablesLoading || traysLoading;
-
   const handleTabSelect = useCallback(
     (_event: unknown, data: { value: TabValue }) => {
       const requested = data.value as ProjectDetailsTab;
@@ -1402,6 +776,7 @@ export const ProjectDetails = () => {
 
   return (
     <ControlPanelWindow scopeKey={JSON.stringify([controlScope, selectedTab])} enabled={isModelTab} actionsInPanel>{() => (
+    <div className="projectLayout" data-collapsed={collapsed}>
     <section className={styles.root} aria-labelledby="project-details-heading">
       <ControlPanelPart order={0} inlineOnly>
       <div className={styles.header}>
@@ -1414,26 +789,29 @@ export const ProjectDetails = () => {
         <Body1>{canEdit ? 'You can edit this project.' : 'Read-only project access.'}</Body1>
       </div>
 
-      <TabList
-        className={styles.tabList}
-        selectedValue={selectedTab}
-        onTabSelect={handleTabSelect}
-        aria-label="Project sections"
-      >
-        <Tab value="details">Details</Tab>
-        <Tab value="cables">Cable types</Tab>
-        <Tab value="cable-list">Cables list</Tab>
-        <Tab value="routings-viewer">Routings builder</Tab>
-        {user?.isAdmin ? <Tab value="pathfinder">Path Finder</Tab> : null}
-        {canReadAssistant && <Tab value="locator">Locator</Tab>}
-        <Tab value="trays">Trays</Tab>
-        {canViewAll ? <Tab value="cable-report">Cables MTOs</Tab> : null}
-        {canViewAll ? <Tab value="change-orders">Change Orders</Tab> : null}
-        {canViewAll ? <Tab value="internal-ncrs">Internal NCRs</Tab> : null}
-        <Tab value="roxtec">Roxtec</Tab>
-        {canReadFiles ? <Tab value="files">Files</Tab> : null}
-        {canViewAll ? <Tab value="variables-api">Variables API</Tab> : null}
-      </TabList>
+      <aside className="projectRail" aria-label="Project navigation">
+        <Button appearance="subtle" icon={<Navigation20Regular />} onClick={() => setCollapsed(!collapsed)}
+          aria-expanded={!collapsed} aria-label="Toggle project menu">{!collapsed && 'Sections'}</Button>
+        <TabList vertical selectedValue={selectedTab} onTabSelect={handleTabSelect} aria-label="Project sections">
+          <span className="railGroup" aria-hidden="true">Project</span>
+          <Tab value="details" title="Overview" aria-label="Overview" icon={<Home20Regular />}>{!collapsed && 'Overview'}</Tab>
+          {canReadFiles && <Tab value="files" title="Files" aria-label="Files" icon={<Folder20Regular />}>{!collapsed && 'Files'}</Tab>}
+          <span className="railGroup" aria-hidden="true">Engineering</span>
+          <Tab value="cable-list" title="Cable list" aria-label="Cable list" icon={<PlugConnected20Regular />}>{!collapsed && 'Cable list'}</Tab>
+          <Tab value="trays" title="Trays" aria-label="Trays" icon={<Box20Regular />}>{!collapsed && 'Trays'}</Tab>
+          {user?.isAdmin && <Tab value="pathfinder" title="Path Finder" aria-label="Path Finder" icon={<Map20Regular />}>{!collapsed && 'Path Finder'}</Tab>}
+          <Tab value="routings-viewer" title="Routing builder" aria-label="Routing builder" icon={<DrawShape20Regular />}>{!collapsed && 'Routing builder'}</Tab>
+          {canReadAssistant && <Tab value="locator" title="Locator" aria-label="Locator" icon={<Location20Regular />}>{!collapsed && 'Locator'}</Tab>}
+          <Tab value="cables" title="Cable types" aria-label="Cable types" icon={<List20Regular />}>{!collapsed && 'Cable types'}</Tab>
+          <Tab value="roxtec" title="Roxtec" aria-label="Roxtec" icon={<Grid20Regular />}>{!collapsed && 'Roxtec'}</Tab>
+          {canViewAll && <span className="railGroup" aria-hidden="true">Delivery</span>}
+          {canViewAll && <Tab value="cable-report" title="Cable MTOs" aria-label="Cable MTOs" icon={<Document20Regular />}>{!collapsed && 'Cable MTOs'}</Tab>}
+          {canViewAll && <Tab value="change-orders" title="Change orders" aria-label="Change orders" icon={<History20Regular />}>{!collapsed && 'Change orders'}</Tab>}
+          {canViewAll && <Tab value="internal-ncrs" title="Internal NCRs" aria-label="Internal NCRs" icon={<Warning20Regular />}>{!collapsed && 'Internal NCRs'}</Tab>}
+          <span className="railGroup" aria-hidden="true">Configuration</span>
+          <Tab value="settings" title="Project settings" aria-label="Project settings" icon={<Settings20Regular />}>{!collapsed && 'Project settings'}</Tab>
+        </TabList>
+      </aside>
       </ControlPanelPart>
 
       {modelTab === 'locator' && canReadAssistant && projectId && token && user?.isAdmin ? (
@@ -1455,8 +833,8 @@ export const ProjectDetails = () => {
       ) : null}
 
       <ControlPanelPart order={2}>
-      {selectedTab === 'details' ? (
-        <DetailsTab assistant={assistant}
+      {selectedTab === 'details' || selectedTab === 'settings' ? (
+        <DetailsTab settings={selectedTab === 'settings'} assistant={assistant}
           canExport={canExportHistory}
           styles={styles}
           project={project}
@@ -1620,15 +998,6 @@ export const ProjectDetails = () => {
         />
       ) : null}
 
-      {selectedTab === 'variables-api' && canViewAll ? (
-        <VariablesApiTab
-          styles={styles}
-          projectId={project.id}
-          sections={variablesApiSections}
-          isLoading={variablesTabLoading}
-        />
-      ) : null}
-
       {selectedTab === 'cable-list' ? (
         <CableListTab
           key={user?.id}
@@ -1737,7 +1106,7 @@ export const ProjectDetails = () => {
         />
       ) : null}
 
-      {!['details', 'cables', 'trays', 'cable-list', 'change-orders', 'internal-ncrs', 'roxtec'].includes(selectedTab) && assistant}
+      {!['details', 'settings', 'cables', 'trays', 'cable-list', 'change-orders', 'internal-ncrs', 'roxtec'].includes(selectedTab) && assistant}
       <Button appearance="secondary" onClick={() => navigate(-1)}>
         Back
       </Button>
@@ -1796,6 +1165,6 @@ export const ProjectDetails = () => {
       />
       </ControlPanelPart>
     </section>
-    )}</ControlPanelWindow>
+    </div>)}</ControlPanelWindow>
   );
 };

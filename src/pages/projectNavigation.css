@@ -1,0 +1,63 @@
+.projectLayout {
+  --rail: 184px;
+  position: relative;
+  padding-inline-start: calc(var(--rail) + 1rem);
+}
+.projectLayout[data-collapsed='true'] {
+  --rail: 48px;
+}
+.projectLayout[data-collapsed='true'] .railGroup {
+  display: none;
+}
+.projectRail {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--rail);
+  background: var(--colorNeutralBackground2);
+  border-inline-end: 1px solid var(--colorNeutralStroke2);
+}
+.projectRail > button {
+  width: 100%;
+}
+.projectRail [role='tablist'] {
+  position: sticky;
+  top: 5rem;
+  max-height: calc(100dvh - 7rem);
+  overflow-y: auto;
+  padding: 4px;
+}
+.projectRail [role='tab'] {
+  justify-content: flex-start;
+  min-height: 36px;
+  border-radius: 6px;
+}
+.projectRail [aria-selected='true'] {
+  background: var(--colorBrandBackground2);
+}
+.railGroup {
+  margin: 16px 8px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--colorNeutralForeground3);
+  text-transform: uppercase;
+  letter-spacing: 1px;
+}
+@media (max-width: 860px) {
+  .projectLayout {
+    padding: 0;
+  }
+  .projectRail {
+    position: static;
+    width: auto;
+  }
+  .projectRail [role='tablist'] {
+    flex-direction: row;
+    overflow-x: auto;
+  }
+  .projectRail [role='tab'] {
+    flex: none;
+  }
+  .railGroup {
+    display: none;
+  }
+}

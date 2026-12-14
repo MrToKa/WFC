@@ -20,6 +20,7 @@ export const PROJECT_FILES_PER_PAGE = 10;
 
 export type ProjectDetailsTab =
   | 'details'
+  | 'settings'
   | 'locator'
   | 'cables'
   | 'cable-list'
@@ -30,8 +31,7 @@ export type ProjectDetailsTab =
   | 'files'
   | 'cable-report'
   | 'change-orders'
-  | 'internal-ncrs'
-  | 'variables-api';
+  | 'internal-ncrs';
 
 export type CableTypeFormState = {
   name: string;
