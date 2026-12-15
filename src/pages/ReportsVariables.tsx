@@ -246,7 +246,9 @@ export function ReportsVariables() {
                       <td>{row.source}</td>
                       <td>{row.usage || '—'}</td>
                       <td>
-                        {row.source === 'Document' ? 'Required' : row.value ? 'Global' : 'Context'}
+                        {row.value !== undefined
+                          ? row.source === 'Constant' ? 'Global' : 'Manual'
+                          : row.source === 'Document' ? 'Required' : 'Context'}
                       </td>
                       <td>
                         <Button

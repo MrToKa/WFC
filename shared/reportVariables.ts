@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 // Immutable definitions. Increment this revision when changing a resolver or its format.
-export const resolverRevision = 2;
+export const resolverRevision = 3;
 const systemRows = [
   ['details:project-number', 'Project number', '{{PROJECTNUMBER}}', '', '', 'LV, MV'],
   ['details:project-name', 'Project name', '{{PROJECTNAME}}', '', '', 'LV, MV'],
@@ -590,6 +590,7 @@ export const overridesSchema = z
         id: z.string().regex(/^[a-zA-Z0-9:-]{1,120}$/),
         aliases: z.array(marker).max(30),
         constant: z.object({ name: text, token: marker, value: text }).strict().optional(),
+        manualValue: text.optional(),
       })
       .strict(),
   )
@@ -636,11 +637,12 @@ export function definitions(changes: Override[] = []): Definition[] {
     all.set(id, { id, name, token, aliases: alias ? [alias] : [], unit, usage, source, kind });
   }
   const edited = new Set<string>();
-  for (const { id, aliases, constant } of overridesSchema.parse(changes)) {
+  for (const { id, aliases, constant, manualValue } of overridesSchema.parse(changes)) {
     if (edited.has(id)) throw new Error('Duplicate change for ' + id);
     edited.add(id);
     if (constant) {
-      if (!id.startsWith('custom:') || all.has(id)) throw new Error('Invalid constant ID');
+      if (!id.startsWith('custom:') || all.has(id) || manualValue !== undefined)
+        throw new Error('Invalid constant ID or value override');
       all.set(id, {
         ...constant,
         id,
@@ -654,6 +656,7 @@ export function definitions(changes: Override[] = []): Definition[] {
       const row = all.get(id);
       if (!row || row.source === 'Constant') throw new Error('Unknown field ' + id);
       row.aliases.push(...aliases);
+      if (manualValue !== undefined) row.value = manualValue;
     }
   }
   const seen = new Set<string>();

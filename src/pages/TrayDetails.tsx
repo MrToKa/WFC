@@ -2677,14 +2677,15 @@ export const TrayDetails = () => {
       if (check.errors.length) throw new Error(check.errors.slice(0, 4).join(' · '));
       const used = new Set(check.occurrences.map(item => item.token));
       const documentData = new Map<string, string>();
-      for (const field of fields.filter(item => item.source === 'Document')) {
+      for (const field of fields.filter(item => item.source === 'Document' && item.value === undefined)) {
         if (![field.token, ...field.aliases].some(marker => used.has(marker))) continue;
         const value = window.prompt('Enter ' + field.name.toLowerCase() + ' for this report')?.trim();
         if (!value || /[{}]/.test(value)) throw new Error('Provide a valid ' + field.name.toLowerCase() + '.');
         documentData.set(field.id, value);
       }
       let mtoSummary: string | undefined;
-      if (check.occurrences.some(item => item.id === 'table:cable-report:main')) {
+      if (fields.some(field => field.id === 'table:cable-report:main' && field.value === undefined)
+        && check.occurrences.some(item => item.id === 'table:cable-report:main')) {
         const input = window.prompt('Select MTO scope (' + CABLE_MTO_OPTIONS.join(', ') + ')');
         const mto = CABLE_MTO_OPTIONS.find(value => value.toLowerCase() === input?.trim().toLowerCase());
         if (!mto) throw new Error('Select a valid Cable MTO scope.');
@@ -2710,13 +2711,13 @@ export const TrayDetails = () => {
         const rowId = field.id;
         for (const trimmedPlaceholder of [field.token, ...field.aliases]) {
         if (!used.has(trimmedPlaceholder)) continue;
-        const tableDefinition = placeholderBundle.tables[rowId];
+        const tableDefinition = field.value === undefined ? placeholderBundle.tables[rowId] : undefined;
         if (tableDefinition) {
           tableReplacements[trimmedPlaceholder] = tableDefinition;
           continue;
         }
 
-        const imageSource = placeholderBundle.images[rowId];
+        const imageSource = field.value === undefined ? placeholderBundle.images[rowId] : undefined;
         if (imageSource) {
           imagePlaceholderSources[trimmedPlaceholder] = imageSource;
           let sourceBlob: Blob | null = null;

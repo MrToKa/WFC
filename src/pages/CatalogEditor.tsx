@@ -83,8 +83,8 @@ export function CatalogEditor({
   const [impact, setImpact] = useState<{ affected: string[]; blockers: string[] }>();
   const [review, setReview] = useState(false);
   const [id, setId] = useState(selected?.id ?? '');
-  const [marker, setMarker] = useState(selected?.value ? selected.token : '');
-  const [name, setName] = useState(selected?.value ? selected.name : '');
+  const [marker, setMarker] = useState(selected?.source === 'Constant' ? selected.token : '');
+  const [name, setName] = useState(selected?.source === 'Constant' ? selected.name : '');
   const [value, setValue] = useState(selected?.value ?? '');
   async function inspectBackup(file?: File) {
     try {
@@ -99,7 +99,9 @@ export function CatalogEditor({
   }
   const [legacy, setLegacy] = useState<ReturnType<typeof migrationRows>>([]);
   const current = definitions(changes);
-  const aliasTarget = current.find((row) => row.id === id && !row.value);
+  const aliasTarget = current.find((row) => row.id === id && row.source !== 'Constant');
+  const replacesGeneratedContent = aliasTarget && ['Image', 'Table'].includes(aliasTarget.kind);
+  const customization = changes.find((row) => row.id === id);
   const [base] = useState(initial?.base ?? catalog.version);
   const affected = [...new Set([...fields, ...current].map((row) => row.id))]
     .map((key) => ({
@@ -119,8 +121,8 @@ export function CatalogEditor({
   }
   function choose(row?: Definition) {
     setId(row?.id ?? '');
-    setName(row?.value ? row.name : '');
-    setMarker(row?.value ? row.token : '');
+    setName(row?.source === 'Constant' ? row.name : '');
+    setMarker(row?.source === 'Constant' ? row.token : '');
     setValue(row?.value ?? '');
   }
   function add() {
@@ -129,12 +131,19 @@ export function CatalogEditor({
     change([
       ...changes.filter((row) => row.id !== key),
       aliasTarget
-        ? { id: key, aliases: [...aliases, marker.trim()] }
+        ? { ...customization, id: key, aliases: [...aliases, marker.trim()] }
         : {
             id: key,
             aliases,
             constant: { name: name.trim(), value: value.trim(), token: marker.trim() },
           },
+    ]);
+  }
+  function setManualValue(manualValue?: string) {
+    const aliases = customization?.aliases ?? [];
+    change([
+      ...changes.filter((row) => row.id !== id),
+      ...(manualValue !== undefined || aliases.length ? [{ id, aliases, manualValue }] : []),
     ]);
   }
   async function save(publish = false) {
@@ -201,6 +210,22 @@ export function CatalogEditor({
             <Field label="Global value">
               <Input value={value} onChange={(_, d) => setValue(d.value)} />
             </Field>
+          </>
+        )}
+        {aliasTarget && (
+          <>
+            <Field label="Manual value" hint={replacesGeneratedContent
+              ? 'Replaces the generated content with this text in all projects after publication.'
+              : 'A fixed value used in reports across all projects after publication.'}>
+              <Input value={value} maxLength={500} onChange={(_, data) => setValue(data.value)} />
+            </Field>
+            <Button disabled={!value.trim() || value.trim() === aliasTarget.value}
+              onClick={() => setManualValue(value.trim())}>Set manual value</Button>
+            {aliasTarget.value !== undefined && (
+              <Button onClick={() => { setManualValue(); setValue(''); }}>
+                {aliasTarget.source === 'Document' ? 'Ask at export' : 'Use automatic value'}
+              </Button>
+            )}
           </>
         )}
         <Field label={aliasTarget ? 'Additional Word placeholder' : 'Word placeholder'}>
@@ -289,7 +314,10 @@ export function CatalogEditor({
             {after ? [after.token, ...after.aliases, after.value].join(' ') : 'Removed'}
           </p>
         ))}
-        <Button disabled={!affected.length || base !== catalog.version} onClick={() => void save()}>
+        <Button
+          disabled={base !== catalog.version || (!affected.length && (!draft || JSON.stringify(changes) === JSON.stringify(draft.changes)))}
+          onClick={() => void save()}
+        >
           Save and validate draft
         </Button>
         {review && (
@@ -308,7 +336,7 @@ export function CatalogEditor({
             </Field>
             <Button
               appearance="primary"
-              disabled={!reason.trim() || base !== catalog.version || !!impact?.blockers.length}
+              disabled={!affected.length || !reason.trim() || base !== catalog.version || !!impact?.blockers.length}
               onClick={() => void save(true)}
             >
               Publish to all projects

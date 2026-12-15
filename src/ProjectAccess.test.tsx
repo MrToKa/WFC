@@ -122,7 +122,7 @@ beforeEach(() => {
         trays: { trays: 0, below: null, over: null, measured: 0, measuredAt: null },
       });
       if (path === '/api/users/me/cable-list-columns') return json({ columns: ['cableId', 'revision', 'mto', 'tag', 'typeName', 'fromLocation', 'toLocation', 'routing', 'designLength', 'actions'] });
-      if (path === '/api/variables') return json({version:1,base:null,revision:1,changes:[],resolverRevision:2});
+      if (path === '/api/variables') return json({version:1,base:null,revision:1,changes:[],resolverRevision:3});
       if (path === '/api/projects') return json({ projects: role === 'engineer' ? [project] : [] });
       if (path === '/api/templates') return json({ files: [] });
       if (path.startsWith('/api/materials/')) {

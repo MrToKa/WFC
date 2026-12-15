@@ -74,7 +74,7 @@ export function TrayValuesPreview({
                   <td>{field.token}</td>
                   <td>{field.id}</td>
                   <td>
-                    {field.source === 'Document'
+                    {field.value ?? (field.source === 'Document'
                       ? 'Required at export'
                       : images[field.id]
                         ? 'Image · ' + images[field.id]
@@ -84,7 +84,7 @@ export function TrayValuesPreview({
                             ? 'Select MTO scope at export'
                             : text === '*****' || text === undefined
                               ? '***** · Missing input'
-                              : text}
+                              : text)}
                   </td>
                 </tr>
               );
