@@ -20,6 +20,14 @@ export async function initializeCadRouteTrayExportsSchema(pool: Pool): Promise<v
         REFERENCES cad_route_groups(project_id,design_id,id) ON DELETE NO ACTION DEFERRABLE INITIALLY DEFERRED,
       FOREIGN KEY(project_id,tray_id) REFERENCES trays(project_id,id) ON DELETE CASCADE
     );
-    ALTER TABLE cad_route_tray_exports ADD COLUMN IF NOT EXISTS substitute_step boolean NOT NULL DEFAULT false;
+    -- PostgreSQL checks pending deferred links before processing ADD COLUMN IF NOT EXISTS.
+    -- Skip the ALTER entirely when this schema is already current.
+    DO $migration$
+    BEGIN
+      IF NOT EXISTS (SELECT 1 FROM pg_attribute
+        WHERE attrelid='cad_route_tray_exports'::regclass AND attname='substitute_step' AND NOT attisdropped) THEN
+        ALTER TABLE cad_route_tray_exports ADD COLUMN IF NOT EXISTS substitute_step boolean NOT NULL DEFAULT false;
+      END IF;
+    END $migration$;
   `);
 }

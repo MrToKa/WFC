@@ -10,7 +10,9 @@ import {
   DialogTitle,
   Field,
   Input,
+  makeStyles,
   Spinner,
+  Subtitle2,
   Title3,
   tokens,
 } from '@fluentui/react-components';
@@ -106,6 +108,50 @@ type AutomaticPoints = {
 const empty = { name: '', color: '#3B82F6', purpose: '' };
 const routeLabel = (route: CadRouteGroup) => route.revisionOfRouteName ?? route.name;
 
+const useRouteStyles = makeStyles({
+  panel: {
+    display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalS,
+    minWidth: 0, overflowWrap: 'anywhere',
+    '& > button': { alignSelf: 'flex-start' },
+    '& form, & fieldset': { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: tokens.spacingVerticalS, minWidth: 0 },
+    '& fieldset': { margin: 0, border: `1px solid ${tokens.colorNeutralStroke2}`, borderRadius: tokens.borderRadiusMedium },
+    '& select, & button': { maxWidth: '100%', whiteSpace: 'normal' },
+    '& ul': { marginBlock: 0, paddingInlineStart: tokens.spacingHorizontalL },
+    '& > ul': { listStyleType: 'none', padding: 0 },
+    '& > ul > li': { display: 'flex', flexWrap: 'wrap', alignItems: 'center', marginBottom: tokens.spacingVerticalXS },
+    '& > ul > li > button': { textAlign: 'left', justifyContent: 'flex-start' },
+  },
+  heading: {
+    paddingTop: tokens.spacingVerticalM, margin: 0,
+    borderTop: `1px solid ${tokens.colorNeutralStroke2}`,
+  },
+  summary: {
+    padding: tokens.spacingVerticalS, borderRadius: tokens.borderRadiusMedium,
+    backgroundColor: tokens.colorNeutralBackground3, fontVariantNumeric: 'tabular-nums',
+  },
+});
+
+const alignmentAdvice: Record<AutomaticPoints['status'], string> = {
+  incomplete: 'Review the component ends and gaps before aligning.',
+  'network-required': 'Prepare the Path Finder network to find alignment points.',
+  aligned: 'The detected ends already line up with the network.',
+  'alignment-required': 'Review the gaps before moving the whole route.',
+  ambiguous: 'Several points match. Check the end positions and run the connection check again.',
+  unavailable: 'No alignment point is available. Check the end profiles and orientations.',
+};
+
+const recovery: Record<string, string> = {
+  STALE_CAD_ROUTE: 'Another change was saved. Refresh routes and review the latest revision before retrying.',
+  CAD_DESIGN_CONFLICT: 'Refresh routes and check the current design before retrying.',
+  CAD_ROUTE_TAG_OR_MEMBER_CONFLICT: 'Choose a unique route name and check which route owns each component.',
+  CAD_ROUTE_MEMBERSHIP_CONFLICT: 'Refresh routes and select components still available in this design.',
+  CAD_ROUTE_MEMBERS_NOT_IN_DESIGN: 'Reload the active design and select its components.',
+  CAD_ROUTE_PUBLISHED: 'Open a revision draft before changing published geometry.',
+  CAD_ROUTE_MEMBER_LIMIT: 'Select at most 200 components for one route.',
+  CAD_ROUTE_NOT_FOUND: 'Refresh routes and select an existing route.',
+  INACTIVE_DESIGN: 'Reopen the active project model to continue.',
+};
+
 type RevisionReview = {
   reviewToken: string;
   trayProfile?: { trayType: string; widthMm: number; heightMm: number };
@@ -138,6 +184,7 @@ export function CadRoutesPanel({
   onSectionVisibility,
   hiddenSectionIds = [],
 }: Props) {
+  const styles = useRouteStyles();
   const { showToast } = useToast();
   const reportCommand = (
     title: string,
@@ -152,6 +199,7 @@ export function CadRoutesPanel({
     .filter((purpose) => purpose.trayCount > 0)
     .map((purpose) => purpose.name);
   const [routes, setRoutes] = useState<CadRouteGroup[]>([]);
+  const [networkRevision, setNetworkRevision] = useState<string | null>();
   const [addingExisting, setAddingExisting] = useState(false);
   const [existingId, setExistingId] = useState('');
   const [visibilityBusy, setVisibilityBusy] = useState(false);
@@ -310,7 +358,11 @@ export function CadRoutesPanel({
       const data = await (await request('', { signal })).json();
       if (!Array.isArray(data.routes)) throw new Error('Cannot read saved routes.');
       const savedRoutes: CadRouteGroup[] = data.routes;
-      if (!signal?.aborted) setRoutes(savedRoutes);
+      if (!signal?.aborted) {
+        setRoutes(savedRoutes);
+        setNetworkRevision(data.networkRevision === null || typeof data.networkRevision === 'string'
+          ? data.networkRevision : undefined);
+      }
       return savedRoutes;
     },
     [request],
@@ -320,6 +372,9 @@ export function CadRoutesPanel({
     selectedMembershipRoute.current = '';
     const controller = new AbortController();
     setRoutes([]);
+    setNetworkRevision(undefined);
+    setRoutingError(null);
+    setMessage('');
     setSelectedId('');
     setFields(empty);
     setMembers([]);
@@ -357,7 +412,7 @@ export function CadRoutesPanel({
         if (!controller.signal.aborted) setAutomaticLoading(false);
       });
     return () => controller.abort();
-  }, [request, selected, geometryKey]);
+  }, [request, selected, geometryKey, connectionKey]);
   useEffect(() => {
     let cancelled = false;
     void (async () => {
@@ -412,6 +467,7 @@ export function CadRoutesPanel({
   };
   const save = async (event: FormEvent) => {
     event.preventDefault();
+    if (busy || externalBusy || loading || openRevision) return;
     const legacyTag =
       selected &&
       selected.name === fields.name.trim() &&
@@ -424,9 +480,19 @@ export function CadRoutesPanel({
       ...(legacyTag ? { tag: legacyTag } : {}),
     });
     if (!parsed.success) {
+      const field = parsed.error.issues[0]?.path[0];
+      const issue = field === 'instanceIds'
+        ? 'Select between 1 and 200 distinct components for this route.'
+        : field === 'color' ? 'Enter a route colour as six hex digits after #.'
+        : field === 'purpose' ? 'Choose a project tray purpose.'
+        : 'Enter a route name starting with a letter or digit. Only letters, digits, dot, dash and underscore are allowed. SECONDARY is reserved.';
+      const target = field === 'instanceIds' ? 'input[type="checkbox"]:not(:disabled)'
+        : field === 'color' ? '[aria-label="Route colour hex"]'
+        : field === 'purpose' ? 'select' : '[aria-label="Route name"]';
+      event.currentTarget.querySelector<HTMLElement>(target)?.focus();
       reportCommand(
         'Cannot save route',
-        'Enter a unique route name (letters, digits, dot, dash or underscore), purpose, colour and at least one component.',
+        issue,
         'warning',
       );
       return;
@@ -442,7 +508,6 @@ export function CadRoutesPanel({
       );
       return;
     }
-    if (busy || externalBusy) return;
     setBusy(true);
     setMessage('');
     try {
@@ -472,20 +537,14 @@ export function CadRoutesPanel({
         reportCommand('Revision draft saved', 'The published route and routing network were not changed.');
         return;
       }
-      await reload();
-      edit(data.route);
-      await onMetadataChanged?.();
-      if (selected) {
-        try {
-          await onTraysChanged?.();
-        } catch {
-          reportCommand(
-            'Route saved',
-            'Route and Trays entries saved. The Trays display could not be reloaded; reopen the project to see the updated entries.',
-            'warning',
-          );
-          return;
-        }
+      try {
+        const savedRoutes = await reload();
+        edit(savedRoutes.find(route => route.id === data.route.id) ?? data.route);
+        await onMetadataChanged?.();
+        if (selected) await onTraysChanged?.();
+      } catch {
+        reportCommand('Route saved', 'The route was saved. Refresh routes and Trays before making another change.', 'warning');
+        return;
       }
       reportCommand('Route saved', 'Route saved. Its colour is applied to all member components.');
     } catch (error) {
@@ -568,7 +627,7 @@ export function CadRoutesPanel({
     }
   };
   const networkAction = async (action: 'publish' | 'withdraw' | 'align') => {
-    if (!selected || busy || externalBusy) return;
+    if (!selected || busy || externalBusy || unsavedChanges || isRevision || openRevision) return;
     const attachments = (automaticPoints?.attachments ?? []).map(
       ({ instanceId, portName, targetObjectRevisionId, targetPortIndex }) => ({
         instanceId,
@@ -601,9 +660,16 @@ export function CadRoutesPanel({
               : {}),
         }),
       });
-      if (action === 'align') await onGeometryChanged?.();
-      if (action === 'publish' || action === 'withdraw') await onTraysChanged?.();
-      await reload();
+      try {
+        const fresh = (await reload()).find(route => route.id === selected.id);
+        if (fresh) edit(fresh);
+        if (action === 'align') await onGeometryChanged?.();
+        else await onTraysChanged?.();
+      } catch {
+        reportCommand(action === 'publish' ? 'Route published' : action === 'withdraw' ? 'Route withdrawn' : 'Route aligned',
+          'The change was saved. Refresh routes and Trays to see the latest state.', 'warning');
+        return;
+      }
       reportCommand(
         action === 'publish'
           ? 'Route added to routing network'
@@ -791,8 +857,14 @@ export function CadRoutesPanel({
       setAssociationRoute('');
       setRoutingError(null);
       setFields(old => ({ ...old, name: result.name, purpose: result.purpose }));
-      await reload();
-      await onTraysChanged?.();
+      try {
+        const fresh = (await reload()).find(route => route.id === selected.id);
+        if (fresh) edit(fresh);
+        await onTraysChanged?.();
+      } catch {
+        reportCommand('Tray associated', 'The link was saved. Refresh routes and Trays to see the updated association.', 'warning');
+        return;
+      }
       reportCommand('Tray associated', `${result.name} now uses this CAD route. The existing Trays row was preserved.`);
     } catch (error) {
       setAssociationError(error instanceof Error ? error.message : 'Cannot associate this tray.');
@@ -877,12 +949,19 @@ export function CadRoutesPanel({
   };
   return (
     <section aria-label="Saved CAD routes">
-      <fieldset disabled={externalBusy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
-        <Title3 block>Complete routes</Title3>
-        <Caption1 block>
-          Group placed components into one named route. X/Y/Z placement and STEP revisions remain
-          individual.
-        </Caption1>
+      <fieldset className={styles.panel} disabled={externalBusy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+        <Title3 as="h3" style={{ margin: 0 }}>Routing builder</Title3>
+        <div className={styles.summary} aria-live="polite">
+          {selected ? <strong>{routeLabel(selected)} · {isRevision ? 'Revision draft' :
+            selected.status === 'published' ? 'Published route' : 'Draft'} v{selected.revision}</strong>
+            : <strong>{creationActive || !onNewRoute ? 'New draft' : 'Select a route or start a new one'}</strong>}
+          {unsavedChanges && <Caption1 block>Unsaved changes</Caption1>}
+          <Caption1 block>{loading ? 'Reading network version…' : networkRevision === undefined
+            ? 'Network version unavailable' : networkRevision === null
+              ? 'No saved network for this model. Prepare it in Path Finder before publishing.'
+              : `Last saved network version ${networkRevision}`}</Caption1>
+        </div>
+        <Subtitle2 as="h4" className={styles.heading}>Route selection</Subtitle2>
         <Button
           disabled={busy || loading}
           onClick={() => {
@@ -912,7 +991,7 @@ export function CadRoutesPanel({
         </Button>
         {loading ? <Spinner size="tiny" label="Loading saved routes" /> : null}
         {busy ? <Spinner size="tiny" label="Saving route…" /> : null}
-        <ul>
+        <ul aria-label="Saved routes">
           {routes.map((route) => (
             <li key={route.id}>
               <Button
@@ -1062,11 +1141,16 @@ export function CadRoutesPanel({
         ) : null}
         {!onNewRoute || selected || creationActive ? (
           <form
-            aria-label="Save complete route"
+            aria-label="Route details"
             onSubmit={(event) => {
               void save(event);
             }}
           >
+            <Subtitle2 as="h4" className={styles.heading}>{selected?.status === 'published'
+              ? 'Published route' : isRevision ? 'Revision draft' : 'Route draft'}</Subtitle2>
+            <Caption1 block>{openRevision ? 'A revision is open. Open the revision draft to continue editing.'
+              : selected?.status === 'published' ? 'Only colour can change here. Start a revision to edit geometry.'
+              : 'Save the draft to keep these components together. Publishing is a separate step.'}</Caption1>
             <Field label="Route name">
               <Input
                 aria-label="Route name"
@@ -1173,7 +1257,7 @@ export function CadRoutesPanel({
             </fieldset>
             <Button
               type="submit"
-              appearance="primary"
+              appearance={selected?.status === 'draft' && !unsavedChanges && !isRevision ? 'secondary' : 'primary'}
               disabled={
                 busy ||
                 externalBusy ||
@@ -1187,8 +1271,11 @@ export function CadRoutesPanel({
                 (selected?.status === 'published' && selected.color === fields.color)
               }
             >
-              {isRevision ? 'Save revision draft' : selected ? 'Save route changes' : 'Save complete route'}
+              {isRevision ? 'Save revision draft' : selected?.status === 'published' ? 'Save colour' : 'Save draft'}
             </Button>
+            {unsavedChanges && selected && <Button type="button" disabled={busy} onClick={() => edit(selected)}>
+              Revert unsaved changes
+            </Button>}
             {!onNewRoute ? (
               <Button
                 type="button"
@@ -1208,6 +1295,12 @@ export function CadRoutesPanel({
             ) : null}
           </form>
         ) : null}
+        {selected && !isRevision && <>
+          <Subtitle2 as="h4" className={styles.heading}>Tray association</Subtitle2>
+          <Caption1 block>{selected.exportedTrayId || selected.projectTrayId
+            ? `Linked to Trays · ${selected.tag}`
+            : 'Associate an existing tray to use its identifier and purpose. Add to trays list can also create a row.'}</Caption1>
+        </>}
         {selected && !isRevision ? (
           <Button
             disabled={busy || unsavedChanges}
@@ -1258,7 +1351,9 @@ export function CadRoutesPanel({
                 {!associationLoading && !associationError && <Caption1 block>{associationTrays.length
                   ? `${associationTrays.length} ${associationSearch.trim() ? 'matching' : 'project'} Trays rows`
                   : 'No Trays rows match.'}</Caption1>}
-                {associationError && <div role="alert">{associationError}</div>}
+                {associationError && <div role="alert">{associationError}
+                  {recovery[associationError] && <div>{recovery[associationError]}</div>}
+                </div>}
               </DialogContent>
               <DialogActions>
                 <Button disabled={busy} onClick={() => setAssociationRoute('')}>Cancel</Button>
@@ -1276,14 +1371,9 @@ export function CadRoutesPanel({
           </Caption1>
         ) : null}
         {selected?.status === 'draft' && !isRevision ? (
-          <Caption1>
-            Add to trays list reuses a matching Trays row or creates a new one. Use Add to routing network
-            to make the saved route available for cable calculations.
-          </Caption1>
-        ) : null}
-        {selected?.status === 'draft' && !isRevision ? (
           <fieldset disabled={busy}>
             <legend>Optional alignment with the existing routing network</legend>
+            {automaticPoints && <Caption1 block>{alignmentAdvice[automaticPoints.status]}</Caption1>}
             <Caption1>
               Route ends and compatible network points are detected automatically. Nearby
               installation transitions can connect differently oriented ends without moving
@@ -1351,10 +1441,11 @@ export function CadRoutesPanel({
             </Button>
           </fieldset>
         ) : null}
-        {unsavedChanges ? <Caption1>{isRevision ? 'Save the revision draft before reviewing it.' : 'Save route changes before continuing.'}</Caption1> : null}
+        {unsavedChanges ? <Caption1>{isRevision ? 'Save the revision draft before reviewing it.' : 'Save or revert your changes before continuing.'}</Caption1> : null}
         {selected && !isRevision && !openRevision && (selected.exportedTrayId || selected.projectTrayId) ? (
           <fieldset>
             <legend>Substitute STEP geometry</legend>
+            {selected.profileNeedsReview && <Caption1 block>The linked tray changed. Compare its type, size and purpose with STEP.</Caption1>}
             {selected.substituteStep && <Caption1 block>{selected.realTrayType
               ? `Trays type: ${selected.realTrayType}` : 'Using the real profile from Trays.'}</Caption1>}
             {profileReview?.scope === profileScope ? <>
@@ -1381,6 +1472,12 @@ export function CadRoutesPanel({
             </> : <Button disabled={busy || externalBusy || unsavedChanges} onClick={() => void reviewProfile(false)}>Review Trays and STEP profiles</Button>}
           </fieldset>
         ) : null}
+        {selected && <>
+          <Subtitle2 as="h4" className={styles.heading}>Network publication</Subtitle2>
+          <Caption1 block>{isRevision ? 'Review affected cables before publishing this revision.'
+            : selected.status === 'published' ? 'This route is in the routing network.'
+            : 'Publish the saved route for cable calculations. Path Finder checks the current network and geometry.'}</Caption1>
+        </>}
         {selected?.status === 'published' ? (
           <Button
             disabled={busy || externalBusy || unsavedChanges}
@@ -1391,14 +1488,15 @@ export function CadRoutesPanel({
         ) : null}
         {selected && !isRevision && !openRevision ? (
           <Button
-            disabled={busy || (selected.status === 'draft' && unsavedChanges)}
+            appearance={selected.status === 'draft' && !unsavedChanges ? 'primary' : 'secondary'}
+            disabled={busy || unsavedChanges}
             onClick={() => {
               void networkAction(selected.status === 'published' ? 'withdraw' : 'publish');
             }}
           >
             {selected.status === 'published'
               ? 'Withdraw from routing network'
-              : 'Add to routing network'}
+              : 'Publish'}
           </Button>
         ) : null}
         {selected?.status === 'draft' && !isRevision ? (
@@ -1420,6 +1518,7 @@ export function CadRoutesPanel({
           >
             <strong>Routing network update failed for {selected.name}</strong>
             <div>{routingError.message}</div>
+            {recovery[routingError.message] && <div>{recovery[routingError.message]}</div>}
           </div>
         ) : null}
         {isRevision ? (
@@ -1527,6 +1626,7 @@ export function CadRoutesPanel({
         </Dialog>
         <div role="status" aria-live="polite">
           {message}
+          {recovery[message] && <div>{recovery[message]}</div>}
         </div>
       </fieldset>
     </section>

@@ -87,10 +87,20 @@ describe('Routings builder drawing controls', () => {
       cables={[]} cableError={null} cablesLoading={false} /> })}</MemoryRouter>);
     const host = screen.getByTestId('routings-model-host');
     expect(screen.getByRole('tabpanel')).toHaveTextContent('Current location data');
-    fireEvent.click(screen.getByRole('tab', { name: 'Отчет на пилота' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Pilot report' }));
     expect(screen.getByRole('tabpanel')).toHaveTextContent('Pilot data');
     expect(screen.getByTestId('routings-model-host')).toBe(host);
     expect(screen.queryByText('Draw trays')).toBeNull();
+  });
+  it('keeps pilot data private on a direct Locator URL without administrator access', () => {
+    render(<MemoryRouter initialEntries={['/?tab=locator&panel=pilot']}>
+      <LocatorPanel projectId={GVL_PILOT_ID} token="session" writable={false} admin={false}
+        cables={[]} cableError={null} cablesLoading={false} />
+    </MemoryRouter>);
+    expect(screen.getByRole('tabpanel')).toHaveTextContent('No pilot report is available for this project.');
+    expect(screen.queryByText('Pilot data')).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: 'Location review' }));
+    expect(screen.getByRole('tabpanel')).toHaveTextContent('Current location data');
   });
   it.each([false, true])('opens Draw trays directly with no obsolete route controls (dark: %s)', dark => {
     const refreshed = vi.fn();

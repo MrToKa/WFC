@@ -95,10 +95,10 @@ describe('independent From/To control', () => {
       ...Array.from({ length: 130 }, (_, index) => result(`PUMP-${index}`, 'assigned')),
       exact, other, result('15-PT-4005B', 'missing'),
     ] }, { locationReport: { editing: false, canOpen: () => false, onOpen: vi.fn(), onShow } });
-    const input = screen.getByRole('searchbox', { name: 'Search assigned locations by tag' });
+    const input = screen.getByRole('searchbox', { name: 'Location tag, candidate ID or object name' });
     fireEvent.change(input, { target: { value: ' 15-pt-4005 ' } });
     expect(screen.getByText('Assigned locations (2 of 132)')).toBeVisible();
-    fireEvent.submit(screen.getByRole('form', { name: 'Search assigned locations' }));
+    fireEvent.submit(screen.getByRole('form', { name: 'Search locations and model objects' }));
     expect(onShow).toHaveBeenCalledExactlyOnceWith(exact);
     fireEvent.change(input, { target: { value: '15-PT' } });
     fireEvent.click(screen.getByRole('button', { name: 'Search' }));
@@ -106,7 +106,27 @@ describe('independent From/To control', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Show 15-PT-4005A in 3D' }));
     expect(onShow).toHaveBeenLastCalledWith(other);
     fireEvent.change(input, { target: { value: '15-PT-4005B' } });
-    expect(screen.getByText('No assigned location matches this tag.')).toBeVisible();
+    expect(screen.getByText('Unassigned locations (1 of 1)')).toBeVisible();
+    expect(screen.getByText(/15-PT-4005B: not found/)).toBeVisible();
     expect(screen.getByRole('button', { name: 'Search' })).toBeDisabled();
+    fireEvent.change(input, { target: { value: 'absent' } });
+    expect(screen.getByText('No matching location in the report.')).toBeVisible();
+  });
+  it('filters both lists by exact candidate ID without previewing or changing an ambiguous assignment', () => {
+    const onShow = vi.fn(), onOpen = vi.fn();
+    const state = setup({ complete: true, totalNames: 3, results: [
+      { name: 'VALVE', status: 'assigned', candidateObjectIds: [42], locationId: null, bindingId: null, reasonCode: null },
+      { name: 'PUMP', status: 'ambiguous', candidateObjectIds: [42, 43], locationId: null, bindingId: null, reasonCode: 'AMBIGUOUS' },
+      { name: 'MOTOR', status: 'assigned', candidateObjectIds: [142], locationId: null, bindingId: null, reasonCode: null },
+    ] }, { locationReport: { editing: false, canOpen: () => true, onOpen, onShow } });
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: '42' } });
+    expect(screen.getByRole('button', { name: 'VALVE' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'PUMP' })).toBeVisible();
+    expect(screen.getByText('Candidate IDs · 42, 43')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'MOTOR' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    expect(onShow).not.toHaveBeenCalled();
+    expect(onOpen).not.toHaveBeenCalled();
+    expect(state.start).not.toHaveBeenCalled();
   });
 });

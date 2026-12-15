@@ -356,6 +356,10 @@ function OwnedCableRoutingPanel({ access, cable, projectCables, onInspectTray, o
       </section> : null}
       {locationTarget ? <>
         {endpoint(locationTarget.end, assignment[locationTarget.end], styles)}
+        {assignment.canSave && !calculationBlockedReason && <LocationSavePreview
+          cables={projectCables} cableId={cable.cable.id}
+          targets={[{ name: locationTarget.name, id: assignment[locationTarget.end].context?.location?.id }]}
+          calculate={Boolean(access.calculation)} automatic={Boolean(access.automaticPairPolicy)} />}
         {assignment[locationTarget.end].draftSource === 'selected' ? <Caption1>Save this selection before switching to another location.</Caption1> : null}
         <Button appearance="primary" disabled={busy || !assignment.canSave || Boolean(calculationBlockedReason)}
           onClick={() => void runEndpointWrite(() => assignment.save('Confirm shared location model assignment from Locator.'))}>Save</Button>

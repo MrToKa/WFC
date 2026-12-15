@@ -138,3 +138,51 @@ it('focuses the saved object group for the tag without opening the editor', asyn
   await screen.findByText('Could not show 15-PT-4005 in the current 3D model.');
   expect(showLocation).toHaveBeenCalledTimes(1);
 });
+
+it('pages through object names in the active model and previews without writing or opening an editor', async () => {
+  requestWindow.mockClear();
+  const start = vi.fn();
+  vi.mocked(useModelLocationMatch).mockReturnValue({
+    allowed: true, canStart: true, complete: true, totalNames: 0, owner: 'scope',
+    storageReady: true, busy: false, phase: 'idle', summaryLoading: false, progress: null, error: null, notice: null, pending: null,
+    start, retry: vi.fn(), beforeCalculation: vi.fn(), cancel: vi.fn(), results: [],
+  });
+  vi.mocked(usePathfinderLocationImpactProgress).mockReturnValue({ impact: null } as ReturnType<typeof usePathfinderLocationImpactProgress>);
+  let resolve!: (value: unknown) => void;
+  const readObjects = vi.fn()
+    .mockReturnValueOnce(new Promise(done => { resolve = done; }))
+    .mockResolvedValueOnce({ cursor: 0, nextCursor: 341, query: 'Pump', objects: [{ objectId: 42, name: 'Pump A' }] })
+    .mockResolvedValueOnce({ cursor: 341, nextCursor: null, query: 'Pump', objects: [{ objectId: 43, name: 'Pump B' }] });
+  const showLocation = vi.fn().mockResolvedValue(true), hideLocation = vi.fn().mockResolvedValue(true);
+  const pf = {
+    viewerPhase: 'ready', preparationViewerGeneration: 1, readObjects, showLocation, hideLocation,
+    preparationAccess: { projectId: 'project', loadedProjectId: 'project', token: 'token', isAdmin: true },
+  } as unknown as ReturnType<typeof usePathFinder>;
+  const view = (active: boolean, writable: boolean) => <LocatorLocationAssignments pf={pf} accountId="account"
+    active={active} writable={writable} secondaryDistanceMeters={2} onRoutesChanged={vi.fn()} />;
+  const mounted = render(view(true, true));
+  const input = screen.getByRole('searchbox');
+  fireEvent.change(input, { target: { value: 'Pipe' } });
+  expect(readObjects).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Find model objects' }));
+  fireEvent.change(input, { target: { value: ' Pump ' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Find model objects' }));
+  await screen.findByText(/Pump A · ID 42/);
+  await act(async () => resolve({ cursor: 0, nextCursor: null, query: 'Pipe', objects: [{ objectId: 90, name: 'Pipe' }] }));
+  expect(screen.queryByText(/Pipe · ID 90/)).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Next objects' }));
+  expect(readObjects).toHaveBeenLastCalledWith('Pump', 341);
+  fireEvent.click(await screen.findByRole('button', { name: 'Show object 43 in 3D' }));
+  await screen.findByText('Previewing object 43 in 3D.');
+  expect(showLocation).toHaveBeenCalledExactlyOnceWith(43);
+  fireEvent.click(screen.getByRole('button', { name: 'Clear 3D preview' }));
+  await act(async () => {});
+  expect(hideLocation).toHaveBeenCalledOnce();
+  expect(screen.queryByText('Previewing object 43 in 3D.')).toBeNull();
+  mounted.rerender(view(false, true));
+  expect(screen.queryByRole('button', { name: 'Find model objects' })).toBeNull();
+  mounted.rerender(view(true, false));
+  expect(screen.queryByRole('searchbox')).toBeNull();
+  expect(start).not.toHaveBeenCalled();
+  expect(requestWindow).not.toHaveBeenCalled();
+});

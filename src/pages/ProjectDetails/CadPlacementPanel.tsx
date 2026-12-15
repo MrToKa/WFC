@@ -16,7 +16,10 @@ import {
   DialogTitle,
   Field,
   Input,
+  makeStyles,
   Spinner,
+  Subtitle2,
+  tokens,
 } from '@fluentui/react-components';
 import { getApiBaseUrl } from '@/api/http';
 import { alignConnectorPorts } from '@/viewer/componentTransforms';
@@ -108,6 +111,46 @@ type Coordinates = { x: string; y: string; z: string; rx: string; ry: string; rz
 const empty: Coordinates = { x: '0', y: '0', z: '0', rx: '0', ry: '0', rz: '0' };
 const displayMillimetres = (value: number) => Number(value.toFixed(3));
 
+const usePlacementStyles = makeStyles({
+  panel: {
+    minWidth: 0,
+    overflowWrap: 'anywhere',
+    '& select': { minWidth: 0, maxWidth: '100%', width: '100%' },
+    '& fieldset': { minWidth: 0 },
+  },
+  group: {
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'stretch',
+    gap: tokens.spacingVerticalS,
+    paddingBlock: tokens.spacingVerticalM,
+    borderTop: `1px solid ${tokens.colorNeutralStroke2}`,
+    '& > button': { alignSelf: 'flex-start' },
+  },
+  list: {
+    listStyleType: 'none',
+    padding: 0,
+    margin: 0,
+    '& li + li': { marginTop: tokens.spacingVerticalXS },
+    '& button': { textAlign: 'left', maxWidth: '100%', whiteSpace: 'normal' },
+  },
+  axes: {
+    display: 'grid',
+    gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 8rem), 1fr))',
+    gap: tokens.spacingHorizontalS,
+    '& input': { minWidth: 0, fontVariantNumeric: 'tabular-nums' },
+  },
+});
+
+const placementRecovery: Record<string, string> = {
+  STALE_OR_INACTIVE_INSTANCE: 'Reload the active design and check the section revision and connections before retrying.',
+  CONNECTION_PORT_ALREADY_OCCUPIED: 'Choose a free connector or review the saved connection before disconnecting it.',
+  INCOMPATIBLE_OR_UNALIGNED_PORTS: 'Choose compatible connectors and snap the section again before saving.',
+  CUT_GEOMETRY_INVALID: 'Check the cut length or choose another STEP revision.',
+  CUT_LENGTH_UNSUPPORTED: 'Choose a straight STEP component with measured dimensions.',
+  INACTIVE_DESIGN: 'Reopen the active model before editing the design.',
+};
+
 function rotationFields(q: {
   x: number;
   y: number;
@@ -147,6 +190,7 @@ export function CadPlacementPanel({
   onBusyChange,
   externalBusy = false,
 }: Props) {
+  const styles = usePlacementStyles();
   const renderedMeshes = useRef(new Map<string, string>());
   const rendering = useRef(Promise.resolve());
   const [displayedIds, setDisplayedIds] = useState<string[]>([]);
@@ -216,7 +260,14 @@ export function CadPlacementPanel({
       .filter((instance) => !instance.revisionDraftId && !instance.route?.id && !assigned.has(instance.id))
       .map((instance) => instance.id);
   }, [managedCreation, instances, selectedRoute, routeGroups, sceneInstances, revisionId]);
-  const visibleInstances = instances.filter((instance) => visibleIds.includes(instance.id));
+  const visibleSet = new Set(visibleIds);
+  const visibleInstances = instances.filter((instance) => visibleSet.has(instance.id));
+  const visibleConnections = connections.filter(
+    (link) => !managedCreation || (visibleSet.has(link.sourceInstanceId) && visibleSet.has(link.targetInstanceId)),
+  );
+  const instanceLabels = new Map(visibleInstances.map(({ id, partNumber }) => [
+    id, `${partNumber} · ${id.slice(0, 8)}`,
+  ]));
   useEffect(() => {
     onBusyChange?.(busy || routeBusy);
   }, [busy, routeBusy, onBusyChange]);
@@ -305,6 +356,26 @@ export function CadPlacementPanel({
     target?.lengthMm ?? null,
     targetPart,
   );
+  const newSectionBlocker = selectedRoute && selectedRoute.status !== 'draft'
+    ? 'Open a revision draft before adding a section to a published route.'
+    : routeDirty ? 'Save the draft before adding a section.' : '';
+  const coordinateErrors = (['x', 'y', 'z'] as const).filter((axis) => {
+    const value = Number(coordinates[axis]);
+    return coordinates[axis].trim() === '' || !Number.isFinite(value) || Math.abs(value) > 1e9;
+  });
+  function getPlacementBlocker() {
+    if (!selectedId) return activeCatalogue.length
+      ? 'Select a catalogue component to place it.'
+      : 'Select a 3D-ready STEP revision from Materials first.';
+    if (!activeCatalogue.some((item) => item.id === selectedId))
+      return 'This revision is unavailable for placement. Select a 3D-ready component.';
+    if (editingRoute?.status === 'published')
+      return 'Open a revision draft to change the position of a published section.';
+    if (editingConnected) return 'Disconnect this section before changing its individual position.';
+    if (canSetLength && !validLength) return `Enter a length from 1 to ${stockLengthMm} mm.`;
+    return coordinateErrors.length ? 'Correct the highlighted coordinates before saving.' : '';
+  }
+  const placementBlocker = getPlacementBlocker();
 
   const api = useCallback(
     async (path: string, init: RequestInit = {}) => {
@@ -318,8 +389,12 @@ export function CadPlacementPanel({
       if (!response.ok) {
         let code = `HTTP ${response.status}`;
         try {
-          const payload: { code?: string; message?: string } = await response.json();
-          if (payload.message || payload.code) code = payload.message || payload.code!;
+          const payload: { code?: string; message?: string; error?: string } = await response.json();
+          const guidance = payload.message || payload.error || (payload.code && placementRecovery[payload.code]);
+          // A stale delete has its own recovery path that reloads the selection.
+          if (payload.code === 'STALE_INSTANCE') code = payload.code;
+          else if (payload.code && guidance) code = `${payload.code} · ${guidance}`;
+          else code = guidance || payload.code || code;
         } catch {
           /* Safe error only */
         }
@@ -523,6 +598,9 @@ export function CadPlacementPanel({
     setReplacementAsset('');
     setNewSection(false);
     setPendingSnap(null);
+    setSnapTarget('');
+    setSnapTargetPort('');
+    setSnapSourcePort('');
     const instance = instances.find((row) => row.id === id);
     setEditingId(id);
     if (!instance) return;
@@ -621,7 +699,7 @@ export function CadPlacementPanel({
   const pickPosition = async () => {
     if (busy) return;
     setBusy(true);
-    setNotice('Click a surface on the active Aalborg model.');
+    setNotice('Click a surface on the active 3D model.');
     try {
       const selection = await onPick();
       const [x, y, z] = selection.point;
@@ -680,7 +758,7 @@ export function CadPlacementPanel({
         sourcePortName: sourcePort.id,
       });
       setNotice(
-        'Connector snap calculated. Save to persist the position; fitting and clearance still need engineering verification.',
+        'Connector snap calculated. Save the position and verify fit and clearance in 3D.',
       );
     } catch (error) {
       setNotice(error instanceof Error ? error.message : 'Connector snap failed.');
@@ -689,11 +767,7 @@ export function CadPlacementPanel({
 
   const save = async (event: FormEvent) => {
     event.preventDefault();
-    if (busy || routeBusy || externalBusy) return;
-    if (canSetLength && !validLength) {
-      setNotice(`Enter a length from 1 to ${stockLengthMm} mm.`);
-      return;
-    }
+    if (busy || routeBusy || externalBusy || placementBlocker) return;
     const numeric = [
       coordinates.x,
       coordinates.y,
@@ -707,10 +781,6 @@ export function CadPlacementPanel({
       numeric.slice(0, 3).some((value) => Math.abs(value) > 1e9)
     ) {
       setNotice('All coordinates must be finite and within the project millimetre range.');
-      return;
-    }
-    if (!selectedId || !activeCatalogue.some((item) => item.id === selectedId)) {
-      setNotice('Select a 3D-ready catalogue part.');
       return;
     }
     setBusy(true);
@@ -820,7 +890,7 @@ export function CadPlacementPanel({
       await api(`/designs/${designId}/connections/${connectionId}`, { method: 'DELETE' });
       await reload();
       setPendingSnap(null);
-      setNotice('Connector relationship removed. The component can now be repositioned.');
+      setNotice('Connector relationship removed. Check for remaining connections before moving the section.');
     } catch (error) {
       setNotice(error instanceof Error ? error.message : 'Could not disconnect components.');
     } finally {
@@ -983,55 +1053,169 @@ export function CadPlacementPanel({
   };
 
   return (
-    <section aria-label="Proposed component placements">
-      <Caption1>
-        Saved parts appear in the current 3D model. Coordinates use millimetres. Use point picking,
-        coordinates or connector snap to position parts, and check them against reference points
-        before delivery.
-      </Caption1>
-      {loading ? <Spinner size="tiny" label="Reading proposal…" /> : null}
-      {selectedRoute || newTrayMode ? (
-        <div>
-          {selectedRoute ? <Caption1 block>Selected route: {selectedRoute.revisionOfRouteName ?? selectedRoute.name}{revisionId ? ' · revision draft' : ''}</Caption1> : null}
-          <Button
-            disabled={
-              busy ||
-              routeBusy ||
-              externalBusy ||
-              routeDirty ||
-              Boolean(selectedRoute && selectedRoute.status !== 'draft')
-            }
-            onClick={() => {
-              setNewSection(Boolean(selectedRoute));
-              setEditingId('');
-              setSelectedId('');
-              setLengthMm('6000');
-              setCoordinates(empty);
-              setPendingSnap(null);
-              setSnapTarget('');
-              setSnapTargetPort('');
-              setSnapSourcePort('');
-              setNotice(
-                'Choose a component and a snap target, or pick a position in the 3D model.',
-              );
-            }}
-          >
-            New section
-          </Button>
-          {newSection ? (
+    <section aria-label="Proposed component placements" className={styles.panel}>
+      <section aria-label="Component selection" className={styles.group}>
+        <Subtitle2 as="h4">Component selection</Subtitle2>
+        {loading ? <Spinner size="tiny" label="Reading proposal…" /> : null}
+        {selectedRoute || newTrayMode ? (
+          <div>
+            {selectedRoute ? <Caption1 block>Selected route: {selectedRoute.revisionOfRouteName ?? selectedRoute.name}{revisionId ? ' · revision draft' : ''}</Caption1> : null}
             <Button
-              disabled={busy || routeBusy || externalBusy}
+              disabled={busy || routeBusy || externalBusy || Boolean(newSectionBlocker)}
               onClick={() => {
-                setNewSection(false);
+                setNewSection(Boolean(selectedRoute));
+                setEditingId('');
                 setSelectedId('');
+                setLengthMm('6000');
+                setCoordinates(empty);
                 setPendingSnap(null);
+                setSnapTarget('');
+                setSnapTargetPort('');
+                setSnapSourcePort('');
+                setNotice(
+                  'Choose a component and a snap target, or pick a position in the 3D model.',
+                );
               }}
             >
-              Cancel new section
+              New section
             </Button>
-          ) : null}
+            {newSectionBlocker && <Caption1 block>{newSectionBlocker}</Caption1>}
+            {newSection ? (
+              <Button
+                disabled={busy || routeBusy || externalBusy}
+                onClick={() => {
+                  setNewSection(false);
+                  setSelectedId('');
+                  setPendingSnap(null);
+                }}
+              >
+                Cancel new section
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+        <Caption1>
+          Saved component instances: {instances.length}; saved connector relationships:{' '}
+          {connections.length}
+        </Caption1>
+        <div>
+          <Caption1>
+            {displaying
+              ? 'Displaying saved components…'
+              : `${displayedIds.filter((id) => sceneInstances.some((instance) => instance.id === id)).length} of ${sceneInstances.length} saved components ready in 3D`}
+          </Caption1>
         </div>
-      ) : null}
+        {managedCreation ? (
+          <Caption1>
+            {selectedRoute
+              ? `Components in ${selectedRoute.revisionOfRouteName ?? selectedRoute.name}: ${visibleInstances.length}`
+              : newTrayMode
+                ? `New tray — unassigned components: ${visibleInstances.length}`
+                : `Unassigned components: ${visibleInstances.length}. Select a component to edit, or choose a complete route below.`}
+          </Caption1>
+        ) : null}
+        {managedCreation && !selectedRoute ? <h4>CAD routes</h4> : null}
+        {selectedRoute && onPickPlacement && (
+          <Button type="button" disabled={busy || routeBusy || externalBusy || displaying || !visibleInstances.length}
+            onClick={() => void pickRouteSection()}>Pick section in 3D</Button>
+        )}
+        <ul aria-label="Placed tray components" className={styles.list}>
+          {visibleInstances.map((instance) => (
+            <li key={instance.id}>
+              <Button
+                appearance={editingId === instance.id ? 'primary' : 'subtle'}
+                aria-pressed={editingId === instance.id}
+                onClick={() => selectInstance(instance.id)}
+                disabled={busy || routeBusy || externalBusy}
+              >
+                {instance.manufacturer} {instance.partNumber}
+                {instance.lengthMm != null ? ` · ${displayMillimetres(instance.lengthMm)} mm` : ''} —
+                X {displayMillimetres(instance.xMm)}, Y {displayMillimetres(instance.yMm)}, Z{' '}
+                {displayMillimetres(instance.zMm)} mm
+              </Button>
+            </li>
+          ))}
+        </ul>
+
+        {editing ? (
+          <Caption1 block>
+            {editing.partNumber} · placement revision {editing.revision}
+            {chosenPart?.cadRevision != null && ` · STEP revision ${chosenPart.cadRevision}`}
+            {hiddenSectionIds.includes(editing.id) && ' · Hidden in 3D'}
+          </Caption1>
+        ) : visibleInstances.length ? (
+          <Caption1 block>Select a saved component to zoom to it, edit it or remove it.</Caption1>
+        ) : null}
+        <Button
+          type="button"
+          disabled={
+            busy ||
+            routeBusy ||
+            externalBusy ||
+            displaying ||
+            !onFocus ||
+            !editing ||
+            !displayedIds.includes(editingId)
+          }
+          onClick={() => {
+            void focusSelected();
+          }}
+        >
+          Zoom to selected component
+        </Button>
+        <Button
+          type="button"
+          disabled={
+            busy || routeBusy || externalBusy || displaying || !onRemove || !editing || !designId
+          }
+          onClick={() => {
+            if (editing) setRemoveCandidate({ ...editing });
+          }}
+        >
+          Remove selected component
+        </Button>
+        <Dialog
+          open={removeCandidate !== null}
+          onOpenChange={(_, data) => {
+            if (!busy && !data.open) setRemoveCandidate(null);
+          }}
+        >
+          <DialogSurface>
+            <DialogBody>
+              <DialogTitle>Remove component from proposal?</DialogTitle>
+              <DialogContent>
+                <Body1>
+                  {removeCandidate?.partNumber} and its connector relationships will be removed from
+                  this proposal.
+                </Body1>
+                {removeCandidate ? (
+                  <p>
+                    X {removeCandidate.xMm}, Y {removeCandidate.yMm}, Z {removeCandidate.zMm} mm
+                  </p>
+                ) : null}
+                <p>The Materials product and its STEP revisions remain available.</p>
+              </DialogContent>
+              <DialogActions>
+                <Button
+                  disabled={busy || routeBusy || externalBusy}
+                  onClick={() => setRemoveCandidate(null)}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  appearance="primary"
+                  disabled={busy || routeBusy || externalBusy || displaying}
+                  onClick={() => {
+                    void removeSelected();
+                  }}
+                >
+                  Remove component
+                </Button>
+              </DialogActions>
+            </DialogBody>
+          </DialogSurface>
+        </Dialog>
+      </section>
       {designId && onPickPlacement && (editingId || selectedRoute) ? (
         <ManualSectionPlacement
           key={`${projectId}:${modelVersionId}:${designId}`}
@@ -1057,6 +1241,7 @@ export function CadPlacementPanel({
           disabled={busy || routeBusy || externalBusy}
           style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}
         >
+          <Subtitle2 as="h4">{editing ? 'Edit position' : 'Place component'}</Subtitle2>
           {!managedCreation || newTrayMode || newSection ? (
             <Field label="Catalogue component">
               <select
@@ -1070,6 +1255,7 @@ export function CadPlacementPanel({
                   const originalLength = part ? resolveStraightCutSource(part.originalFilename, part.sourceSha256, part)?.lengthMm : undefined;
                   setLengthMm(String(originalLength ?? 6000));
                   setPendingSnap(null);
+                  setSnapSourcePort('');
                   setCoordinates(empty);
                 }}
               >
@@ -1083,8 +1269,19 @@ export function CadPlacementPanel({
             </Field>
           ) : null}
           {sourcePorts.length ? (
-            <section aria-label="Connector snap">
-              <Caption1>Connect components using their saved connector positions.</Caption1>
+            <section aria-label="Connector snap" className={styles.group}>
+              <Subtitle2 as="h4">Connector snap</Subtitle2>
+              <Caption1>
+                {!visibleInstances.some((instance) => instance.id !== editingId)
+                  ? 'Place another component in this selection before snapping.'
+                  : !target
+                    ? 'Choose a saved component and both connectors.'
+                    : !targetPorts.length
+                      ? 'This target has no verified connectors. Choose a different component.'
+                      : pendingSnap
+                        ? 'Snap calculated. Save the position to create the connection.'
+                        : 'Select matching connectors and snap before saving the position.'}
+              </Caption1>
               <Field label="Snap to placed component">
                 <select
                   aria-label="Snap target"
@@ -1144,7 +1341,7 @@ export function CadPlacementPanel({
               </Field>
               <Button
                 type="button"
-                disabled={busy || !target || !snapTargetPort || !snapSourcePort}
+                disabled={busy || !target || !snapTargetPort || !snapSourcePort || editingConnected}
                 onClick={snap}
               >
                 Snap to connector
@@ -1156,126 +1353,136 @@ export function CadPlacementPanel({
               are registered. Choose a supported component or place this part using 3D picking.
             </Caption1>
           ) : null}
-          <Button
-            type="button"
-            disabled={busy || !selectedId}
-            onClick={() => {
-              void pickPosition();
-            }}
-          >
-            Pick position in 3D model
-          </Button>
-          <div aria-label="Axis movement controls">
-            <Field label="Move step (mm)">
-              <Input
-                type="number"
-                min="0.1"
-                max="10000"
-                step="any"
-                aria-label="Move step mm"
-                value={moveStepMm}
-                disabled={busy}
-                onChange={(_, data) => setMoveStepMm(data.value)}
-              />
-            </Field>
-            {(['x', 'y', 'z'] as const).map((axis) => (
-              <div key={axis}>
-                <Button type="button" disabled={busy} onClick={() => nudge(axis, -1)}>
-                  {axis.toUpperCase()} −
-                </Button>
-                <Button type="button" disabled={busy} onClick={() => nudge(axis, 1)}>
-                  {axis.toUpperCase()} +
-                </Button>
-              </div>
-            ))}
-          </div>
-          <section aria-label="Local axis rotation controls">
-            <Caption1>
-              X/Y/Z move in model space. Local x/y/z rotate about the selected point, which stays
-              fixed. Save to apply in 3D.
-            </Caption1>
-            <Field label="Rotation point">
-              <select
-                aria-label="Rotation point"
-                value={rotationPivot}
-                disabled={busy || editingConnected}
-                onChange={(event) =>
-                  setRotationPivot(event.target.value as 'start' | 'center' | 'end')
-                }
-              >
-                <option value="start" disabled={!startPivot}>
-                  Start
-                </option>
-                <option value="center" disabled={!centerPivot}>
-                  Center
-                </option>
-                <option value="end" disabled={!endPivot}>
-                  End
-                </option>
-              </select>
-            </Field>
-            {editingConnected ? (
-              <Caption1>Disconnect this component before rotating it.</Caption1>
-            ) : null}
-            <Field label="Rotation step (degrees)">
-              <Input
-                type="number"
-                min="0.1"
-                max="360"
-                step="any"
-                aria-label="Rotation step degrees"
-                value={rotateStepDegrees}
-                disabled={busy || editingConnected}
-                onChange={(_, data) => setRotateStepDegrees(data.value)}
-              />
-            </Field>
-            {(['x', 'y', 'z'] as const).map((axis) => (
-              <div key={axis}>
-                <Button
-                  type="button"
-                  disabled={busy || editingConnected || !selectedId || !pivotPoint}
-                  onClick={() => rotateLocal(axis, -1)}
-                >
-                  Local {axis} −
-                </Button>
-                <Button
-                  type="button"
-                  disabled={busy || editingConnected || !selectedId || !pivotPoint}
-                  onClick={() => rotateLocal(axis, 1)}
-                >
-                  Local {axis} +
-                </Button>
-              </div>
-            ))}
-            {canSetLength ? (
-              <Button
-                type="button"
-                disabled={busy || editingConnected || !pivotPoint}
-                onClick={() => {
-                  try {
-                    orient({ x: 0, y: 0, z: 0, w: 1 });
-                  } catch {
-                    setNotice('Enter finite coordinates and rotation angles.');
-                    return;
+          <section aria-label="Position and rotation" className={styles.group}>
+            <Subtitle2 as="h4">Position and rotation</Subtitle2>
+            <Button
+              type="button"
+              disabled={busy || !selectedId}
+              onClick={() => {
+                void pickPosition();
+              }}
+            >
+              Pick position in 3D model
+            </Button>
+            <div aria-label="Axis movement controls">
+              <Field label="Move step (mm)">
+                <Input
+                  type="number"
+                  min="0.1"
+                  max="10000"
+                  step="any"
+                  aria-label="Move step mm"
+                  value={moveStepMm}
+                  disabled={busy}
+                  onChange={(_, data) => setMoveStepMm(data.value)}
+                />
+              </Field>
+              {(['x', 'y', 'z'] as const).map((axis) => (
+                <div key={axis}>
+                  <Button type="button" disabled={busy} onClick={() => nudge(axis, -1)}>
+                    {axis.toUpperCase()} −
+                  </Button>
+                  <Button type="button" disabled={busy} onClick={() => nudge(axis, 1)}>
+                    {axis.toUpperCase()} +
+                  </Button>
+                </div>
+              ))}
+            </div>
+            <section aria-label="Local axis rotation controls">
+              <Caption1>
+                X/Y/Z move in model space. Local x/y/z rotate about the selected point, which stays
+                fixed. Save to apply in 3D.
+              </Caption1>
+              <Field label="Rotation point">
+                <select
+                  aria-label="Rotation point"
+                  value={rotationPivot}
+                  disabled={busy || editingConnected}
+                  onChange={(event) =>
+                    setRotationPivot(event.target.value as 'start' | 'center' | 'end')
                   }
-                  setNotice(
-                    'Straight length aligned vertically with model Z. Save to apply in 3D.',
-                  );
-                }}
-              >
-                Vertical (model Z)
-              </Button>
-            ) : null}
+                >
+                  <option value="start" disabled={!startPivot}>
+                    Start
+                  </option>
+                  <option value="center" disabled={!centerPivot}>
+                    Center
+                  </option>
+                  <option value="end" disabled={!endPivot}>
+                    End
+                  </option>
+                </select>
+              </Field>
+              {editingConnected ? (
+                <Caption1>Disconnect this component before rotating it.</Caption1>
+              ) : selectedId && !pivotPoint ? (
+                <Caption1>
+                  {startPivot || centerPivot || endPivot
+                    ? 'Choose an available rotation point to enable local rotation.'
+                    : 'Local rotation needs a verified connector or a measured mesh centre.'}
+                </Caption1>
+              ) : null}
+              <Field label="Rotation step (degrees)">
+                <Input
+                  type="number"
+                  min="0.1"
+                  max="360"
+                  step="any"
+                  aria-label="Rotation step degrees"
+                  value={rotateStepDegrees}
+                  disabled={busy || editingConnected}
+                  onChange={(_, data) => setRotateStepDegrees(data.value)}
+                />
+              </Field>
+              {(['x', 'y', 'z'] as const).map((axis) => (
+                <div key={axis}>
+                  <Button
+                    type="button"
+                    disabled={busy || editingConnected || !selectedId || !pivotPoint}
+                    onClick={() => rotateLocal(axis, -1)}
+                  >
+                    Local {axis} −
+                  </Button>
+                  <Button
+                    type="button"
+                    disabled={busy || editingConnected || !selectedId || !pivotPoint}
+                    onClick={() => rotateLocal(axis, 1)}
+                  >
+                    Local {axis} +
+                  </Button>
+                </div>
+              ))}
+              {canSetLength ? (
+                <Button
+                  type="button"
+                  disabled={busy || editingConnected || !pivotPoint}
+                  onClick={() => {
+                    try {
+                      orient({ x: 0, y: 0, z: 0, w: 1 });
+                    } catch {
+                      setNotice('Enter finite coordinates and rotation angles.');
+                      return;
+                    }
+                    setNotice(
+                      'Straight length aligned vertically with model Z. Save to apply in 3D.',
+                    );
+                  }}
+                >
+                  Vertical (model Z)
+                </Button>
+              ) : null}
+            </section>
           </section>
           <form
+            className={styles.group}
             onSubmit={(event) => {
               void save(event);
             }}
             aria-label="Save component position"
           >
+            <Subtitle2 as="h4">Geometry checks</Subtitle2>
             <Caption1>
-              Orientation values show the resulting model XYZ angles. Use Local x/y/z and Rotation
-              step above to rotate about the selected point.
+              Check the model coordinates and orientation against reference points. Verify fit and clearance in 3D.
             </Caption1>
             <Field
               label="Length (mm)"
@@ -1304,30 +1511,36 @@ export function CadPlacementPanel({
                 }}
               />
             </Field>
-            {(['x', 'y', 'z', 'rx', 'ry', 'rz'] as const).map((axis) => (
-              <Field
-                key={axis}
-                label={
-                  ['x', 'y', 'z'].includes(axis)
-                    ? `${axis.toUpperCase()} (mm)`
-                    : `Orientation ${axis.slice(1).toUpperCase()} (degrees)`
-                }
-              >
-                <Input
-                  type="number"
-                  step="any"
-                  aria-label={axis}
-                  value={coordinates[axis]}
-                  readOnly={axis.startsWith('r')}
-                  disabled={busy || (editingConnected && axis.startsWith('r'))}
-                  onChange={(_, data) => {
-                    setPendingSnap(null);
-                    setCoordinates((old) => ({ ...old, [axis]: data.value }));
-                  }}
-                />
-              </Field>
-            ))}
-            <Button type="submit" appearance="primary" disabled={busy || !selectedId}>
+            <div className={styles.axes}>
+              {(['x', 'y', 'z', 'rx', 'ry', 'rz'] as const).map((axis) => (
+                <Field
+                  key={axis}
+                  validationMessage={coordinateErrors.some((item) => item === axis)
+                    ? 'Enter a value between −1,000,000,000 and 1,000,000,000 mm.'
+                    : undefined}
+                  label={
+                    ['x', 'y', 'z'].includes(axis)
+                      ? `${axis.toUpperCase()} (mm)`
+                      : `Orientation ${axis.slice(1).toUpperCase()} (degrees)`
+                  }
+                >
+                  <Input
+                    type="number"
+                    step="any"
+                    aria-label={axis}
+                    value={coordinates[axis]}
+                    readOnly={axis.startsWith('r')}
+                    disabled={busy || (editingConnected && axis.startsWith('r'))}
+                    onChange={(_, data) => {
+                      setPendingSnap(null);
+                      setCoordinates((old) => ({ ...old, [axis]: data.value }));
+                    }}
+                  />
+                </Field>
+              ))}
+            </div>
+            {placementBlocker && <Caption1 block>{placementBlocker}</Caption1>}
+            <Button type="submit" appearance="primary" disabled={busy || Boolean(placementBlocker)}>
               {editing ? 'Update saved position' : 'Save new component'}
             </Button>
             {!managedCreation || newTrayMode ? (
@@ -1349,117 +1562,6 @@ export function CadPlacementPanel({
       <div role="status" aria-live="polite">
         <Body1>{notice}</Body1>
       </div>
-      <Caption1>
-        Saved component instances: {instances.length}; saved connector relationships:{' '}
-        {connections.length}
-      </Caption1>
-      <div>
-        <Caption1>
-          {displaying
-            ? 'Displaying saved components…'
-            : `${displayedIds.filter((id) => sceneInstances.some((instance) => instance.id === id)).length} of ${sceneInstances.length} saved components ready in 3D`}
-        </Caption1>
-      </div>
-      <Button
-        type="button"
-        disabled={
-          busy ||
-          routeBusy ||
-          externalBusy ||
-          displaying ||
-          !onFocus ||
-          !editing ||
-          !displayedIds.includes(editingId)
-        }
-        onClick={() => {
-          void focusSelected();
-        }}
-      >
-        Zoom to selected component
-      </Button>
-      <Button
-        type="button"
-        disabled={
-          busy || routeBusy || externalBusy || displaying || !onRemove || !editing || !designId
-        }
-        onClick={() => {
-          if (editing) setRemoveCandidate({ ...editing });
-        }}
-      >
-        Remove selected component
-      </Button>
-      <Dialog
-        open={removeCandidate !== null}
-        onOpenChange={(_, data) => {
-          if (!busy && !data.open) setRemoveCandidate(null);
-        }}
-      >
-        <DialogSurface>
-          <DialogBody>
-            <DialogTitle>Remove component from proposal?</DialogTitle>
-            <DialogContent>
-              <Body1>
-                {removeCandidate?.partNumber} and its connector relationships will be removed from
-                this proposal.
-              </Body1>
-              {removeCandidate ? (
-                <p>
-                  X {removeCandidate.xMm}, Y {removeCandidate.yMm}, Z {removeCandidate.zMm} mm
-                </p>
-              ) : null}
-              <p>The Materials product and its STEP revisions remain available.</p>
-            </DialogContent>
-            <DialogActions>
-              <Button
-                disabled={busy || routeBusy || externalBusy}
-                onClick={() => setRemoveCandidate(null)}
-              >
-                Cancel
-              </Button>
-              <Button
-                appearance="primary"
-                disabled={busy || routeBusy || externalBusy || displaying}
-                onClick={() => {
-                  void removeSelected();
-                }}
-              >
-                Remove component
-              </Button>
-            </DialogActions>
-          </DialogBody>
-        </DialogSurface>
-      </Dialog>
-      {managedCreation ? (
-        <Caption1>
-          {selectedRoute
-            ? `Components in ${selectedRoute.revisionOfRouteName ?? selectedRoute.name}: ${visibleInstances.length}`
-            : newTrayMode
-              ? `New tray — unassigned components: ${visibleInstances.length}`
-              : `Unassigned components: ${visibleInstances.length}. Select a component to edit, or choose a complete route below.`}
-        </Caption1>
-      ) : null}
-      {managedCreation && !selectedRoute ? <h4>CAD routes</h4> : null}
-      {selectedRoute && onPickPlacement && (
-        <Button type="button" disabled={busy || routeBusy || externalBusy || displaying || !visibleInstances.length}
-          onClick={() => void pickRouteSection()}>Pick section in 3D</Button>
-      )}
-      <ul aria-label="Placed tray components">
-        {visibleInstances.map((instance) => (
-          <li key={instance.id}>
-            <Button
-              appearance={editingId === instance.id ? 'primary' : 'subtle'}
-              onClick={() => selectInstance(instance.id)}
-              disabled={busy || routeBusy || externalBusy}
-            >
-              {instance.manufacturer} {instance.partNumber}
-              {instance.lengthMm != null ? ` · ${displayMillimetres(instance.lengthMm)} mm` : ''} —
-              X {displayMillimetres(instance.xMm)}, Y {displayMillimetres(instance.yMm)}, Z{' '}
-              {displayMillimetres(instance.zMm)} mm
-            </Button>
-          </li>
-        ))}
-      </ul>
-
       {editing && (editingRoute?.status === 'published' ? (
         <Caption1 block>To replace this section, open a revision draft of {editingRoute.name} and select the section there.</Caption1>
       ) : (
@@ -1523,19 +1625,19 @@ export function CadPlacementPanel({
           }}
         />
       ) : null}
-      <ul aria-label="Saved connector relationships">
-        {connections
-          .filter(
-            (connection) =>
-              !managedCreation ||
-              (visibleIds.includes(connection.sourceInstanceId) &&
-                visibleIds.includes(connection.targetInstanceId)),
-          )
-          .map((connection) => (
+      <section aria-label="Component connections" className={styles.group}>
+        <Subtitle2 as="h4">Component connections</Subtitle2>
+        <Caption1>
+          {visibleConnections.length
+            ? `Saved links in this selection · ${visibleConnections.length}`
+            : 'No saved links between components in this selection.'}
+        </Caption1>
+        <ul aria-label="Saved connector relationships" className={styles.list}>
+          {visibleConnections.map((connection) => (
             <li key={connection.id}>
-              <Caption1>
-                {connection.sourceInstanceId.slice(0, 8)} ↔{' '}
-                {connection.targetInstanceId.slice(0, 8)}
+              <Caption1 block>
+                {instanceLabels.get(connection.sourceInstanceId) ?? connection.sourceInstanceId} ↔{' '}
+                {instanceLabels.get(connection.targetInstanceId) ?? connection.targetInstanceId}
               </Caption1>
               <Button
                 appearance="subtle"
@@ -1548,13 +1650,23 @@ export function CadPlacementPanel({
               </Button>
             </li>
           ))}
-      </ul>
+        </ul>
+      </section>
       <fieldset
         aria-label="CAD exports"
+        className={styles.group}
         disabled={busy || routeBusy || externalBusy}
-        style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}
+        style={{ borderInline: 0, borderBottom: 0, paddingInline: 0, margin: 0 }}
       >
+        <Subtitle2 as="h4">CAD exports</Subtitle2>
         <Caption1>Exports use saved placements and saved route membership.</Caption1>
+        {!selectedRoute ? (
+          <Caption1>Select a saved route to export one tray.</Caption1>
+        ) : revisionId ? (
+          <Caption1>Revision drafts cannot be exported individually. Select the published route.</Caption1>
+        ) : routeDirty ? (
+          <Caption1>Save route changes before exporting the selected tray.</Caption1>
+        ) : null}
         <Button
           disabled={!designId || !selectedRoute || Boolean(revisionId) || routeDirty}
           onClick={() => {

@@ -339,12 +339,17 @@ describe('CAD route authoring contract', () => {
     const fallback = mocks.query.getMockImplementation()!;
     mocks.query.mockImplementation(async (sql: string) => {
       if (sql.startsWith('SELECT g.id')) return {rows:[listedDraft]};
+      if (sql.startsWith('SELECT a.geometry_revision')) return {rows:[{revision:'9007199254740993'}]};
       return fallback(sql);
     });
     const base = await start();
     const response = await fetch(base,{headers:{'x-test-edit':'yes'}});
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({routes:[listedDraft]});
+    expect(await response.json()).toEqual({routes:[listedDraft],networkRevision:'9007199254740993'});
+    const network = mocks.query.mock.calls[3];
+    expect(network[0]).toContain('a.model_version_id=d.model_version_id');
+    expect(network[0]).toContain('a.id=p.current_aggregate_id');
+    expect(network[1]).toEqual([projectId,designId]);
     expect(response.headers.get('cache-control')).toBe('private, no-store');
     expect(mocks.query.mock.calls[0][0]).toBe('BEGIN');
     const lock = mocks.query.mock.calls[1];
@@ -575,6 +580,6 @@ describe('CAD route membership and transaction fencing', () => {
     expect(mocks.release).toHaveBeenCalledOnce();
     const retained = await fetch(base);
     expect(retained.status).toBe(200);
-    expect(await retained.json()).toEqual({routes:[route]});
+    expect(await retained.json()).toEqual({routes:[route],networkRevision:null});
   });
 });

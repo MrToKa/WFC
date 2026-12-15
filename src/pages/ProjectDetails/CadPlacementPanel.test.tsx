@@ -680,6 +680,39 @@ function mountScoped(
 }
 
 describe('saved route component scope and exports', { timeout: 20000 }, () => {
+  it('explains placement constraints without writing or reloading saved geometry', async () => {
+    const fixture = mountScoped();
+    await waitFor(() => expect(fixture.onShow).toHaveBeenCalledTimes(3));
+    const selection = screen.getByRole('region', { name: 'Component selection' });
+    const component = await within(selection).findByRole('button', { name: /FREE-PART/ });
+    fireEvent.click(component);
+    expect(component).toHaveAttribute('aria-pressed', 'true');
+    expect(within(selection).getByText(/placement revision 1 · STEP revision 1/)).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Geometry checks' })).toBeVisible();
+    const save = screen.getByRole('button', { name: 'Update saved position' });
+    const x = screen.getByLabelText('x');
+    for (const value of ['', '1000000001', '-1000000001']) {
+      fireEvent.change(x, { target: { value } });
+      expect(save).toBeDisabled();
+      expect(screen.getByText('Correct the highlighted coordinates before saving.')).toBeVisible();
+      fireEvent.submit(screen.getByRole('form', { name: 'Save component position' }));
+    }
+    fireEvent.change(x, { target: { value: '-1000000000' } });
+    expect(save).toBeEnabled();
+    expect(fixture.request.mock.calls.some(([, options]) => options?.method)).toBe(false);
+    expect(fixture.onShow).toHaveBeenCalledTimes(3);
+  });
+
+  it('identifies connected components and explains the individual placement lock', async () => {
+    mount(vi.fn().mockResolvedValue(undefined), undefined, vi.fn());
+    fireEvent.click(await screen.findByRole('button', { name: /STRAIGHT-300/ }));
+    expect(screen.getByRole('button', { name: 'Update saved position' })).toBeDisabled();
+    expect(screen.getByText('Disconnect this section before changing its individual position.')).toBeVisible();
+    const links = screen.getByRole('region', { name: 'Component connections' });
+    expect(within(links).getByText(/STRAIGHT-300 · 00000000 ↔ other/)).toBeVisible();
+    expect(within(links).getByRole('button', { name: 'Disconnect' })).toBeEnabled();
+  });
+
   it('offers all three tee connectors when continuing a saved route and saves the selected branch', async () => {
     const fixture = mountScoped(false, false, false, 'tee');
     fireEvent.click(
@@ -964,7 +997,7 @@ describe('saved route component scope and exports', { timeout: 20000 }, () => {
     fireEvent.change(screen.getByLabelText('Route purpose'), {
       target: { value: 'Medium voltage cable tray' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Save route changes' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
     await screen.findByText('Route saved. Its colour is applied to all member components.');
     const saved = fixture.request.mock.calls.find(
       ([url, options]) => url.endsWith(`/routes/${fixture.routeA}`) && options?.method === 'PATCH',
@@ -1044,7 +1077,7 @@ describe('saved route component scope and exports', { timeout: 20000 }, () => {
     fireEvent.change(screen.getByLabelText('Route purpose'), {
       target: { value: 'Low voltage cable tray' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Save complete route' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
     await screen.findByRole('button', { name: /NEW-ROUTE · 1 components/ });
     const saved = fixture.request.mock.calls.find(
       ([url, options]) => url.endsWith('/routes') && options?.method === 'POST',

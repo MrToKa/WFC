@@ -84,6 +84,31 @@ describe('Locator location editor', () => {
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     expect(screen.getByText('Routing settings or barriers are unavailable.')).toBeVisible();
   });
+
+  it('previews the selected shared location only and waits for an explicit Save', () => {
+    const p = props();
+    p.access.locationTarget = { end: 'to', name: 'Motor 002' };
+    assignment.to.context = context('to', 'confirmed');
+    assignment.canSave = true;
+    const missing = { status: 'missing' as const, locationId: null, candidates: [] };
+    const cable = (n: number) => ({
+      ...p.cable!.cable, id: id(n), cableId: n, mto: 'Control', installLength: null, designLength: null,
+      fromLocation: null, toLocation: null, routing: null, fromMatch: missing, toMatch: missing,
+    });
+    p.projectCables = [
+      { ...cable(3), toLocation: 'Motor 002' },
+      { ...cable(4), fromLocation: ' motor 002 ', toLocation: 'Motor 002' },
+      { ...cable(5), toLocation: 'Other name', toMatch: { status: 'matched', locationId: id(71), candidates: [] } },
+      { ...cable(6), fromLocation: 'Panel 001' },
+    ];
+    render(<PathFinderCableRoutingPanel {...p} />);
+    const impact = screen.getByRole('region', { name: 'Location save impact' });
+    expect(impact).toHaveTextContent('2 other cables share');
+    expect(impact).toHaveTextContent('Changed assignments request recalculation');
+    expect(assignment.save).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(assignment.save).toHaveBeenCalledOnce();
+  });
 });
 
 describe('verified live popup endpoint foreground publisher', () => {

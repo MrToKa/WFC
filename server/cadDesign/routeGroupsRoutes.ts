@@ -113,12 +113,20 @@ const touchDesign = (client: PoolClient, projectId: string, designId: string) =>
 
 cadRouteGroupsRouter.get('/designs/:designId/routes', safe(async (req,res) => {
   validateParams(req);
-  const routes = await withCadRouteDesignTransaction(req.params.projectId,req.params.designId,async client => {
+  const listing = await withCadRouteDesignTransaction(req.params.projectId,req.params.designId,async client => {
     const result = await client.query<CadRouteGroup>(`${routeSelect} WHERE g.project_id=$1 AND g.design_id=$2 ORDER BY g.created_at,g.id`,[req.params.projectId,req.params.designId]);
-    return result.rows;
+    // Display the last saved base geometry for this design, even for an empty route list.
+    // Only the publication command can determine whether it is still usable.
+    const network = await client.query<{ revision: string }>(`SELECT a.geometry_revision::text AS revision
+      FROM cad_designs d JOIN pf_project_preparations p ON p.project_id=d.project_id
+      JOIN pf_preparation_aggregates a ON a.project_id=p.project_id AND a.id=p.current_aggregate_id
+        AND a.artifact_id=p.current_artifact_id AND a.geometry_revision=p.geometry_revision
+        AND a.model_version_id=d.model_version_id
+      WHERE d.project_id=$1 AND d.id=$2`, [req.params.projectId, req.params.designId]);
+    return { routes: result.rows, networkRevision: network.rows[0]?.revision ?? null };
   });
   res.setHeader('Cache-Control','private, no-store');
-  res.json({ routes });
+  res.json(listing);
 }));
 cadRouteGroupsRouter.post('/designs/:designId/routes/:routeId/revision', requireProjectEdit, safe(async (req,res) => {
   validateParams(req);

@@ -54,9 +54,10 @@ export function LocatorLocationAssignments({ pf, accountId, active, writable, se
     return { names, excluded };
   }, [pf.data?.cables]);
 
-  const ready = active && writable && pf.viewerPhase === 'ready';
-  useEffect(() => { if (!ready) { setTarget(null); setSavingTarget(null); } }, [ready]);
   const { projectId, loadedProjectId, token } = access;
+  const ready = active && writable && access.isAdmin && Boolean(token && projectId && projectId === loadedProjectId)
+    && pf.viewerPhase === 'ready';
+  useEffect(() => { if (!ready) { setTarget(null); setSavingTarget(null); } }, [ready]);
   const model = pf.data?.activeModel;
   const { modelVersionId, selectionRevision, contentFingerprint } = model ?? {};
   useEffect(() => {
@@ -84,7 +85,7 @@ export function LocatorLocationAssignments({ pf, accountId, active, writable, se
     const scope = { modelVersionId, selectionRevision, contentFingerprint };
     const request = new AbortController();
     showRequest.current = request;
-    setShowing(item.name);
+    setShowing(`Showing ${item.name} in 3D…`);
     setShowMessage(undefined);
     try {
       const context = await fetchCableEndpointContext(projectId, token, reference.cableId, reference.end, request.signal);
@@ -124,7 +125,25 @@ export function LocatorLocationAssignments({ pf, accountId, active, writable, se
     }
   }
 
-  if (!writable) return null;
+  async function previewObject(objectId: number | null) {
+    if (!ready || saving || showRequest.current) return;
+    const request = new AbortController();
+    showRequest.current = request;
+    setShowing(objectId === null ? 'Clearing the 3D preview…' : `Showing object ${objectId} in 3D…`);
+    setShowMessage(undefined);
+    try {
+      const ok = await (objectId === null ? pf.hideLocation() : pf.showLocation(objectId));
+      if (request.signal.aborted) return;
+      if (!ok) throw new Error();
+      setShowMessage(objectId === null ? undefined : { text: `Previewing object ${objectId} in 3D.`, error: false });
+    } catch {
+      if (!request.signal.aborted) setShowMessage({ text: 'Could not update the 3D preview. Check the active model.', error: true });
+    } finally {
+      if (showRequest.current === request) { showRequest.current = null; setShowing(undefined); }
+    }
+  }
+
+  if (!writable || !access.isAdmin || !projectId || projectId !== loadedProjectId || !token) return null;
   return <>
     <ModelLocationMatchPanel pf={pf} accountId={accountId} active={ready} refreshRevision={refreshRevision}
       locationReport={{
@@ -135,6 +154,7 @@ export function LocatorLocationAssignments({ pf, accountId, active, writable, se
         showing,
         showMessage,
         onShow: item => void showAssignedLocation(item),
+        onPreviewObject: objectId => void previewObject(objectId),
         canOpen: name => references.names.has(normalizeEndpointLocation(name)),
         onOpen: (name, anchor) => {
           if (!ready || saving || target?.name === name) return;
@@ -218,7 +238,7 @@ function LocationEditor({ target, pf, accountId, projectId, loadedProjectId, tok
   const calculation = state?.calculation ?? null;
   const popupModel = modelVersionId && selectionRevision && contentFingerprint
     ? { modelVersionId, selectionRevision, contentFingerprint } : null;
-  return <PathFinderCableRoutingPanel cable={state?.row ?? null} open anchor={target.anchor} requestedPopup={target.popup} onClose={onClose}
+  return <PathFinderCableRoutingPanel cable={state?.row ?? null} projectCables={pf.data?.cables} open anchor={target.anchor} requestedPopup={target.popup} onClose={onClose}
     locationLoadError={state?.error} onLocationWriteChange={onLocationWriteChange}
     access={{ projectId, loadedProjectId, accountId, token, isAdmin, active: true, model: popupModel,
       preparationKey: JSON.stringify([pf.preparationViewerGeneration, pf.data?.artifacts.map(item => [item.id, item.snapshotSha256])]),

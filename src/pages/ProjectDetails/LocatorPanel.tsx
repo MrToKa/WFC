@@ -25,10 +25,10 @@ export function LocatorPanel({ assignmentPanel, ...props }: ComponentProps<typeo
         }
       >
         <Tab value="review" id="locator-review-tab" aria-controls="locator-content">
-          Преглед на локациите
+          Location review
         </Tab>
         <Tab value="pilot" id="locator-pilot-tab" aria-controls="locator-content">
-          Отчет на пилота
+          Pilot report
         </Tab>
       </TabList>
       <div
@@ -40,7 +40,7 @@ export function LocatorPanel({ assignmentPanel, ...props }: ComponentProps<typeo
           props.projectId === GVL_PILOT_ID && props.admin ? (
             <PilotPage projectId={props.projectId} token={props.token} />
           ) : (
-            <p>Няма достъпен пилотен отчет за този проект.</p>
+            <p>No pilot report is available for this project.</p>
           )
         ) : (
           <>{assignmentPanel}<ProjectLocationReview {...props} /></>

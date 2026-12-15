@@ -85,6 +85,55 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
+describe('routing builder', () => {
+  it('distinguishes the draft and network versions and reverts edits without a write', async () => {
+    fetchMock.mockImplementation(async (url: string) => ({
+      ok: true, json: async () => url.endsWith('/auto-attachments')
+        ? { status: 'ambiguous', attachments: [] }
+        : { routes: [draft], networkRevision: '42' },
+    }));
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: /Main riser/ }));
+    expect(screen.getByText('Main riser · Draft v7')).toBeVisible();
+    expect(screen.getByText('Last saved network version 42')).toBeVisible();
+    expect(await screen.findByText(/Several points match/)).toBeVisible();
+    fireEvent.change(screen.getByLabelText('Route name'), { target: { value: 'R-20' } });
+    expect(screen.getByRole('button', { name: 'Publish' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Associate tray' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Revert unsaved changes' }));
+    expect(screen.getByLabelText('Route name')).toHaveValue(draft.name);
+    expect(screen.getByRole('button', { name: 'Publish' })).toBeEnabled();
+    expect(writes()).toHaveLength(0);
+  });
+
+  it('keeps draft editing available when the model has no saved network', async () => {
+    fetchMock.mockResolvedValue({ ok: true, json: async () => ({ routes: [], networkRevision: null }) });
+    show();
+    expect(await screen.findByText(/No saved network for this model/)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Save draft' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Publish' })).toBeNull();
+    expect(writes()).toHaveLength(0);
+  });
+
+  it('distinguishes a confirmed publication from a failed Trays refresh', async () => {
+    let route = draft;
+    fetchMock.mockImplementation(async (url: string, options: RequestInit = {}) => {
+      if (url.endsWith('/publish') && options.method === 'POST') {
+        route = { ...draft, status: 'published', revision: 8 };
+      }
+      return { ok: true, json: async () => url.endsWith('/auto-attachments')
+        ? autoResult : { routes: [route], networkRevision: '42' } };
+    });
+    show(undefined, undefined, async () => { throw new Error('Refresh failed'); });
+    fireEvent.click(await screen.findByRole('button', { name: /Main riser/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Publish' }));
+    expect(await screen.findByText(/The change was saved. Refresh routes and Trays/)).toBeVisible();
+    expect(screen.getByText('Main riser · Published route v8')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Publish' })).toBeNull();
+    expect(writes()).toHaveLength(1);
+  });
+});
+
 describe('published route revisions', { timeout: 20000 }, () => {
   const published: CadRouteGroup = {
     ...draft,
@@ -372,7 +421,7 @@ describe('automatic Trays display updates after membership changes', () => {
     show(undefined, undefined, traysChanged);
     fireEvent.click(await screen.findByRole('button', { name: /Main riser/ }));
     fireEvent.click(screen.getByRole('checkbox', { name: `Include component ${id(3)}` }));
-    fireEvent.click(screen.getByRole('button', { name: 'Save route changes' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
     await waitFor(() => expect(traysChanged).toHaveBeenCalledOnce());
     expect(screen.getByRole('button', { name: /Main riser · 1 components/ })).toBeInTheDocument();
     expect(writes()).toHaveLength(1);
@@ -428,7 +477,7 @@ describe('complete CAD routes', () => {
     show();
     await screen.findByText('No tray purposes are available in this project.');
     expect(within(screen.getByLabelText('Route purpose')).getAllByRole('option')).toHaveLength(1);
-    expect(screen.getByRole('button', { name: 'Save complete route' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save draft' })).toBeDisabled();
   });
 
   it('marks a removed saved purpose unavailable and requires a current choice', async () => {
@@ -439,8 +488,8 @@ describe('complete CAD routes', () => {
     expect(
       screen.getByRole('option', { name: `${draft.purpose} (unavailable in this project)` }),
     ).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Save route changes' })).toBeDisabled();
-    fireEvent.submit(screen.getByRole('button', { name: 'Save route changes' }).closest('form')!);
+    expect(screen.getByRole('button', { name: 'Save draft' })).toBeDisabled();
+    fireEvent.submit(screen.getByRole('button', { name: 'Save draft' }).closest('form')!);
     expect(
       screen.getByText('Choose a purpose available in this project before saving.'),
     ).toBeInTheDocument();
@@ -448,7 +497,7 @@ describe('complete CAD routes', () => {
     fireEvent.change(screen.getByLabelText('Route purpose'), {
       target: { value: 'Current purpose' },
     });
-    expect(screen.getByRole('button', { name: 'Save route changes' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Save draft' })).toBeEnabled();
     await screen.findByRole('button', { name: 'Align whole route to network point' });
     await waitFor(() =>
       expect(screen.queryByText('Finding connection points…')).not.toBeInTheDocument(),
@@ -465,13 +514,13 @@ describe('complete CAD routes', () => {
     );
     show();
     expect(screen.getByLabelText('Route purpose')).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Save complete route' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save draft' })).toBeDisabled();
     await act(async () => {
       finish([]);
     });
     expect(screen.getByText('No tray purposes are available in this project.')).toBeInTheDocument();
     expect(screen.getAllByRole('option')).toHaveLength(1);
-    expect(screen.getByRole('button', { name: 'Save complete route' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save draft' })).toBeDisabled();
   });
 
   it('blocks choices after a catalog failure and retries through Refresh routes', async () => {
@@ -479,7 +528,7 @@ describe('complete CAD routes', () => {
     show();
     await screen.findByText('Purpose catalog unavailable');
     expect(screen.getByLabelText('Route purpose')).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Save complete route' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save draft' })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'Refresh routes' }));
     await screen.findByRole('option', { name: draft.purpose });
     expect(screen.getByLabelText('Route purpose')).toBeEnabled();
@@ -516,13 +565,13 @@ describe('complete CAD routes', () => {
     );
     const view = render(panel([]));
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Save complete route' })).toBeEnabled(),
+      expect(screen.getByRole('button', { name: 'Save draft' })).toBeEnabled(),
     );
     view.rerender(panel([id(1), id(2)]));
     await waitFor(() => expect(screen.getByLabelText(`Include component ${id(1)}`)).toBeChecked());
     expect(screen.queryByLabelText(`Include component ${id(2)}`)).not.toBeInTheDocument();
     fields();
-    fireEvent.click(screen.getByRole('button', { name: 'Save complete route' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
     await screen.findByText('Route saved. Its colour is applied to all member components.');
     expect(JSON.parse(writes()[0][1].body).instanceIds).toEqual([id(1)]);
   });
@@ -582,7 +631,7 @@ describe('complete CAD routes', () => {
     expect(
       await screen.findByText('No prepared Path Finder network is available.'),
     ).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Add to routing network' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Publish' })).toBeEnabled();
     expect(screen.getByRole('button', { name: /Add to trays list/i })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: /Add to trays list/i }));
     await waitFor(() => expect(writes()).toHaveLength(1));
@@ -701,7 +750,7 @@ describe('complete CAD routes', () => {
       await screen.findByRole('list', { name: 'Installation routing transitions' }),
     ).toHaveTextContent('Component 1 end → component 3 start: 180 mm routing transition');
     expect(screen.getByText('Prepare the existing routing network first.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Add to routing network' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Publish' })).toBeEnabled();
     expect(geometryChanged).not.toHaveBeenCalled();
     expect(writes()).toHaveLength(0);
   });
@@ -749,7 +798,7 @@ describe('complete CAD routes', () => {
     expect(
       await screen.findByText('The saved parts need one internal connector relationship.'),
     ).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Add to routing network' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Publish' })).toBeEnabled();
     expect(
       screen.getByRole('button', { name: 'Align whole route to network point' }),
     ).toBeDisabled();
@@ -763,7 +812,7 @@ describe('complete CAD routes', () => {
       ),
     ).toBeInTheDocument();
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Add to routing network' })).toBeEnabled(),
+      expect(screen.getByRole('button', { name: 'Publish' })).toBeEnabled(),
     );
     expect(writes()).toHaveLength(1);
     expect(writes()[0][0]).toMatch(new RegExp(`/routes/${draft.id}/auto-connect$`));
@@ -802,11 +851,11 @@ describe('complete CAD routes', () => {
       show();
       fireEvent.click(await screen.findByRole('button', { name: /Main riser/ }));
       await waitFor(() =>
-        expect(screen.getByRole('button', { name: 'Add to routing network' })).toBeEnabled(),
+        expect(screen.getByRole('button', { name: 'Publish' })).toBeEnabled(),
       );
       fireEvent.click(screen.getByRole('button', { name: /Other run/ }));
       expect(await screen.findByText(diagnostic)).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Add to routing network' })).toBeEnabled();
+      expect(screen.getByRole('button', { name: 'Publish' })).toBeEnabled();
       expect(
         screen.getByRole('button', { name: 'Align whole route to network point' }),
       ).toBeDisabled();
@@ -831,7 +880,7 @@ describe('complete CAD routes', () => {
     fireEvent.change(screen.getByRole('textbox', { name: 'Route colour hex' }), {
       target: { value: '#3b82f6' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Save route changes' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save colour' }));
     await waitFor(() => expect(writes()).toHaveLength(1));
     expect(writes()[0][1].method).toBe('PATCH');
     expect(JSON.parse(writes()[0][1].body)).toEqual({
@@ -892,10 +941,10 @@ describe('complete CAD routes', () => {
     show();
     fireEvent.click(await screen.findByRole('button', { name: /Main riser/ }));
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Add to routing network' })).toBeEnabled(),
+      expect(screen.getByRole('button', { name: 'Publish' })).toBeEnabled(),
     );
     fireEvent.change(screen.getByLabelText('Route name'), { target: { value: 'New name' } });
-    expect(screen.getByRole('button', { name: 'Add to routing network' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Publish' })).toBeDisabled();
     expect(writes()).toHaveLength(0);
   });
   it('saves selected members with one canonical route name, purpose and color, then applies color only to displayed members', async () => {
@@ -912,14 +961,14 @@ describe('complete CAD routes', () => {
     });
     show();
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Save complete route' })).toBeEnabled(),
+      expect(screen.getByRole('button', { name: 'Save draft' })).toBeEnabled(),
     );
     fields();
     expect(screen.getByLabelText('Route name')).toHaveValue('TRAY-01');
     expect(screen.queryByLabelText('Route tag')).not.toBeInTheDocument();
     fireEvent.click(screen.getByLabelText(`Include component ${id(1)}`));
     fireEvent.click(screen.getByLabelText(`Include component ${id(3)}`));
-    fireEvent.click(screen.getByRole('button', { name: 'Save complete route' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
     expect(
       await screen.findByText('Route saved. Its colour is applied to all member components.'),
     ).toBeInTheDocument();
@@ -962,12 +1011,12 @@ describe('complete CAD routes', () => {
     async (reason) => {
       show();
       await waitFor(() =>
-        expect(screen.getByRole('button', { name: 'Save complete route' })).toBeEnabled(),
+        expect(screen.getByRole('button', { name: 'Save draft' })).toBeEnabled(),
       );
       fields(reason === 'invalid name' ? 'NOT A NAME' : 'TRAY-01');
       if (reason === 'invalid name')
         fireEvent.click(screen.getByLabelText(`Include component ${id(1)}`));
-      fireEvent.click(screen.getByRole('button', { name: 'Save complete route' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
       expect(screen.getByRole('status')).toHaveTextContent(/name|component/i);
       expect(writes()).toHaveLength(0);
     },
@@ -988,7 +1037,7 @@ describe('complete CAD routes', () => {
     show();
     fireEvent.click(await screen.findByRole('button', { name: /Main riser/ }));
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Add to routing network' })).toBeEnabled(),
+      expect(screen.getByRole('button', { name: 'Publish' })).toBeEnabled(),
     );
     expect(writes()).toHaveLength(0);
     expect(screen.queryByLabelText('Route end 1')).not.toBeInTheDocument();
@@ -1005,7 +1054,7 @@ describe('complete CAD routes', () => {
         .filter(([url]) => url.endsWith('/auto-attachments'))
         .every(([, options]) => !options.method || options.method === 'GET'),
     ).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Add to routing network' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Publish' }));
     expect(await screen.findByText('Route added to the routing network.')).toBeInTheDocument();
     expect(writes()).toHaveLength(1);
     expect(writes()[0][0]).toMatch(new RegExp(`/routes/${draft.id}/publish$`));
@@ -1046,9 +1095,9 @@ describe('complete CAD routes', () => {
     show(undefined, undefined, refreshed);
     fireEvent.click(await screen.findByRole('button', { name: /Main riser/ }));
     expect(screen.queryByRole('checkbox', { name: /Independent route/ })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Add to routing network' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Publish' })).toBeEnabled();
     expect(screen.queryByText('Connections to existing routing network')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Add to routing network' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Publish' }));
     expect(await screen.findByText('Route added to the routing network.')).toBeInTheDocument();
     expect(JSON.parse(writes()[0][1].body)).toEqual({
       schemaVersion: 'wfc.cad.route-publication.write.v3',
@@ -1073,11 +1122,12 @@ describe('complete CAD routes', () => {
     show();
     fireEvent.click(await screen.findByRole('button', { name: /Main riser/ }));
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Add to routing network' })).toBeEnabled(),
+      expect(screen.getByRole('button', { name: 'Publish' })).toBeEnabled(),
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Add to routing network' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Publish' }));
     expect(await screen.findByText('STALE_CAD_ROUTE')).toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent('Routing network update failed for Main riser');
+    expect(screen.getByRole('alert')).toHaveTextContent('Refresh routes and review the latest revision');
     expect(showToast).toHaveBeenCalledWith(
       expect.objectContaining({
         title: 'Routing network command failed',
@@ -1089,7 +1139,7 @@ describe('complete CAD routes', () => {
     expect(
       screen.queryByRole('button', { name: 'Withdraw from routing network' }),
     ).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Add to routing network' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Publish' })).toBeEnabled();
     expect(
       screen.getByRole('button', { name: /Main riser · 2 components · draft/ }),
     ).toBeInTheDocument();
@@ -1098,10 +1148,10 @@ describe('complete CAD routes', () => {
 
 describe('route command toaster feedback', () => {
   it.each([
-    ['Save route changes', 'Route saved', 'success'],
+    ['Save draft', 'Route saved', 'success'],
     ['Auto-select connection points', 'Connection points checked', 'success'],
     ['Align whole route to network point', 'Route aligned', 'success'],
-    ['Add to routing network', 'Route added to routing network', 'success'],
+    ['Publish', 'Route added to routing network', 'success'],
     ['Withdraw from routing network', 'Route withdrawn', 'success'],
     ['Remove route group', 'Route group removed', 'success'],
   ])('reports the result of %s', async (button, title, intent) => {
@@ -1119,7 +1169,7 @@ describe('route command toaster feedback', () => {
     }));
     show();
     fireEvent.click(await screen.findByRole('button', { name: /Main riser/ }));
-    if (button === 'Save route changes')
+    if (button === 'Save draft')
       fireEvent.change(screen.getByLabelText('Route colour hex'), { target: { value: '#FF0000' } });
     await waitFor(() => expect(screen.getByRole('button', { name: button })).toBeEnabled());
     expect(showToast).not.toHaveBeenCalled();
