@@ -1098,13 +1098,15 @@ describe('saved route component scope and exports', { timeout: 20000 }, () => {
 
   it('exports the selected saved route separately from all placements, locks races and disables dirty selected exports', async () => {
     const fixture = mountScoped(true);
+    const exportPanel = within(screen.getByRole('group', { name: 'CAD exports' }));
+    const timers = vi.spyOn(window, 'setTimeout');
     await waitFor(() => expect(fixture.onShow).toHaveBeenCalledTimes(3));
-    expect(screen.getByRole('button', { name: 'Export selected tray STEP' })).toBeDisabled();
+    expect(exportPanel.getByRole('button', { name: 'Export selected tray STEP' })).toBeDisabled();
     fireEvent.click(await screen.findByRole('button', { name: /A-ROUTE · 1 components/ }));
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Export selected tray STEP' })).toBeEnabled(),
+      expect(exportPanel.getByRole('button', { name: 'Export selected tray STEP' })).toBeEnabled(),
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Export selected tray STEP' }));
+    fireEvent.click(exportPanel.getByRole('button', { name: 'Export selected tray STEP' }));
     await waitFor(() =>
       expect(
         fixture.request.mock.calls.some(([url]) =>
@@ -1114,7 +1116,7 @@ describe('saved route component scope and exports', { timeout: 20000 }, () => {
     );
     expect(screen.getByRole('button', { name: /B-ROUTE · 1 components/ })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Begin new tray' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Export all STEP' })).toBeDisabled();
+    expect(exportPanel.getByRole('button', { name: 'Export all STEP' })).toBeDisabled();
     await act(async () => fixture.finishExport());
     await screen.findByText('Export prepared: A-ROUTE.step');
     for (const [label, filename] of [
@@ -1122,7 +1124,7 @@ describe('saved route component scope and exports', { timeout: 20000 }, () => {
       ['Export all STEP', 'all-placed-components.step'],
       ['Export all materials list', 'all-placed-components-materials.csv'],
     ]) {
-      fireEvent.click(screen.getByRole('button', { name: label }));
+      fireEvent.click(exportPanel.getByRole('button', { name: label }));
       await screen.findByText(`Export prepared: ${filename}`);
     }
     const exports = fixture.request.mock.calls
@@ -1140,14 +1142,21 @@ describe('saved route component scope and exports', { timeout: 20000 }, () => {
       'all-placed-components.step',
       'all-placed-components-materials.csv',
     ]);
+    // Complete delayed blob cleanup while this test's URL implementation is still installed.
+    timers.mock.calls.forEach(([callback, delay], index) => {
+      if (delay !== 15000 || typeof callback !== 'function') return;
+      window.clearTimeout(timers.mock.results[index].value);
+      callback();
+    });
+    expect(URL.revokeObjectURL).toHaveBeenCalledTimes(fixture.downloads.length);
     fireEvent.change(screen.getByLabelText('Route name'), { target: { value: 'A-CHANGED' } });
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Export selected tray STEP' })).toBeDisabled(),
+      expect(exportPanel.getByRole('button', { name: 'Export selected tray STEP' })).toBeDisabled(),
     );
     expect(
-      screen.getByRole('button', { name: 'Export selected tray materials list' }),
+      exportPanel.getByRole('button', { name: 'Export selected tray materials list' }),
     ).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Export all STEP' })).toBeEnabled();
+    expect(exportPanel.getByRole('button', { name: 'Export all STEP' })).toBeEnabled();
     expect(fixture.onShow).toHaveBeenCalledTimes(3);
     expect(fixture.onRemove).not.toHaveBeenCalled();
   }, 20000);

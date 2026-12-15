@@ -1,4 +1,4 @@
-import { act, cleanup, configure, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -426,6 +426,8 @@ describe('Engineer navigation and project controls', () => {
   it.each(['/variables-api', '/projects/' + projectId + '?tab=variables-api'])('redirects %s to the shared catalog', async path => {
     const router = mount(path);
     await waitFor(() => expect(router.state.location.pathname).toBe('/reports-variables'));
+    // The catalog initially renders 25 rows. The order can change as new fields are added.
+    fireEvent.change(await screen.findByLabelText('Search variables'), { target: { value: 'TRAYWIDTH' } });
     expect(await screen.findByText('{{TRAYWIDTH}}')).toBeInTheDocument();
     expect(requests.some(path=>path.startsWith('/api/projects'))).toBe(false);
     expect(screen.queryByRole('button', { name: 'New draft' })).toBeNull();
