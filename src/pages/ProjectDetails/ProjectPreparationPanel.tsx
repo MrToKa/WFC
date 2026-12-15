@@ -9,13 +9,13 @@ import { formatPreparationDiagnostics } from './preparationDiagnostics';
 import { useToast } from '@/context/ToastContext';
 
 export type EnsureCalculationNetwork = ReturnType<typeof useProjectPreparation>['ensureForCalculation'];
-type Props = { focus?:{name?:string;trayId?:string};pf: ReturnType<typeof usePathFinder>; active: boolean; onBusyChange?: (busy: boolean) => void;
+type Props = { onStatus?: (storage:string,ready:boolean)=>void; focus?:{name?:string;trayId?:string};pf: ReturnType<typeof usePathFinder>; active: boolean; onBusyChange?: (busy: boolean) => void;
   onNetworkReady?: (key: string) => void; calculationNetworkRef?: Ref<EnsureCalculationNetwork> };
 const searchText = (text: string) => text.normalize('NFC').trim().replace(/\s+/gu, ' ').toLowerCase().replace(/^\/+/, '');
 const sameModel = (left: { modelVersionId: string | null; contentFingerprint: string | null; selectionRevision: string | null }, right: PreparationScope) =>
   left.modelVersionId === right.modelVersionId && left.contentFingerprint === right.contentFingerprint && left.selectionRevision === right.selectionRevision;
 
-export function ProjectPreparationPanel({ focus,pf, active, onBusyChange, onNetworkReady, calculationNetworkRef }: Props) {
+export function ProjectPreparationPanel({ onStatus,focus,pf, active, onBusyChange, onNetworkReady, calculationNetworkRef }: Props) {
   const state = useProjectPreparation(pf, active);
   useImperativeHandle(calculationNetworkRef, () => state.ensureForCalculation, [state.ensureForCalculation]);
   const { showToast } = useToast();
@@ -89,6 +89,10 @@ export function ProjectPreparationPanel({ focus,pf, active, onBusyChange, onNetw
   const plan = context && state.session?.plan.projectId === context.projectId && sameModel(state.session.plan, context.scope) ? state.session.plan : null;
   const saved = Boolean(state.networkReady && modelCurrent && pf.viewerPhase === 'ready'
     && context && preparedNetworkMatchesScope(context, true));
+  const verified = saved && !state.loading && !working && !state.unknown;
+  useEffect(() => {
+    if (active && state.enabled) onStatus?.(state.networkStorageStatus, verified);
+  }, [active, state.enabled, state.networkStorageStatus, verified, onStatus]);
   const diagnosticPlan = plan && context && (Object.keys(context.scope) as Array<keyof PreparationScope>).every(key => plan[key] === context.scope[key]) ? plan : null;
   const currentDiagnostics: PreparationPlan['diagnostics'] = context && modelCurrent ? context.trays.flatMap(tray => {
     if (tray.policyState === 'configured' || tray.policyState === 'excluded'

@@ -37,9 +37,10 @@ CREATE TABLE pf_revision_comparison_targets(project_id uuid,target_aggregate_id 
  comparison_revision bigint,decision_set_sha256 text);
 CREATE TABLE cable_types(project_id uuid,id uuid PRIMARY KEY,name text,purpose text);
 CREATE TABLE cables(project_id uuid,id uuid PRIMARY KEY,cable_type_id uuid,cable_write_revision bigint DEFAULT 0,
- tag text,from_location text,to_location text,routing text,mto text,design_length numeric,install_length numeric);
+ tag text,from_location text,to_location text,routing text,mto text,design_length numeric,install_length numeric,
+ pull_date date, connected_from date, connected_to date, tested date);
 CREATE INDEX cables_owned ON cables(project_id,id);
-CREATE TABLE pf_cable_routing_controls(project_id uuid,cable_id uuid,manual_protected boolean,manual_routing text,
+CREATE TABLE pf_cable_routing_controls(project_id uuid,cable_id uuid,manual_protected boolean,manual_routing text,execution_locked boolean DEFAULT false,
  PRIMARY KEY(project_id,cable_id));
 CREATE TABLE pf_revision_admissions(project_id uuid,id uuid PRIMARY KEY,job_id uuid,created_at timestamptz DEFAULT clock_timestamp());
 CREATE TABLE pf_revision_baselines(project_id uuid,admission_id uuid,cable_id uuid,status text);
@@ -96,12 +97,16 @@ describe.runIf(Boolean(fixturePath))('PF-U1 real SQL slice in an explicitly owne
   it('reads protection only for the current saved route and project', async () => {
     const cables = await seed(3);
     await pool.query("UPDATE cables SET routing='/MANUAL',design_length=21 WHERE project_id=$1", [projectId]);
-    await pool.query(`INSERT INTO pf_cable_routing_controls VALUES
+    await pool.query(`INSERT INTO pf_cable_routing_controls(project_id,cable_id,manual_protected,manual_routing) VALUES
       ($1,$2,true,'/MANUAL'),($1,$3,true,'/OTHER'),($4,$5,true,'/MANUAL')`,
     [projectId, cables[0].id, cables[1].id, id(99), cables[2].id]);
+    await pool.query('UPDATE cables SET pull_date = CURRENT_DATE WHERE id=$1', [cables[2].id]);
     const saved = await repository().page(projectId, who, { filter: 'up-to-date' });
     expect(saved.rows.map(row => row.cable.id)).toEqual(cables.map(cable => cable.id));
     expect(saved.rows.map(row => row.savedManualRoute)).toEqual([true, undefined, undefined]);
+    expect(saved.rows.map(row => row.protection)).toEqual([
+      { manual: true, execution: false }, { manual: true, execution: false }, { manual: false, execution: true },
+    ]);
   });
 
   it('keeps the recorded route out of Needs routing while the same model is being prepared', async () => {

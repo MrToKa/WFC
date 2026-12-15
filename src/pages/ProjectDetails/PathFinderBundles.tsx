@@ -179,22 +179,22 @@ export function PathFinderBundles({ pf, token, displayOwned, claimViewer, onOpen
   const hide = () => { request.current?.abort(); onClear(); };
   return <section aria-label="Cable bundles">
     <Field label="From / To location">
-      {control => <>
-        <div>
-          <Button appearance="primary" disabled={!pf.data?.cables.length || busy || pf.busy || pf.viewerPhase !== 'ready'}
-            onClick={() => void show(true)}>Show full network</Button>
-          <Button disabled={!displayOwned || !fullNetwork} onClick={hide}>Hide full network</Button>
-        </div>
-        <select {...control} value={selected?.key ?? ''} onChange={event => {
+      {control => <select {...control} style={{width:'100%'}} value={selected?.key ?? ''} onChange={event => {
           request.current?.abort(); onClear(); setKey(event.target.value); setStatus(''); setOpenError(null);
         }}>
           <option value="">Select a location</option>
           {locations.map(location => <option key={location.key} value={location.key}>{location.name} ({location.cables.length})</option>)}
-        </select>
-      </>}
+      </select>}
     </Field>
-    <Button disabled={!selected || busy || pf.busy || pf.viewerPhase !== 'ready'} onClick={() => void show()}>Show bundle</Button>
+    <div style={{display:'flex',gap:6,flexWrap:'wrap',paddingBlock:8}}>
+    <Button appearance="primary" disabled={!selected || busy || pf.busy || pf.viewerPhase !== 'ready'} onClick={() => void show()}>Show bundle</Button>
     <Button disabled={!displayOwned || fullNetwork} onClick={hide}>Hide bundle</Button>
+    </div>
+    <div style={{display:'flex',gap:6,flexWrap:'wrap'}}>
+          <Button disabled={!pf.data?.cables.length || busy || pf.busy || pf.viewerPhase !== 'ready'}
+            onClick={() => void show(true)}>Show full network</Button>
+          <Button disabled={!displayOwned || !fullNetwork} onClick={hide}>Hide full network</Button>
+    </div>
     {status && <div><Caption1 role="status">{status}</Caption1></div>}
     {openError && <Caption1 role="alert">{openError}</Caption1>}
     {displayOwned && !busy && !pickedCables && <div><Caption1>Click a yellow line to see its cables.</Caption1></div>}

@@ -226,22 +226,22 @@ describe('admin PathFinder interface', { timeout: 60_000 }, () => {
       const transparency = screen.getByRole('textbox', { name: 'Background transparency to apply percent' });
       fireEvent.change(distance, { target: { value: '7.5' } });
       fireEvent.change(transparency, { target: { value: '42' } });
-      fireEvent.click(screen.getByRole('tab', { name: 'Bundles lookup' }));
+      fireEvent.click(screen.getByRole('tab', { name: 'Bundles' }));
       fireEvent.click(screen.getByRole('button', { name: 'Pop-up control panel' }));
       const child = within(popup.document.body);
-      expect(child.getByRole('tab', { name: 'Bundles lookup' }).getAttribute('aria-selected')).toBe('true');
+      expect(child.getByRole('tab', { name: 'Bundles' }).getAttribute('aria-selected')).toBe('true');
       expect(child.getByRole('textbox', { name: 'Background transparency to apply percent' })).toBe(transparency);
       expect((transparency as HTMLInputElement).value).toBe('42');
       expect(host.ownerDocument).toBe(document);
       expect(screen.getByTestId('pathfinder-model-host')).toBe(host);
       expect(child.queryByTestId('pathfinder-model-host')).toBeNull();
-      fireEvent.click(child.getByRole('tab', { name: 'Path' }));
+      fireEvent.click(child.getByRole('tab', { name: 'Cable routing' }));
       expect(child.getByRole('textbox', { name: 'SECONDARY trigger distance in metres' })).toBe(distance);
       expect((distance as HTMLInputElement).value).toBe('7.5');
       fireEvent.change(distance, { target: { value: '8.25' } });
       fireEvent.change(transparency, { target: { value: '31' } });
       fireEvent.click(screen.getByRole('button', { name: 'Return to main window' }));
-      expect(screen.getByRole('tab', { name: 'Path' })).toHaveAttribute('aria-selected', 'true');
+      expect(screen.getByRole('tab', { name: 'Cable routing' })).toHaveAttribute('aria-selected', 'true');
       expect(screen.getByRole('textbox', { name: 'SECONDARY trigger distance in metres' })).toBe(distance);
       expect((distance as HTMLInputElement).value).toBe('8.25');
       expect((transparency as HTMLInputElement).value).toBe('31');
@@ -269,9 +269,9 @@ describe('admin PathFinder interface', { timeout: 60_000 }, () => {
     act(() => automatic.onChanged());
     expect(workspaceCapture.render.mock.calls.at(-1)![0]).toMatchObject({ refreshKey: 1, pf: { busy: false } });
     expect(current.refresh).not.toHaveBeenCalled(); expect(current.reloadViewer).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('tab', { name: 'Routes' }));
+    await user.click(screen.getByRole('tab', { name: 'Network' }));
     expect(automaticCapture.render.mock.calls.at(-1)![0]).toMatchObject({ active: true, contextKey: automatic.contextKey });
-    await user.click(screen.getByRole('tab', { name: 'Path' }));
+    await user.click(screen.getByRole('tab', { name: 'Cable routing' }));
     expect(screen.getByRole('button', { name: 'Enable automatic recalculation' })).toBeEnabled();
     expect(submitAllPathFinderCalculations).not.toHaveBeenCalled(); expect(current.calculate).not.toHaveBeenCalled();
   });
@@ -303,7 +303,7 @@ describe('admin PathFinder interface', { timeout: 60_000 }, () => {
     const user = userEvent.setup(); mount();
     const host = screen.getByTestId('pathfinder-model-host');
     pf.clear.mockClear(); pf.cancelOperation.mockClear();
-    for (const name of ['Routes', 'Bundles lookup', 'Path', 'Routes', 'Path']) {
+    for (const name of ['Network', 'Bundles', 'Cable routing', 'Network', 'Cable routing']) {
       await user.click(screen.getByRole('tab', { name }));
       expect(screen.getByRole('tab', { name })).toHaveAttribute('aria-selected', 'true');
       expect(screen.getByTestId('pathfinder-model-host')).toBe(host);
@@ -314,23 +314,23 @@ describe('admin PathFinder interface', { timeout: 60_000 }, () => {
   });
   it('resets the camera only for Restore view, while Clear retains the current view', async () => {
     const user = userEvent.setup(); mount();
-    await user.click(screen.getByRole('tab', { name: 'Path' }));
+    await user.click(screen.getByRole('tab', { name: 'Cable routing' }));
     pf.clear.mockClear();
-    await user.click(screen.getByRole('button', { name: 'Clear' }));
+    await user.click(screen.getByRole('button', { name: 'Clear selection' }));
     expect(pf.clear).toHaveBeenCalled(); expect(pf.clear).not.toHaveBeenCalledWith({ preserveCamera: false });
     await user.click(screen.getByRole('button', { name: 'Restore view' }));
     expect(pf.clear).toHaveBeenLastCalledWith({ preserveCamera: false });
     expect(pf.reloadViewer).not.toHaveBeenCalled();
   });
-  it('keeps one independent From/To action available in Routes and Path and pauses it in lookup', async () => {
+  it('keeps one independent From/To action available in Network and Path and pauses it in lookup', async () => {
     const user = userEvent.setup(), current = proposalModel(); vi.mocked(usePathFinder).mockReturnValue(current);
     render(<PathFinderTab projectId={projectId} loadedProjectId={projectId} token="isolated-test-token" accountId={accountId} isAdmin />);
     expect(screen.getAllByRole('button', { name: 'Find and assign From/To' })).toHaveLength(1);
     expect(modelMatchCapture.render.mock.calls.at(-1)?.[0]).toMatchObject({ active: true, accountId, pf: { preparationAccess: current.preparationAccess } });
-    await user.click(screen.getByRole('tab', { name: 'Routes' }));
+    await user.click(screen.getByRole('tab', { name: 'Network' }));
     expect(screen.getAllByRole('button', { name: 'Find and assign From/To' })).toHaveLength(1);
     expect(modelMatchCapture.render.mock.calls.at(-1)?.[0].active).toBe(true);
-    await user.click(screen.getByRole('tab', { name: 'Bundles lookup' }));
+    await user.click(screen.getByRole('tab', { name: 'Bundles' }));
     expect(screen.queryByRole('button', { name: 'Find and assign From/To' })).not.toBeInTheDocument();
     expect(modelMatchCapture.render.mock.calls.at(-1)?.[0].active).toBe(false);
     expect(current.matchAll).not.toHaveBeenCalled(); expect(current.calculate).not.toHaveBeenCalled();
@@ -510,7 +510,7 @@ describe('admin PathFinder interface', { timeout: 60_000 }, () => {
     await screen.findByRole('button', { name: 'Reconcile same save' });
     expect(screen.getByRole('combobox', { name: 'Saved location' })).toBeDisabled(); expect(screen.getByRole('button', { name: 'Resolve From' })).toBeDisabled(); expect(screen.getByRole('button', { name: 'Resolve To' })).toBeDisabled();
     const command = vi.mocked(saveEndpointBinding).mock.calls[0][3];
-    await user.click(screen.getByRole('tab', { name: 'Routes' })); await user.click(screen.getByRole('tab', { name: 'Path' }));
+    await user.click(screen.getByRole('tab', { name: 'Network' })); await user.click(screen.getByRole('tab', { name: 'Cable routing' }));
     await user.click(screen.getByRole('button', { name: 'Reconcile same save' }));
     expect(saveEndpointBinding).toHaveBeenCalledTimes(2); expect(vi.mocked(saveEndpointBinding).mock.calls[1][3]).toBe(command);
     await waitFor(() => expect(screen.getByRole('combobox', { name: 'Saved location' })).toBeEnabled()); expect(pf.saveLocation).not.toHaveBeenCalled();
@@ -560,7 +560,7 @@ describe('admin PathFinder interface', { timeout: 60_000 }, () => {
   });
   it('keeps Routes free of manual capture and import controls', async () => {
     const user = userEvent.setup(); mount();
-    await user.click(screen.getByRole('tab', { name: 'Routes' }));
+    await user.click(screen.getByRole('tab', { name: 'Network' }));
     expect(screen.queryByText('Advanced model preparation and import')).toBeNull();
     expect(screen.queryByRole('textbox', { name: 'Routing network codes' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Prepare selected model network' })).toBeNull();
@@ -568,18 +568,18 @@ describe('admin PathFinder interface', { timeout: 60_000 }, () => {
     expect(pf.prepareModel).not.toHaveBeenCalled(); expect(pf.uploadSnapshot).not.toHaveBeenCalled();
   });
   it('keeps the tray check and From/To check from changing their shared inputs at the same time', async () => {
-    const user = userEvent.setup(); mount(); await user.click(screen.getByRole('tab', { name: 'Routes' }));
+    const user = userEvent.setup(); mount(); await user.click(screen.getByRole('tab', { name: 'Network' }));
     act(() => modelMatchCapture.render.mock.lastCall![0].onBusyChange(true));
     expect(trayPreparationCapture.render.mock.lastCall![0].pf.busy).toBe(true);
     act(() => modelMatchCapture.render.mock.lastCall![0].onBusyChange(false));
     act(() => trayPreparationCapture.render.mock.lastCall![0].onBusyChange(true));
     expect(modelMatchCapture.render.mock.lastCall![0].pf.busy).toBe(true);
   });
-  it.each(['loading', 'no-model', 'error'] as const)('keeps model recovery available in Routes while the viewer is %s', async viewerPhase => {
+  it.each(['loading', 'no-model', 'error'] as const)('keeps model recovery available in Network while the viewer is %s', async viewerPhase => {
     const user = userEvent.setup();
     const current = { ...pf, viewerPhase } as ReturnType<typeof usePathFinder>;
     vi.mocked(usePathFinder).mockReturnValue(current); mount();
-    await user.click(screen.getByRole('tab', { name: 'Routes' }));
+    await user.click(screen.getByRole('tab', { name: 'Network' }));
     expect(screen.getByRole('button', { name: 'Refresh Path Finder' })).toBeEnabled();
     await user.click(screen.getByRole('button', { name: 'Reload model' }));
     expect(current.reloadViewer).toHaveBeenCalledOnce();
@@ -587,7 +587,7 @@ describe('admin PathFinder interface', { timeout: 60_000 }, () => {
     expect(current.prepareModel).not.toHaveBeenCalled();
   });
   it('refreshes obstacles when automatic network verification completes without changing the model', async () => {
-    const user = userEvent.setup(); mount(); await user.click(screen.getByRole('tab', { name: 'Routes' }));
+    const user = userEvent.setup(); mount(); await user.click(screen.getByRole('tab', { name: 'Network' }));
     expect(JSON.parse(barrierComposition.render.mock.lastCall![0].refreshKey)).toEqual([null, 0]);
     act(() => trayPreparationCapture.render.mock.lastCall![0].onNetworkReady('aggregate-2:verified-trace'));
     expect(JSON.parse(barrierComposition.render.mock.lastCall![0].refreshKey)).toEqual(['aggregate-2:verified-trace', 0]);
@@ -640,7 +640,7 @@ describe('admin PathFinder interface', { timeout: 60_000 }, () => {
     await waitFor(() => expect(Number(popup().refreshKey)).toBeGreaterThan(before.refreshKey));
     expect(popup()).toMatchObject({ active: true, selectedCableId: detail.row.cable.id, reviewRunId: bulkJobId, pf: { busy: false } });
     await user.click(screen.getByRole('button', { name: 'Show cables: Protected manual route' }));
-    const path = screen.getByRole('tabpanel', { name: 'Path' });
+    const path = screen.getByRole('tabpanel', { name: 'Cable routing' });
     const resultList = within(path).getByRole('region', { name: 'Cables by recalculation result' });
     expect(path.lastElementChild).toBe(resultList);
     expect(within(resultList).getAllByRole('button', { name: /^=CABLE/ }).map(button => button.textContent)).toEqual(['=CABLE-2']);
@@ -656,17 +656,17 @@ describe('admin PathFinder interface', { timeout: 60_000 }, () => {
   it('offers three keyboard-accessible tools while retaining one protected model host and local drafts', async () => {
     const user = userEvent.setup(); mount(); const host = screen.getByTestId('pathfinder-model-host');
     expect(vi.mocked(usePathFinder).mock.calls.at(-1)?.[0].automaticStatePolling).toBe(false);
-    expect(screen.getByRole('tab', { name: 'Path' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: 'Cable routing' })).toHaveAttribute('aria-selected', 'true');
     await waitFor(() => expect(screen.getByRole('textbox', { name: 'Location name' })).toBeEnabled()); await user.type(screen.getByRole('textbox', { name: 'Location name' }), 'Draft location');
     await user.type(screen.getByRole('textbox', { name: 'Path From location' }), 'Equipment draft');
-    await user.click(screen.getByRole('tab', { name: 'Routes' }));
-    expect(screen.getByRole('tabpanel', { name: 'Routes' })).toBeVisible(); expect(screen.queryByRole('textbox', { name: 'Path From location' })).toBeNull();
-    screen.getByRole('tab', { name: 'Path' }).focus(); await user.keyboard('{Enter}'); expect(screen.getByRole('tab', { name: 'Path' })).toHaveAttribute('aria-selected', 'true');
+    await user.click(screen.getByRole('tab', { name: 'Network' }));
+    expect(screen.getByRole('tabpanel', { name: 'Network' })).toBeVisible(); expect(screen.queryByRole('textbox', { name: 'Path From location' })).toBeNull();
+    screen.getByRole('tab', { name: 'Cable routing' }).focus(); await user.keyboard('{Enter}'); expect(screen.getByRole('tab', { name: 'Cable routing' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('textbox', { name: 'Location name' })).toHaveValue(''); expect(screen.getByRole('textbox', { name: 'Path From location' })).toHaveValue('Equipment draft');
-    screen.getByRole('tab', { name: 'Bundles lookup' }).focus(); await user.keyboard('{Enter}');
-    expect(screen.getByRole('tabpanel', { name: 'Bundles lookup' })).toBeVisible();
+    screen.getByRole('tab', { name: 'Bundles' }).focus(); await user.keyboard('{Enter}');
+    expect(screen.getByRole('tabpanel', { name: 'Bundles' })).toBeVisible();
     expect(screen.getByRole('combobox', { name: 'From / To location' })).toBeVisible();
-    await user.click(screen.getByRole('tab', { name: 'Routes' })); await user.click(screen.getByRole('tab', { name: 'Bundles lookup' }));
+    await user.click(screen.getByRole('tab', { name: 'Network' })); await user.click(screen.getByRole('tab', { name: 'Bundles' }));
     expect(screen.getByRole('combobox', { name: 'From / To location' })).toBeVisible();
     expect(screen.getAllByRole('tabpanel', { hidden: true })).toHaveLength(3);
     expect(screen.getByTestId('pathfinder-model-host')).toBe(host); expect(pf.reloadViewer).not.toHaveBeenCalled(); expect(pf.cancelOperation).toHaveBeenCalled();
@@ -674,7 +674,7 @@ describe('admin PathFinder interface', { timeout: 60_000 }, () => {
   it('delegates Routes preparation to the current project owner without starting a manual capture', async () => {
     const user = userEvent.setup(), current = proposalModel(); vi.mocked(usePathFinder).mockReturnValue(current); mount();
     expect(trayPreparationCapture.render.mock.lastCall![0]).toMatchObject({ active: false });
-    await user.click(screen.getByRole('tab', { name: 'Routes' }));
+    await user.click(screen.getByRole('tab', { name: 'Network' }));
     const preparation = trayPreparationCapture.render.mock.lastCall![0];
     expect(preparation.active).toBe(true); expect(preparation.pf.data).toBe(current.data);
     expect(preparation.pf.preparationAccess).toEqual(current.preparationAccess);
@@ -685,7 +685,7 @@ describe('admin PathFinder interface', { timeout: 60_000 }, () => {
   });
   it('passes recovery and a changed model revision to the existing preparation panel without replacing the viewer', async () => {
     const user = userEvent.setup(), current = proposalModel(); vi.mocked(usePathFinder).mockReturnValue(current); const view = mount();
-    const host = screen.getByTestId('pathfinder-model-host'); await user.click(screen.getByRole('tab', { name: 'Routes' }));
+    const host = screen.getByTestId('pathfinder-model-host'); await user.click(screen.getByRole('tab', { name: 'Network' }));
     const updated = { ...current, preparationViewerGeneration: 1, data: { ...current.data, activeModel: { ...current.data.activeModel, selectionRevision: '3', contentFingerprint: 'b'.repeat(64) } } };
     vi.mocked(usePathFinder).mockReturnValue(updated);
     await act(async () => view.rerender(<PathFinderTab projectId={projectId} loadedProjectId={projectId} token="isolated-test-token" accountId={accountId} isAdmin />));
@@ -696,10 +696,10 @@ describe('admin PathFinder interface', { timeout: 60_000 }, () => {
     const user = userEvent.setup(); mount();
     const prepare = () => trayPreparationCapture.render.mock.lastCall![0];
     expect(prepare().active).toBe(false);
-    await user.click(screen.getByRole('tab', { name: 'Routes' })); expect(prepare().active).toBe(true);
-    await user.click(screen.getByRole('tab', { name: 'Bundles lookup' })); expect(prepare().active).toBe(false);
+    await user.click(screen.getByRole('tab', { name: 'Network' })); expect(prepare().active).toBe(true);
+    await user.click(screen.getByRole('tab', { name: 'Bundles' })); expect(prepare().active).toBe(false);
     expect(modelMatchCapture.render.mock.lastCall![0].active).toBe(false);
-    await user.click(screen.getByRole('tab', { name: 'Path' })); expect(prepare().active).toBe(false);
+    await user.click(screen.getByRole('tab', { name: 'Cable routing' })); expect(prepare().active).toBe(false);
     expect(modelMatchCapture.render.mock.lastCall![0].active).toBe(true);
     expect(pf.runProjectPreparation).not.toHaveBeenCalled();
   });
@@ -737,11 +737,11 @@ describe('admin PathFinder interface', { timeout: 60_000 }, () => {
     await user.click(screen.getByRole('checkbox', { name: 'Prefer vertical approach' })); await user.selectOptions(screen.getByRole('combobox', { name: 'Path cable purpose' }), 'Power'); await user.click(screen.getByRole('button', { name: 'Calculate path' }));
     expect(await screen.findByText('The exact standalone path is displayed. Review its route and length.')).toBeVisible();
     const beforeClear = { start: startPreview.mock.calls.length, read: readPreview.mock.calls.length, calculate: pf.calculate.mock.calls.length, clear: pf.clear.mock.calls.length };
-    await user.click(screen.getByRole('button', { name: 'Clear' }));
+    await user.click(screen.getByRole('button', { name: 'Clear selection' }));
     expect(screen.queryByText('The exact standalone path is displayed. Review its route and length.')).toBeNull(); expect(screen.queryByRole('region', { name: 'Standalone path result' })).toBeNull();
     expect(screen.getByRole('textbox', { name: 'Path From location' })).toHaveValue('EQ-001'); expect(screen.getByRole('textbox', { name: 'Path To location' })).toHaveValue('EQ-002');
     expect(screen.getByRole('combobox', { name: 'Path cable type' })).toHaveValue('Control'); expect(trigger).toHaveValue('3'); expect(screen.getByRole('checkbox', { name: 'Prefer vertical approach' })).not.toBeChecked();
-    for (const name of ['Routes', 'Path', 'Bundles lookup']) expect(screen.getByRole('tab', { name })).toBeVisible(); expect(screen.getByRole('button', { name: 'Calculate path' })).toBeEnabled();
+    for (const name of ['Network', 'Cable routing', 'Bundles']) expect(screen.getByRole('tab', { name })).toBeVisible(); expect(screen.getByRole('button', { name: 'Calculate path' })).toBeEnabled();
     expect(pf.clear.mock.calls.length).toBeGreaterThan(beforeClear.clear); expect(startPreview).toHaveBeenCalledTimes(beforeClear.start); expect(readPreview).toHaveBeenCalledTimes(beforeClear.read); expect(pf.calculate).toHaveBeenCalledTimes(beforeClear.calculate);
     expect(pf.action).not.toHaveBeenCalled(); expect(pf.reviewProposal).not.toHaveBeenCalled(); expect(pf.saveLocation).not.toHaveBeenCalled(); expect(pf.matchAll).not.toHaveBeenCalled();
   });
@@ -750,7 +750,7 @@ describe('admin PathFinder interface', { timeout: 60_000 }, () => {
     const showPath = vi.fn(() => new Promise<string>(resolve => { finish = resolve; })), startPreview = vi.fn(async () => id), readPreview = vi.fn(async () => preview(id));
     vi.mocked(usePathFinder).mockReturnValue({ ...pf, data: { ...pf.data, artifacts: [artifact()] }, startPreview, readPreview, showPath }); mount();
     await user.type(screen.getByRole('textbox', { name: 'Path From location' }), 'EQ-001'); await user.type(screen.getByRole('textbox', { name: 'Path To location' }), 'EQ-002'); await user.selectOptions(screen.getByRole('combobox', { name: 'Path cable purpose' }), 'Power'); await user.click(screen.getByRole('button', { name: 'Calculate path' }));
-    await waitFor(() => expect(showPath).toHaveBeenCalledOnce()); await user.click(screen.getByRole('button', { name: 'Clear' })); await act(async () => finish('displayed'));
+    await waitFor(() => expect(showPath).toHaveBeenCalledOnce()); await user.click(screen.getByRole('button', { name: 'Clear selection' })); await act(async () => finish('displayed'));
     expect(screen.queryByText('The exact standalone path is displayed. Review its route and length.')).toBeNull(); expect(screen.queryByRole('region', { name: 'Standalone path result' })).toBeNull();
     expect(screen.getByRole('textbox', { name: 'Path From location' })).toHaveValue('EQ-001'); expect(screen.getByRole('textbox', { name: 'Path To location' })).toHaveValue('EQ-002');
     expect(startPreview).toHaveBeenCalledOnce(); expect(readPreview).toHaveBeenCalledOnce(); expect(pf.action).not.toHaveBeenCalled(); expect(pf.reviewProposal).not.toHaveBeenCalled();
@@ -766,8 +766,8 @@ describe('admin PathFinder interface', { timeout: 60_000 }, () => {
     const readPreview = vi.fn(() => new Promise<PathFinderPreview>(resolve => { finish = resolve; }));
     vi.mocked(usePathFinder).mockReturnValue({ ...pf, data: { ...pf.data, artifacts: [artifact()] }, startPreview: vi.fn(async () => id), readPreview }); mount();
     await user.type(screen.getByRole('textbox', { name: 'Path From location' }), 'EQ-001'); await user.type(screen.getByRole('textbox', { name: 'Path To location' }), 'EQ-002'); await user.selectOptions(screen.getByRole('combobox', { name: 'Path cable purpose' }), 'Power'); await user.click(screen.getByRole('button', { name: 'Calculate path' })); await waitFor(() => expect(readPreview).toHaveBeenCalled());
-    await user.click(screen.getByRole('tab', { name: 'Routes' })); await act(async () => finish(preview(id))); expect(pf.showPath).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('tab', { name: 'Path' })); expect(screen.getByRole('textbox', { name: 'Path From location' })).toHaveValue('EQ-001'); expect(screen.queryByRole('region', { name: 'Standalone path result' })).toBeNull();
+    await user.click(screen.getByRole('tab', { name: 'Network' })); await act(async () => finish(preview(id))); expect(pf.showPath).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('tab', { name: 'Cable routing' })); expect(screen.getByRole('textbox', { name: 'Path From location' })).toHaveValue('EQ-001'); expect(screen.queryByRole('region', { name: 'Standalone path result' })).toBeNull();
   });
   it('forwards changed Path preferences and blocks both calculation tools for invalid trigger values', async () => {
     const user = userEvent.setup(); vi.mocked(usePathFinder).mockReturnValue({ ...proposalModel(), data: { ...pf.data, artifacts: [artifact()] } }); mount(true, 3);
@@ -794,9 +794,9 @@ describe('admin PathFinder interface', { timeout: 60_000 }, () => {
   it('retains standalone endpoint drafts across project-owned network checks without starting a preview', async () => {
     const user = userEvent.setup(); mount(); await user.type(screen.getByRole('textbox', { name: 'Path From location' }), 'Standalone source');
     await user.type(screen.getByRole('textbox', { name: 'Path To location' }), 'Standalone destination');
-    await user.click(screen.getByRole('tab', { name: 'Routes' }));
+    await user.click(screen.getByRole('tab', { name: 'Network' }));
     await act(async () => trayPreparationCapture.render.mock.lastCall![0].onNetworkReady('network-draft-test'));
-    await user.click(screen.getByRole('tab', { name: 'Path' }));
+    await user.click(screen.getByRole('tab', { name: 'Cable routing' }));
     expect(screen.getByRole('textbox', { name: 'Path From location' })).toHaveValue('Standalone source');
     expect(screen.getByRole('textbox', { name: 'Path To location' })).toHaveValue('Standalone destination');
     expect(pf.startPreview).not.toHaveBeenCalled(); expect(pf.prepareModel).not.toHaveBeenCalled();
@@ -829,15 +829,15 @@ describe('admin PathFinder interface', { timeout: 60_000 }, () => {
   it('cancels point picking and ignores a picked point delivered after switching tools', async () => {
     const user = userEvent.setup(); let finish!: (point: { objectId: number; point: [number, number, number]; derivation: 'picked-surface-point' }) => void;
     vi.mocked(usePathFinder).mockReturnValue({ ...pf, pickPoint: vi.fn(() => new Promise<{ objectId: number; point: [number, number, number]; derivation: 'picked-surface-point' }>(resolve => { finish = resolve; })) }); mount();
-    await user.click(screen.getByRole('button', { name: /=CABLE-1/ })); await user.click(screen.getByRole('button', { name: 'Resolve To' })); await waitFor(() => expect(screen.getByRole('button', { name: 'Pick surface point in 3D' })).toBeEnabled()); await user.click(screen.getByRole('button', { name: 'Pick surface point in 3D' })); await user.click(screen.getByRole('tab', { name: 'Routes' }));
-    await act(async () => finish({ objectId: 44, point: [9, 8, 7], derivation: 'picked-surface-point' })); await user.click(screen.getByRole('tab', { name: 'Path' })); expect(screen.getByRole('textbox', { name: 'Endpoint X in metres' })).toHaveValue(''); expect(pf.cancelPicking).toHaveBeenCalled(); expect(pf.saveLocation).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: /=CABLE-1/ })); await user.click(screen.getByRole('button', { name: 'Resolve To' })); await waitFor(() => expect(screen.getByRole('button', { name: 'Pick surface point in 3D' })).toBeEnabled()); await user.click(screen.getByRole('button', { name: 'Pick surface point in 3D' })); await user.click(screen.getByRole('tab', { name: 'Network' }));
+    await act(async () => finish({ objectId: 44, point: [9, 8, 7], derivation: 'picked-surface-point' })); await user.click(screen.getByRole('tab', { name: 'Cable routing' })); expect(screen.getByRole('textbox', { name: 'Endpoint X in metres' })).toHaveValue(''); expect(pf.cancelPicking).toHaveBeenCalled(); expect(pf.saveLocation).not.toHaveBeenCalled();
   });
   it('refreshes obstacle evidence after project preparation without losing the selected cable or starting a calculation', async () => {
     const user = userEvent.setup(); mount(); await user.click(screen.getByRole('button', { name: /=CABLE-1/ }));
-    await user.click(screen.getByRole('tab', { name: 'Routes' }));
+    await user.click(screen.getByRole('tab', { name: 'Network' }));
     await act(async () => trayPreparationCapture.render.mock.lastCall![0].onNetworkReady('new-preparation-proof'));
     expect(JSON.parse(barrierComposition.render.mock.lastCall![0].refreshKey)).toEqual(['new-preparation-proof', 0]);
-    await user.click(screen.getByRole('tab', { name: 'Path' }));
+    await user.click(screen.getByRole('tab', { name: 'Cable routing' }));
     expect(workspaceCapture.render.mock.lastCall![0].selectedCableId).toBe(pf.data.cables[0].id);
     expect(screen.getByText('Selected: =CABLE-1')).toBeVisible(); expect(pf.calculate).not.toHaveBeenCalled();
     expect(submitAllPathFinderCalculations).not.toHaveBeenCalled();
@@ -920,9 +920,26 @@ describe('admin PathFinder interface', { timeout: 60_000 }, () => {
 
 
 describe('retained main preparation integration coverage', { timeout: 60_000 }, () => {
-it('delegates Routes to project tray preparation with the exact loaded project and model access', async () => {
+it('inspects an ordered tray in Network, returns to Cable routing and keeps one viewer', () => {
+    const current = proposalModel();
+    vi.mocked(usePathFinder).mockReturnValue(current);
+    mount();
+    const host = screen.getByTestId('pathfinder-model-host');
+    const status = within(screen.getByRole('group', {name:'Routing status'}));
+    expect(status.getByText('Network · Unchecked')).toBeVisible();
+    act(() => workspaceCapture.render.mock.lastCall![0].onInspectTray('B001'));
+    const network = trayPreparationCapture.render.mock.lastCall![0];
+    expect(network).toMatchObject({active:true,focus:{name:'B001'}});
+    act(() => network.onStatus('stored-needs-update', false));
+    expect(status.getByText('Network · Outdated')).toBeVisible();
+    fireEvent.click(screen.getByRole('button',{name:'Back to cable routing'}));
+    expect(screen.getByRole('tab',{name:'Cable routing'})).toHaveAttribute('aria-selected','true');
+    expect(screen.getByTestId('pathfinder-model-host')).toBe(host);
+    expect(current.calculate).not.toHaveBeenCalled();
+  });
+it('delegates Network to project tray preparation with the exact loaded project and model access', async () => {
     const user = userEvent.setup(), current = proposalModel(); vi.mocked(usePathFinder).mockReturnValue(current); mount();
-    await user.click(screen.getByRole('tab', { name: 'Routes' }));
+    await user.click(screen.getByRole('tab', { name: 'Network' }));
     const preparation = trayPreparationCapture.render.mock.lastCall![0];
     expect(preparation).toMatchObject({ active: true, pf: { preparationAccess: current.preparationAccess, data: { projectId, activeModel: current.data.activeModel } } });
     expect(preparation.pf.runProjectPreparation).toBe(current.runProjectPreparation);
@@ -932,7 +949,7 @@ it('delegates Routes to project tray preparation with the exact loaded project a
   });
 it('propagates controller busy state to both independent checks and releases it with the current controller', async () => {
     const user = userEvent.setup(), current = { ...proposalModel(), busy: true }; vi.mocked(usePathFinder).mockReturnValue(current);
-    const view = mount(); await user.click(screen.getByRole('tab', { name: 'Routes' }));
+    const view = mount(); await user.click(screen.getByRole('tab', { name: 'Network' }));
     expect(trayPreparationCapture.render.mock.lastCall![0].pf.busy).toBe(true);
     expect(modelMatchCapture.render.mock.lastCall![0].pf.busy).toBe(true);
     vi.mocked(usePathFinder).mockReturnValue({ ...current, busy: false });
@@ -943,16 +960,16 @@ it('propagates controller busy state to both independent checks and releases it 
   });
 it('forwards a new model revision to Routes and retires its active ownership when another tool is selected', async () => {
     const user = userEvent.setup(), current = proposalModel(); vi.mocked(usePathFinder).mockReturnValue(current);
-    const view = mount(), host = screen.getByTestId('pathfinder-model-host'); await user.click(screen.getByRole('tab', { name: 'Routes' }));
+    const view = mount(), host = screen.getByTestId('pathfinder-model-host'); await user.click(screen.getByRole('tab', { name: 'Network' }));
     const next = { ...current, data: { ...current.data, activeModel: { ...current.data.activeModel, selectionRevision: '3' } } };
     vi.mocked(usePathFinder).mockReturnValue(next); view.rerender(<PathFinderTab projectId={projectId} loadedProjectId={projectId} token="isolated-test-token" accountId={accountId} isAdmin />);
     expect(trayPreparationCapture.render.mock.lastCall![0]).toMatchObject({ active: true, pf: { data: { activeModel: next.data.activeModel } } });
-    await user.click(screen.getByRole('tab', { name: 'Path' }));
+    await user.click(screen.getByRole('tab', { name: 'Cable routing' }));
     expect(trayPreparationCapture.render.mock.lastCall![0].active).toBe(false); expect(screen.getByTestId('pathfinder-model-host')).toBe(host);
     expect(current.cancelOperation).toHaveBeenCalled(); expect(current.readSelection).not.toHaveBeenCalled(); expect(current.prepareModel).not.toHaveBeenCalled();
   });
 it('keeps retired global rule and metadata search controls out of Routes while delegating protected reads', async () => {
-    const user = userEvent.setup(); mount(); await user.click(screen.getByRole('tab', { name: 'Routes' }));
+    const user = userEvent.setup(); mount(); await user.click(screen.getByRole('tab', { name: 'Network' }));
     for (const name of ['Add current selection', 'Update selected group', 'Find route objects', 'Add checked objects as a rule', 'Prepare routes from all rules', 'Discard route rule changes'])
       expect(screen.queryByRole('button', { name })).toBeNull();
     expect(screen.queryByRole('textbox', { name: 'Route object query' })).toBeNull();
@@ -962,8 +979,8 @@ it('keeps retired global rule and metadata search controls out of Routes while d
   });
 it('preserves standalone endpoint drafts across a project network completion without submitting them as tray rules', async () => {
     const user = userEvent.setup(); mount(); await user.type(screen.getByRole('textbox', { name: 'Path From location' }), 'Standalone source'); await user.type(screen.getByRole('textbox', { name: 'Path To location' }), 'Standalone destination');
-    await user.click(screen.getByRole('tab', { name: 'Routes' })); act(() => trayPreparationCapture.render.mock.lastCall![0].onNetworkReady('network-2:verified-trace'));
-    await user.click(screen.getByRole('tab', { name: 'Path' }));
+    await user.click(screen.getByRole('tab', { name: 'Network' })); act(() => trayPreparationCapture.render.mock.lastCall![0].onNetworkReady('network-2:verified-trace'));
+    await user.click(screen.getByRole('tab', { name: 'Cable routing' }));
     expect(screen.getByRole('textbox', { name: 'Path From location' })).toHaveValue('Standalone source');
     expect(screen.getByRole('textbox', { name: 'Path To location' })).toHaveValue('Standalone destination');
     expect(JSON.parse(barrierComposition.render.mock.lastCall![0].refreshKey)).toEqual(['network-2:verified-trace', 0]);
@@ -980,10 +997,10 @@ it('releases a failed controller operation without requiring a retired manual ru
   });
 it('refreshes completed project network inputs without automatically calculating or writing cable values', async () => {
     const user = userEvent.setup(), current = proposalModel(); vi.mocked(usePathFinder).mockReturnValue(current); const view = mount();
-    await user.click(screen.getByRole('tab', { name: 'Routes' }));
+    await user.click(screen.getByRole('tab', { name: 'Network' }));
     act(() => trayPreparationCapture.render.mock.lastCall![0].onNetworkReady('network-3:verified-trace'));
     expect(JSON.parse(barrierComposition.render.mock.lastCall![0].refreshKey)).toEqual(['network-3:verified-trace', 0]);
-    await user.click(screen.getByRole('tab', { name: 'Path' })); expect(screen.getByRole('button', { name: 'Recalculate all the cables' })).toBeDisabled();
+    await user.click(screen.getByRole('tab', { name: 'Cable routing' })); expect(screen.getByRole('button', { name: 'Recalculate all the cables' })).toBeDisabled();
     vi.mocked(usePathFinder).mockReturnValue({ ...current, data: { ...current.data, artifacts: [artifact()] } });
     view.rerender(<PathFinderTab projectId={projectId} loadedProjectId={projectId} token="isolated-test-token" accountId={accountId} isAdmin />);
     await waitFor(() => expect(screen.getByRole('button', { name: 'Recalculate all the cables' })).toBeEnabled());
@@ -991,12 +1008,12 @@ it('refreshes completed project network inputs without automatically calculating
     expect(pf.reviewProposal).not.toHaveBeenCalled(); expect(pf.actionWithoutRefresh).not.toHaveBeenCalled();
   });
 it('retains a committed network refresh after switching tools without restarting preparation', async () => {
-    const user = userEvent.setup(); mount(); await user.click(screen.getByRole('tab', { name: 'Routes' }));
+    const user = userEvent.setup(); mount(); await user.click(screen.getByRole('tab', { name: 'Network' }));
     const completed = trayPreparationCapture.render.mock.lastCall![0].onNetworkReady;
-    await user.click(screen.getByRole('tab', { name: 'Path' })); expect(trayPreparationCapture.render.mock.lastCall![0].active).toBe(false);
+    await user.click(screen.getByRole('tab', { name: 'Cable routing' })); expect(trayPreparationCapture.render.mock.lastCall![0].active).toBe(false);
     act(() => completed('network-4:verified-trace'));
     expect(JSON.parse(barrierComposition.render.mock.lastCall![0].refreshKey)).toEqual(['network-4:verified-trace', 0]);
-    await user.click(screen.getByRole('tab', { name: 'Routes' })); expect(trayPreparationCapture.render.mock.lastCall![0].active).toBe(true);
+    await user.click(screen.getByRole('tab', { name: 'Network' })); expect(trayPreparationCapture.render.mock.lastCall![0].active).toBe(true);
     expect(pf.cancelOperation).toHaveBeenCalled(); expect(pf.prepareModel).not.toHaveBeenCalled(); expect(pf.calculate).not.toHaveBeenCalled(); expect(pf.actionWithoutRefresh).not.toHaveBeenCalled();
   });
 

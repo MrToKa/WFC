@@ -85,6 +85,7 @@ export function modelCoordinates(model) {
 export function createPathFinderController(viewer, { window, signal } = {}) {
   const model = viewer.model, THREE = window.THREE, sceneName = 'wfc-computed-path';
   let disposed = false, overlays = [], geometries = [], material, ghost, bounds, pick, inventoryPromise, externalPromise, preparationEquipment, preparationSubtree;
+  let endpointMaterials = [];
   let appearance, pathObjectIds = [], viewGeneration = 0, transparencyOperation = 0, materialSerial = 0, sceneActive = false, recoveryRequired = false, baselineVisibilityUnknown = false;
   let stopSegmentPicking;
   const pendingCloneCleanup = new Set();
@@ -167,6 +168,8 @@ export function createPathFinderController(viewer, { window, signal } = {}) {
     }
     overlays = overlays.filter(overlay => !attempt(() => viewer.overlays.removeMesh(overlay, sceneName)));
     geometries = geometries.filter(geometry => overlays.some(overlay => overlay.geometry === geometry) || !attempt(() => geometry.dispose()));
+    endpointMaterials = endpointMaterials.filter(item =>
+      overlays.some(mesh => mesh.material === item) || !attempt(() => item.dispose()));
     if (!overlays.length && material && attempt(() => material.dispose())) material = undefined;
     if (!overlays.length && sceneActive && attempt(() => viewer.overlays.removeScene(sceneName))) sceneActive = false;
     if (ghost) {
@@ -302,6 +305,21 @@ export function createPathFinderController(viewer, { window, signal } = {}) {
     for (const batch of tubes.batches) {
       const overlay = tubeMesh(tubes, batch, material, 1000);
       geometries.push(overlay.geometry); overlays.push(overlay); viewer.overlays.addMesh(overlay, sceneName);
+    }
+    // Only ordered paths have a From and To. Bundles consist of independent pairs.
+    if (!segmentPairs && local.length > 1 && local[0].some((value, i) => value !== local.at(-1)[i])) {
+      const geometry = new THREE.SphereGeometry(0.055 / coordinates.scale, 12, 8);
+      geometries.push(geometry);
+      for (const [position, color] of [[local[0], 0x279653], [local.at(-1), 0x2371ce]]) {
+        const paint = new THREE.MeshBasicMaterial({ color, depthTest: false, depthWrite: false });
+        endpointMaterials.push(paint);
+        const marker = new THREE.Mesh(geometry, paint);
+        marker.position.set(...position);
+        marker.renderOrder = 1001;
+        marker.frustumCulled = false;
+        overlays.push(marker);
+        viewer.overlays.addMesh(marker, sceneName);
+      }
     }
     if (tubes.markerRadius !== null) {
       const radius = tubes.markerRadius, geometry = new THREE.SphereGeometry(radius, 8, 6); geometries.push(geometry);

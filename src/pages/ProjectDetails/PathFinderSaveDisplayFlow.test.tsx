@@ -200,17 +200,17 @@ describe('real cable popup Workspace → Results → Panel handoff with syntheti
     await act(async () => { fireEvent.click(button('Open test cable')); });
     await act(async () => { await vi.advanceTimersByTimeAsync(25_000); });
     expect(screen.getByText(/after bounded automatic retries/)).toBeVisible();
-    expect(button('Show')).toBeDisabled();
+    expect(button('Show route')).toBeDisabled();
     const oldProposalReads = vi.mocked(f.pf.readProposal).mock.calls.length;
     vi.mocked(f.pf.readProposal).mockResolvedValue(f.proposal);
     // The selected-row GET returns the same job/proposal/hash/write revision.
     // Null + restored selection updates may be batched into a single render.
     await act(async () => { fireEvent.click(button('Refresh cable status')); });
     expect(vi.mocked(f.pf.readProposal).mock.calls.length).toBeGreaterThan(oldProposalReads);
-    expect(button('Show')).toBeEnabled();
+    expect(button('Show route')).toBeEnabled();
     expect(screen.getByLabelText('Cable routing')).toHaveValue('/NEW');
     expect(f.pf.refreshState).toHaveBeenCalledOnce(); expect(f.pf.showPath).not.toHaveBeenCalled();
-    await act(async () => { fireEvent.click(button('Show')); });
+    await act(async () => { fireEvent.click(button('Show route')); });
     expect(f.pf.showPath).toHaveBeenCalledExactlyOnceWith({ pathId: id(3), points: f.proposal.route!.points, objectIds: [23, 44, 45], routeNames: ['/NEW'] });
     expect(f.pf.submitCalculation).not.toHaveBeenCalled(); expect(f.pf.calculate).not.toHaveBeenCalled();
     expect(f.pf.action).not.toHaveBeenCalled(); expect(transport.save).not.toHaveBeenCalled();
@@ -229,9 +229,9 @@ describe('real cable popup Workspace → Results → Panel handoff with syntheti
     }
     render(<MetadataFlow />); fireEvent.click(button('Open test cable'));
     await screen.findByText('The model preparation for this result is still refreshing. Refresh cable status before showing its path.');
-    expect(button('Show')).toBeDisabled();
+    expect(button('Show route')).toBeDisabled();
     await act(async () => { fireEvent.click(button('Refresh cable status')); });
-    await waitFor(() => expect(button('Show')).toBeEnabled());
+    await waitFor(() => expect(button('Show route')).toBeEnabled());
     expect(screen.getByLabelText('Cable routing')).toHaveValue('/NEW'); expect(f.pf.showPath).not.toHaveBeenCalled();
     expect(f.pf.calculate).not.toHaveBeenCalled(); expect(f.pf.submitCalculation).not.toHaveBeenCalled();
   });
@@ -254,19 +254,19 @@ describe('real cable popup Workspace → Results → Panel handoff with syntheti
     const closeCamera = { position: [52, -6, 9], target: [51, -6, 4], up: [0, 0, 1] };
     transport.view.camera = structuredClone(closeCamera); transport.viewerClear.mockClear();
     fireEvent.click(button('Assign From'));
-    await waitFor(() => expect(button('Save')).toBeEnabled()); fireEvent.click(button('Save'));
+    await waitFor(() => expect(button('Save locations')).toBeEnabled()); fireEvent.click(button('Save locations'));
     await waitFor(() => expect(finishProposal).toBeTypeOf('function'));
     expect(transport.viewerClear).toHaveBeenCalled();
     expect(transport.view.pathId).toBeNull(); expect(transport.view.camera).toEqual(closeCamera);
     // The saved Cable list route remains inspectable while the exact new
     // proposal is loading. Show alone no longer signals proposal readiness.
-    expect(button('Show')).toBeEnabled();
+    expect(button('Show route')).toBeEnabled();
     expect(screen.getByLabelText('Cable routing')).toHaveValue('/NEW');
     expect(screen.getByText('Show opens the recorded path when available. Otherwise it previews the saved route using current model trays.')).toBeVisible();
     expect(transport.displayChanged).not.toHaveBeenLastCalledWith(expect.objectContaining({ ready: true }));
     await act(async () => finishProposal(f.proposal));
     await waitForExactDisplay();
-    expect(button('Show')).toBeEnabled();
+    expect(button('Show route')).toBeEnabled();
     expect(transport.view.camera).toEqual(closeCamera); expect(transport.view.pathId).toBeNull();
     for (const call of transport.viewerClear.mock.calls) expect(call).toEqual(['user', { preserveCamera: true }]);
     expect(transport.save).toHaveBeenCalledOnce(); expect(submitPathFinderCalculation).not.toHaveBeenCalled();
@@ -289,13 +289,13 @@ describe('real cable popup Workspace → Results → Panel handoff with syntheti
     });
     render(<Flow f={f} />); fireEvent.click(button('Open test cable'));
     fireEvent.click(await screen.findByText('Assign From', { selector: 'button' }));
-    await waitFor(() => expect(button('Save')).toBeEnabled()); fireEvent.click(button('Save'));
+    await waitFor(() => expect(button('Save locations')).toBeEnabled()); fireEvent.click(button('Save locations'));
     await waitFor(() => expect(resultReads).toBe(1));
-    expect(button('Show')).toBeDisabled();
+    expect(button('Show route')).toBeDisabled();
     await act(async () => finishProposal(f.proposal));
-    await waitFor(() => expect(button('Show')).toBeEnabled(), { timeout: 12000 });
+    await waitFor(() => expect(button('Show route')).toBeEnabled(), { timeout: 12000 });
     expect(resultReads).toBe(4); expect(screen.getByLabelText('Cable routing')).toHaveValue('/NEW');
-    fireEvent.click(button('Show'));
+    fireEvent.click(button('Show route'));
     await waitFor(() => expect(f.pf.showPath).toHaveBeenCalledWith({ pathId: id(3), points: f.proposal.route!.points, objectIds: [23, 44, 45], routeNames: ['/NEW'] }));
     expect(transport.save).toHaveBeenCalledOnce(); expect(f.pf.submitCalculation).not.toHaveBeenCalled(); expect(f.pf.calculate).not.toHaveBeenCalled();
     expect(f.pf.reviewProposal).not.toHaveBeenCalled(); expect(f.pf.action).not.toHaveBeenCalled();
@@ -309,13 +309,13 @@ describe('real cable popup Workspace → Results → Panel handoff with syntheti
     });
     render(<Flow f={f} />); fireEvent.click(button('Open test cable'));
     fireEvent.click(await screen.findByText('Assign From', { selector: 'button' }));
-    await waitFor(() => expect(button('Save')).toBeEnabled());
-    vi.useFakeTimers(); await act(async () => fireEvent.click(button('Save')));
+    await waitFor(() => expect(button('Save locations')).toBeEnabled());
+    vi.useFakeTimers(); await act(async () => fireEvent.click(button('Save locations')));
     await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
     const panel = screen.getByRole('dialog', { name: 'Save handoff cable' });
     expect(within(panel).getByText(/after bounded automatic retries/)).toBeVisible();
     expect(within(panel).queryByText(/The calculation finished. Loading and checking/)).toBeNull();
-    expect(button('Show')).toBeDisabled(); expect(button('Assign From')).toBeEnabled(); expect(button('Calculate routing')).toBeEnabled();
+    expect(button('Show route')).toBeDisabled(); expect(button('Assign From')).toBeEnabled(); expect(button('Calculate routing')).toBeEnabled();
     expect(transport.save).toHaveBeenCalledOnce(); expect(f.pf.submitCalculation).not.toHaveBeenCalled(); expect(f.pf.calculate).not.toHaveBeenCalled();
   });
   it('enables Show after Save through the real controller while optional endpoint highlighting never finishes', async () => {
@@ -329,15 +329,15 @@ describe('real cable popup Workspace → Results → Panel handoff with syntheti
     render(<LiveControllerFlow f={f} />);
     fireEvent.click(await screen.findByText('Open test cable', { selector: 'button' }));
     fireEvent.click(await screen.findByText('Assign From', { selector: 'button' }));
-    await waitFor(() => expect(button('Save')).toBeEnabled()); fireEvent.click(button('Save'));
+    await waitFor(() => expect(button('Save locations')).toBeEnabled()); fireEvent.click(button('Save locations'));
     // Wait for the exact result, rather than the independently available
     // stored-route Show action, before checking the controller handoff.
     await waitForExactDisplay();
     expect(screen.getByLabelText('Cable routing')).toHaveValue('/NEW');
-    expect(button('Show')).toBeEnabled();
+    expect(button('Show route')).toBeEnabled();
     expect(button('Assign From')).toBeEnabled(); expect(button('Calculate routing')).toBeEnabled();
     const automaticRefreshes = transport.refresh.mock.calls.length;
-    fireEvent.click(button('Show'));
+    fireEvent.click(button('Show route'));
     await waitFor(() => expect(transport.viewerPath).toHaveBeenCalledExactlyOnceWith({ pathId: id(3), points: f.proposal.route!.points, objectIds: [23], routeNames: ['/NEW'] }));
     expect(transport.save).toHaveBeenCalledOnce(); expect(submitPathFinderCalculation).not.toHaveBeenCalled();
     expect(pathFinderRequest).not.toHaveBeenCalled(); expect(transport.refresh).toHaveBeenCalledTimes(automaticRefreshes);
@@ -357,10 +357,10 @@ describe('real cable popup Workspace → Results → Panel handoff with syntheti
     const view = render(<LiveControllerFlow f={f} />);
     fireEvent.click(await screen.findByText('Open test cable', { selector: 'button' }));
     fireEvent.click(await screen.findByText('Assign From', { selector: 'button' }));
-    await waitFor(() => expect(button('Save')).toBeEnabled()); fireEvent.click(button('Save'));
+    await waitFor(() => expect(button('Save locations')).toBeEnabled()); fireEvent.click(button('Save locations'));
     await waitFor(() => expect(fetchPathFinderJob).toHaveBeenCalledTimes(2));
     const displaySignal = vi.mocked(fetchPathFinderJob).mock.calls[1][3]!;
-    expect(displaySignal.aborted).toBe(false); expect(button('Show')).toBeEnabled();
+    expect(displaySignal.aborted).toBe(false); expect(button('Show route')).toBeEnabled();
     expect(screen.getByLabelText('Cable routing')).toHaveValue('/NEW');
     expect(transport.displayChanged).not.toHaveBeenLastCalledWith(expect.objectContaining({ ready: true }));
     transport.revisionAdmission = { id: id(81), jobId: id(7), kind: 'location-impact', generation: null, createdAt: f.parent.createdAt };
@@ -369,8 +369,8 @@ describe('real cable popup Workspace → Results → Panel handoff with syntheti
     expect(displaySignal.aborted).toBe(false);
     await act(async () => { finishDisplay(f.parent); });
     await waitForExactDisplay();
-    expect(button('Show')).toBeEnabled();
-    fireEvent.click(button('Show'));
+    expect(button('Show route')).toBeEnabled();
+    fireEvent.click(button('Show route'));
     await waitFor(() => expect(transport.viewerPath).toHaveBeenCalledExactlyOnceWith({ pathId: id(3), points: f.proposal.route!.points, objectIds: [23, 44, 45], routeNames: ['/NEW'] }));
     expect(fetchPathFinderJob).toHaveBeenCalledTimes(2); expect(submitPathFinderCalculation).not.toHaveBeenCalled(); expect(pathFinderRequest).not.toHaveBeenCalled();
     // Startup, acknowledged Save state and settled optional diagnostics only;
@@ -384,20 +384,20 @@ describe('real cable popup Workspace → Results → Panel handoff with syntheti
       acceptedMatchesCurrent: false, reviewable: false, savedExactDisplay: true };
     wire(f, true);
     render(<Flow f={f} />); fireEvent.click(button('Open test cable'));
-    await waitFor(() => expect(button('Show')).toBeEnabled(), { timeout: 5000 });
+    await waitFor(() => expect(button('Show route')).toBeEnabled(), { timeout: 5000 });
     expect(screen.getByRole('heading', { name: 'Cable list routing' })).toBeVisible();
     expect(screen.getByLabelText('Cable routing')).toHaveValue('/NEW');
     expect(screen.getByText('Cable list design length: 7 m')).toBeVisible();
     expect(screen.getByText('Saved route. Show displays its saved path without recalculating.')).toBeVisible();
     expect(button('Assign From')).toBeEnabled(); expect(button('Calculate routing')).toBeEnabled();
-    expect(screen.queryByRole('button', { name: 'Review proposed routing' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Review routing' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Apply reviewed routing' })).toBeNull();
     expect(screen.getByRole('heading', { name: 'Routing and length saved' })).toBeVisible();
-    fireEvent.click(button('Show'));
-    await waitFor(() => expect(button('Hide')).toBeEnabled());
-    fireEvent.click(button('Hide'));
-    await waitFor(() => expect(button('Show')).toBeEnabled());
-    fireEvent.click(button('Show'));
+    fireEvent.click(button('Show route'));
+    await waitFor(() => expect(button('Hide route')).toBeEnabled());
+    fireEvent.click(button('Hide route'));
+    await waitFor(() => expect(button('Show route')).toBeEnabled());
+    fireEvent.click(button('Show route'));
     await waitFor(() => expect(f.pf.showPath).toHaveBeenCalledTimes(2));
     for (const call of vi.mocked(f.pf.showPath).mock.calls) expect(call[0]).toEqual({ pathId: id(3), points: f.proposal.route!.points, objectIds: [23, 44, 45], routeNames: ['/NEW'] });
     expect(f.done.calculation.currentness).toBe('changed'); expect(f.done.calculation.acceptedMatchesCurrent).toBe(false);
@@ -409,10 +409,10 @@ describe('real cable popup Workspace → Results → Panel handoff with syntheti
     f.done.calculation = { ...f.done.calculation, jobStatus: 'complete', currentness: 'changed', acceptedMatchesCurrent: false,
       reviewable: false, savedExactDisplay: true }; wire(f, true);
     render(<Flow f={f} />); fireEvent.click(button('Open test cable'));
-    await waitFor(() => expect(button('Show')).toBeEnabled(), { timeout: 5000 });
+    await waitFor(() => expect(button('Show route')).toBeEnabled(), { timeout: 5000 });
     fireEvent.click(button('Assign From'));
-    await waitFor(() => expect(button('Save')).toBeEnabled());
-    expect(button('Show')).toBeDisabled(); expect(f.pf.showPath).not.toHaveBeenCalled();
+    await waitFor(() => expect(button('Save locations')).toBeEnabled());
+    expect(button('Show route')).toBeDisabled(); expect(f.pf.showPath).not.toHaveBeenCalled();
     expect(transport.save).not.toHaveBeenCalled(); expect(f.pf.submitCalculation).not.toHaveBeenCalled();
   }, 12000);
   it('shows saved Cable list text immediately while the first exact-result read is still pending', async () => {
@@ -423,7 +423,7 @@ describe('real cable popup Workspace → Results → Panel handoff with syntheti
     expect(screen.getByLabelText('Cable routing')).toHaveValue('/MANUAL-OLD');
     expect(screen.getByRole('heading', { name: 'Cable list routing' })).toBeVisible();
     expect(screen.getByText('Cable list design length: 12 m')).toBeVisible();
-    expect(button('Show')).toBeDisabled();
+    expect(button('Show route')).toBeDisabled();
     expect(f.pf.showPath).not.toHaveBeenCalled(); expect(transport.save).not.toHaveBeenCalled();
     expect(f.pf.submitCalculation).not.toHaveBeenCalled(); expect(f.pf.calculate).not.toHaveBeenCalled();
     expect(f.pf.reviewProposal).not.toHaveBeenCalled(); expect(f.pf.action).not.toHaveBeenCalled();
@@ -434,11 +434,11 @@ describe('real cable popup Workspace → Results → Panel handoff with syntheti
     vi.mocked(fetchPathFinderCableWorkflowDetail).mockResolvedValue({ projectId: id(1), cableId: id(4), contextSha256: 'f'.repeat(64), row: f.done } as never);
     vi.mocked(f.pf.refreshState).mockImplementation(() => new Promise(() => {}));
     render(<Flow f={f} />); fireEvent.click(button('Open test cable'));
-    await waitFor(() => expect(button('Show')).toBeEnabled(), { timeout: 5000 });
+    await waitFor(() => expect(button('Show route')).toBeEnabled(), { timeout: 5000 });
     expect(screen.getByLabelText('Cable routing')).toHaveValue('/NEW');
     expect(screen.getByText('Calculated design length: 7 m')).toBeVisible();
     expect(button('Assign From')).toBeEnabled(); expect(button('Calculate routing')).toBeEnabled();
-    fireEvent.click(button('Show'));
+    fireEvent.click(button('Show route'));
     await waitFor(() => expect(f.pf.showPath).toHaveBeenCalledExactlyOnceWith({ pathId: id(3), points: f.proposal.route!.points, objectIds: [23, 44, 45], routeNames: ['/NEW'] }));
     expect(transport.save).not.toHaveBeenCalled(); expect(f.pf.submitCalculation).not.toHaveBeenCalled(); expect(f.pf.calculate).not.toHaveBeenCalled();
   }, 12000);
@@ -452,7 +452,7 @@ describe('real cable popup Workspace → Results → Panel handoff with syntheti
       projectId: id(1), cableId: id(4), contextSha256: 'f'.repeat(64),
       row: query?.secondaryDistanceMeters === recordedPreferences.secondaryDistanceMeters ? f.done : changedHint }) as never);
     render(<Flow f={f} />); fireEvent.click(button('Open test cable'));
-    await waitFor(() => expect(button('Show')).toBeEnabled(), { timeout: 5000 });
+    await waitFor(() => expect(button('Show route')).toBeEnabled(), { timeout: 5000 });
     expect(screen.getByLabelText('Cable routing')).toHaveValue('/NEW');
     expect(fetchPathFinderCableWorkflowDetail).toHaveBeenCalledWith(id(1), 'transport-only-token', id(4), recordedPreferences, expect.any(AbortSignal));
     expect(transport.save).not.toHaveBeenCalled(); expect(f.pf.submitCalculation).not.toHaveBeenCalled(); expect(f.pf.calculate).not.toHaveBeenCalled();
@@ -462,15 +462,15 @@ describe('real cable popup Workspace → Results → Panel handoff with syntheti
     vi.mocked(f.pf.refreshState).mockImplementation(() => new Promise(() => {}));
     render(<Flow f={f} />); fireEvent.click(button('Open test cable'));
     await screen.findByText('Assign From', { selector: 'button' });
-    fireEvent.click(button('Assign From')); await waitFor(() => expect(button('Save')).toBeEnabled());
-    fireEvent.click(button('Save'));
-    await waitFor(() => expect(button('Show')).toBeEnabled(), { timeout: 5000 });
+    fireEvent.click(button('Assign From')); await waitFor(() => expect(button('Save locations')).toBeEnabled());
+    fireEvent.click(button('Save locations'));
+    await waitFor(() => expect(button('Show route')).toBeEnabled(), { timeout: 5000 });
     expect(screen.getByLabelText('Cable routing')).toHaveValue('/NEW');
     expect(screen.getByText('Calculated design length: 7 m')).toBeVisible();
     expect(button('Assign From')).toBeEnabled(); expect(button('Assign To')).toBeEnabled(); expect(button('Calculate routing')).toBeEnabled();
     expect(f.parent.status).toBe('running'); expect(transport.save).toHaveBeenCalledOnce();
     expect(f.pf.submitCalculation).not.toHaveBeenCalled(); expect(f.pf.calculate).not.toHaveBeenCalled();
-    fireEvent.click(button('Show'));
+    fireEvent.click(button('Show route'));
     await waitFor(() => expect(f.pf.showPath).toHaveBeenCalledExactlyOnceWith({ pathId: id(3), points: f.proposal.route!.points, objectIds: [23, 44, 45], routeNames: ['/NEW'] }));
   }, 12000);
   it.each([false, true])('Save automatically hydrates the selected path and Show while siblings run (automatic-owned=%s)', async automatic => {
@@ -479,18 +479,18 @@ describe('real cable popup Workspace → Results → Panel handoff with syntheti
     await screen.findByText('Assign From', { selector: 'button' });
     expect(screen.getByLabelText('Cable routing')).toHaveValue('/MANUAL-OLD');
     fireEvent.click(button('Assign From'));
-    await waitFor(() => expect(button('Save')).toBeEnabled());
-    fireEvent.click(button('Save'));
-    await waitFor(() => expect(button('Show')).toBeEnabled(), { timeout: 5000 });
+    await waitFor(() => expect(button('Save locations')).toBeEnabled());
+    fireEvent.click(button('Save locations'));
+    await waitFor(() => expect(button('Show route')).toBeEnabled(), { timeout: 5000 });
     expect(screen.getByLabelText('Cable routing')).toHaveValue('/NEW');
     expect(screen.getByText('Calculated design length: 7 m')).toBeVisible();
     expect(button('Assign From')).toBeEnabled(); expect(button('Assign To')).toBeEnabled();
     expect(button('Calculate routing')).toBeEnabled();
-    fireEvent.click(button('Show'));
+    fireEvent.click(button('Show route'));
     await waitFor(() => expect(f.pf.showPath).toHaveBeenCalledExactlyOnceWith({ pathId: id(3), points: f.proposal.route!.points, objectIds: [23, 44, 45], routeNames: ['/NEW'] }));
-    if (automatic) expect(screen.queryByText('Review proposed routing', { selector: 'button' })).toBeNull();
+    if (automatic) expect(screen.queryByText('Review routing', { selector: 'button' })).toBeNull();
     else {
-      await waitFor(() => expect(button('Review proposed routing')).toBeEnabled(), { timeout: 5000 });
+      await waitFor(() => expect(button('Review routing')).toBeEnabled(), { timeout: 5000 });
       expect(button('Apply reviewed routing')).toBeDisabled();
       expect(f.done.cable).toMatchObject({ routing: '/MANUAL-OLD', designLength: '12', cableWriteRevision: '9' });
     }
@@ -501,12 +501,12 @@ describe('real cable popup Workspace → Results → Panel handoff with syntheti
   it('opens a persisted result without a local calculation acknowledgement or current new-calculation configuration', async () => {
     const f = fixture(); wire(f, true); render(<Flow f={f} configuration={false} />);
     fireEvent.click(button('Open test cable'));
-    await waitFor(() => expect(button('Show')).toBeEnabled(), { timeout: 5000 });
+    await waitFor(() => expect(button('Show route')).toBeEnabled(), { timeout: 5000 });
     expect(screen.getByLabelText('Cable routing')).toHaveValue('/NEW');
-    fireEvent.click(button('Show'));
+    fireEvent.click(button('Show route'));
     await waitFor(() => expect(f.pf.showPath).toHaveBeenCalledExactlyOnceWith({ pathId: id(3), points: f.proposal.route!.points, objectIds: [23, 44, 45], routeNames: ['/NEW'] }));
     expect(fetchPathFinderCableWorkflowDetail).toHaveBeenCalledWith(id(1), 'transport-only-token', id(4), f.preferences, expect.any(AbortSignal));
-    expect(button('Review proposed routing')).toBeDisabled();
+    expect(button('Review routing')).toBeDisabled();
     expect(transport.save).not.toHaveBeenCalled(); expect(f.pf.submitCalculation).not.toHaveBeenCalled();
     expect(f.pf.calculate).not.toHaveBeenCalled(); expect(f.pf.reviewProposal).not.toHaveBeenCalled(); expect(f.pf.action).not.toHaveBeenCalled();
   }, 12000);
@@ -529,14 +529,14 @@ describe('real cable popup Workspace → Results → Panel handoff with syntheti
     const view = render(<Flow f={f} />); const child = within(popup.document.body);
     fireEvent.click(button('Open test cable'));
     await act(async () => { fireEvent.click(child.getByText('Assign From', { selector: 'button' })); });
-    await act(async () => { fireEvent.click(child.getByText('Save', { selector: 'button' }));
+    await act(async () => { fireEvent.click(child.getByText('Save locations', { selector: 'button' }));
       mainVisibility = 'hidden'; fireEvent(document, new Event('visibilitychange')); });
     await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
     expect(fetchLocationImpactProgress).toHaveBeenCalledTimes(4);
     expect(vi.mocked(fetchLocationImpactProgress).mock.calls.every(call => call[3] === id(20))).toBe(true);
-    expect(child.getByLabelText('Cable routing')).toHaveValue('/NEW'); expect(child.getByText('Show', { selector: 'button' })).toBeEnabled();
+    expect(child.getByLabelText('Cable routing')).toHaveValue('/NEW'); expect(child.getByText('Show route', { selector: 'button' })).toBeEnabled();
     expect(child.getByText('Assign From', { selector: 'button' })).toBeEnabled(); expect(child.getByText('Calculate routing', { selector: 'button' })).toBeEnabled();
-    await act(async () => { fireEvent.click(child.getByText('Show', { selector: 'button' })); });
+    await act(async () => { fireEvent.click(child.getByText('Show route', { selector: 'button' })); });
     expect(f.pf.showPath).toHaveBeenCalledExactlyOnceWith({ pathId: id(3), points: f.proposal.route!.points, objectIds: [23, 44, 45], routeNames: ['/NEW'] });
     expect(transport.save).toHaveBeenCalledOnce(); expect(transport.saved).toHaveBeenCalledOnce();
     expect(f.pf.submitCalculation).not.toHaveBeenCalled(); expect(f.pf.calculate).not.toHaveBeenCalled();
@@ -545,19 +545,19 @@ describe('real cable popup Workspace → Results → Panel handoff with syntheti
   it('restores the externally selected persisted result after a model reload without reopening the popup or calculating again', async () => {
     const f = fixture(); wire(f, true); const view = render(<Flow f={f} />);
     fireEvent.click(button('Open test cable'));
-    await waitFor(() => expect(button('Show')).toBeEnabled());
+    await waitFor(() => expect(button('Show route')).toBeEnabled());
     const original = f.pf, priorReads = vi.mocked(fetchPathFinderCableWorkflowDetail).mock.calls.length;
     f.pf = { ...original, data: null, viewerPhase: 'loading', preparationViewerGeneration: -1 };
     view.rerender(<Flow f={f} />);
-    expect(screen.queryByText('Show', { selector: 'button' })).toBeNull();
+    expect(screen.queryByText('Show route', { selector: 'button' })).toBeNull();
     f.pf = { ...original, preparationViewerGeneration: 8 }; view.rerender(<Flow f={f} />);
     await screen.findByText('Open selected cable', { selector: 'button' });
     expect(vi.mocked(fetchPathFinderCableWorkflowDetail).mock.calls.length).toBeGreaterThan(priorReads);
-    expect(screen.queryByText('Show', { selector: 'button' })).toBeNull();
+    expect(screen.queryByText('Show route', { selector: 'button' })).toBeNull();
     fireEvent.click(button('Open selected cable'));
-    await waitFor(() => expect(button('Show')).toBeEnabled());
+    await waitFor(() => expect(button('Show route')).toBeEnabled());
     expect(screen.getByLabelText('Cable routing')).toHaveValue('/NEW');
-    fireEvent.click(button('Show'));
+    fireEvent.click(button('Show route'));
     await waitFor(() => expect(f.pf.showPath).toHaveBeenCalledExactlyOnceWith({ pathId: id(3), points: f.proposal.route!.points, objectIds: [23, 44, 45], routeNames: ['/NEW'] }));
     expect(transport.save).not.toHaveBeenCalled(); expect(f.pf.submitCalculation).not.toHaveBeenCalled(); expect(f.pf.calculate).not.toHaveBeenCalled();
     expect(f.pf.reviewProposal).not.toHaveBeenCalled(); expect(f.pf.action).not.toHaveBeenCalled();

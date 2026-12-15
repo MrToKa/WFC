@@ -41,6 +41,9 @@ export type PathFinderCableWorkspaceHandle = {
   openProjectCable: (cable: Pick<PathFinderCable, 'id' | 'tag' | 'mto'>) => boolean;
 };
 export type PathFinderCableWorkspaceProps = Access & { pf: ReturnType<typeof usePathFinder>; active: boolean;
+  onInspectTray?: (name:string)=>void;
+  viewEpoch?: number;
+  onStoredTransparencyAvailable?: (visible:boolean)=>void;
   workspaceRef?: Ref<PathFinderCableWorkspaceHandle>;
   preferences: PathFinderPreferences | null; selectedCableId?: string | null; refreshKey?: number; onSelect: (row: CableWorkflowRow) => void;
   readPreferences?: CableWorkflowDetailQuery | null;
@@ -142,10 +145,10 @@ export function PathFinderCableWorkspace(props: PathFinderCableWorkspaceProps) {
 function OwnedWorkspace(props: PathFinderCableWorkspaceProps & { owner: string }) {
   const [selected, setSelected] = useState<CableWorkflowRow | null>(null), [open, setOpen] = useState(false);
   const selectedRef = useRef(selected); selectedRef.current = selected;
-  const [storedDisplay,setStoredDisplay]=useState<{owner:string;working:boolean;visible:boolean;message:string}|null>(null);
+  const [storedDisplay,setStoredDisplay]=useState<{owner:string;working:boolean;visible:boolean;historical?:boolean;message:string}|null>(null);
   const storedDisplayAbort=useRef<AbortController|null>(null);
   const storedDisplayVisible=useRef(false);storedDisplayVisible.current=storedDisplay?.visible===true;
-  const storedDisplayOwner=JSON.stringify([props.accountId,props.projectId,props.token,props.active,props.pf.preparationViewerGeneration,props.pf.data?.activeModel,selected?.cable.id,selected?.cable.cableWriteRevision,selected?.cable.routing,selected?.cable.designLength,props.pf.data?.artifacts?.[0]?.id,props.pf.data?.artifacts?.[0]?.snapshotSha256]);
+  const storedDisplayOwner=JSON.stringify([props.viewEpoch,props.accountId,props.projectId,props.token,props.active,props.pf.preparationViewerGeneration,props.pf.data?.activeModel,selected?.cable.id,selected?.cable.cableWriteRevision,selected?.cable.routing,selected?.cable.designLength,props.pf.data?.artifacts?.[0]?.id,props.pf.data?.artifacts?.[0]?.snapshotSha256]);
   const storedDisplayLive=useRef(storedDisplayOwner);storedDisplayLive.current=storedDisplayOwner;
   useEffect(()=>{setStoredDisplay(null);return()=>{storedDisplayAbort.current?.abort();storedDisplayAbort.current=null;if(storedDisplayVisible.current)props.pf.clearStoredRoute?.();};},[storedDisplayOwner]);
   const verifiedRefreshScope = useRef<{ scope: string; cableId: string; jobId: string | null; proposalId: string | null; proposalHash: string | null } | null>(null);
@@ -943,11 +946,20 @@ function OwnedWorkspace(props: PathFinderCableWorkspaceProps & { owner: string }
     && !submittedCalculation && !(displayedSelection && automaticUpdatePending(displayedSelection.calculation)) && savedCalculation?.cableId !== selected.cable.id && !refreshingSelected && !selectedReadError);
   const displayMatches = displaySourceMatches && Boolean(props.display?.ready);
   const currentStoredRouting=selected?.cable.routing?.trim()?selected.cable.routing:null;
-  const preferStoredRoute=Boolean(typeof props.pf.showStoredRoute==='function'&&currentStoredRouting&&(!displayMatches||props.display?.routing!==currentStoredRouting));
+  const [proposalView,setProposalView]=useState<string|null>(null);
+  const choiceKey=JSON.stringify([storedDisplayOwner,props.display?.proposalId,props.display?.proposalHash]);
+  const canChooseSource=Boolean(displayMatches&&currentStoredRouting&&props.display?.routing&&props.display.source!=='saved-exact'
+    &&props.display.routing!==currentStoredRouting&&typeof props.pf.showStoredRoute==='function');
+  const preferStoredRoute=!(canChooseSource&&proposalView===choiceKey)&&Boolean(typeof props.pf.showStoredRoute==='function'&&currentStoredRouting&&(!displayMatches||props.display?.routing!==currentStoredRouting));
   // Saved Show checks a fresh Cable List row before drawing. Calculation
   // status can be unavailable independently of that read.
   const storedDisplayReady=Boolean(panelActive&&open&&currentStoredRouting&&!refreshingSelected&&!selectedReadFailure?.blocksSavedRoute&&!props.pf.busy);
   const ownedStoredDisplay=storedDisplay?.owner===storedDisplayOwner?storedDisplay:null;
+  const showingStored=Boolean(ownedStoredDisplay?.visible);
+  useEffect(()=>{
+    props.onStoredTransparencyAvailable?.(showingStored && !!ownedStoredDisplay?.historical);
+    return ()=>props.onStoredTransparencyAvailable?.(false);
+  },[showingStored,ownedStoredDisplay?.historical,props.onStoredTransparencyAvailable]);
   const toggleStoredRoute=async(endpoints: StoredEndpointContexts = {})=>{
     const projectId=props.projectId;
     if(ownedStoredDisplay?.visible){storedDisplayAbort.current?.abort();props.pf.clearStoredRoute();setStoredDisplay(null);return;}
@@ -967,7 +979,7 @@ function OwnedWorkspace(props: PathFinderCableWorkspaceProps & { owner: string }
       if(!live())return;
       if(!result){setStoredDisplay({owner,working:false,visible:false,message:'The model display changed. Try Show again when the current model is ready.'});return;}
       if(result.status==='historical'){
-        setStoredDisplay({owner,working:false,visible:true,message:'Showing the recorded path of the saved cable route, including both endpoint approaches. Its length and barriers have not been recalculated.'});
+        setStoredDisplay({owner,working:false,visible:true,historical:true,message:'Showing the recorded path of the saved cable route, including both endpoint approaches. Its length and barriers have not been recalculated.'});
         return;
       }
       const missingProject=result.segments.filter(segment=>segment.project.state==='missing').map(segment=>segment.token);
@@ -1032,7 +1044,12 @@ function OwnedWorkspace(props: PathFinderCableWorkspaceProps & { owner: string }
         {progress.impact?.reasonCodes.map(code => <p key={code}>{code}</p>)}
       </details>
     </section> : null}
-    <PathFinderCableRoutingPanel requestedPopup={popup} cable={displayedSelection} open={open && props.active} onClose={() => setOpen(false)} access={{ ...props,
+    <PathFinderCableRoutingPanel
+      projectCables={props.pf.data?.cables}
+      onInspectTray={props.onInspectTray}
+      onChooseProposal={canChooseSource&&!showingStored&&!ownedStoredDisplay?.working&&!props.display?.visible
+        ? value=>setProposalView(value?choiceKey:null):undefined}
+      requestedPopup={popup} cable={displayedSelection} open={open && props.active} onClose={() => setOpen(false)} access={{ ...props,
       active: panelActive, model: model?.modelVersionId && model.contentFingerprint ? { modelVersionId: model.modelVersionId,
         selectionRevision: model.selectionRevision, contentFingerprint: model.contentFingerprint } : null,
       preparationKey: JSON.stringify([props.pf.preparationViewerGeneration, props.pf.data?.artifacts.map(item => [item.id, item.snapshotSha256])]),

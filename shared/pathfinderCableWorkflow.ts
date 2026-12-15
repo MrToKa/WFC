@@ -112,6 +112,8 @@ export const cableWorkflowRowSchema = z.object({
   mto: z.string().max(96).nullable(),
   /** The current Cable List route matches the protected manual routing. */
   savedManualRoute: z.literal(true).optional(),
+  /** Read-only protection summary. Write authorization always uses current server data. */
+  protection: z.object({ manual: z.boolean(), execution: z.boolean() }).strict().optional(),
   from: calculationAvailabilitySchema,
   to: calculationAvailabilitySchema,
   calculation: cableWorkflowCalculationSchema,

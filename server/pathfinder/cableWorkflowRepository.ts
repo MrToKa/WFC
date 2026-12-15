@@ -82,6 +82,9 @@ const candidatesSql = `/* cable-workflow:candidates */ SELECT c.id,c.cable_type_
  CASE WHEN octet_length(c.to_location)<=4096 THEN c.to_location ELSE NULL END AS to_location,
  CASE WHEN char_length(c.routing)<=8000 AND octet_length(c.routing)<=32000 THEN c.routing ELSE NULL END AS routing,
  rc.manual_protected AND rc.manual_routing=c.routing AS saved_manual_route,
+ COALESCE(rc.manual_protected,false) AS manual_protection,
+ (COALESCE(rc.execution_locked,false) OR COALESCE(c.install_length>0,false) OR c.pull_date IS NOT NULL
+  OR c.connected_from IS NOT NULL OR c.connected_to IS NOT NULL OR c.tested IS NOT NULL) AS execution_protection,
  CASE WHEN octet_length(c.mto)<=96 THEN c.mto ELSE NULL END AS mto,c.design_length::text,c.install_length::text,
  ${inputOversizeSql} AS input_oversize
  FROM cables c LEFT JOIN cable_types ct ON ct.id=c.cable_type_id AND ct.project_id=c.project_id
@@ -273,6 +276,7 @@ async function readRows(client: PoolClient, projectId: string, candidates: Data[
     check();
     return cableWorkflowRowSchema.parse({ projectId, cable: cableSnapshot, mto: cable.mto, from: from.availability, to: to.availability,
       displayMetadata: { typeName: cable.display_type_name ?? null, purpose: cable.display_purpose ?? null },
+      protection: { manual: cable.manual_protection === true, execution: cable.execution_protection === true },
       ...(cable.saved_manual_route === true ? { savedManualRoute: true } : {}),
       ...(savedRoute ? { savedRoute } : {}),
       ...(savedRouteModelChanged ? { savedRouteModelChanged: true } : {}),

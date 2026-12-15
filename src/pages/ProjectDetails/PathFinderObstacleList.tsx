@@ -29,6 +29,7 @@ export function PathFinderObstacleList({ execution, loading = false, error, onRe
     {loading ? <Spinner size="tiny" label="Reading obstacle findings…" /> : null}
     {error ? <p role="alert">{error}</p> : null}
     {error && onRetry ? <Button size="small" disabled={loading} onClick={onRetry}>Retry obstacle list</Button> : null}
+    {crossed.length > 0 && <strong role="alert" style={{borderInlineStart:'4px solid #d13438',paddingInlineStart:6}}>Conflict · Route intersects registered obstacles</strong>}
     <section aria-label="Crossed route obstacles">
       <h5 style={{ margin: '0 0 0.25rem' }}>Obstacles crossed by this route ({count(crossed.length, routeChecked)})</h5>
       {crossed.length ? <>{entries(crossed)}<Caption1>Crossings are recorded in the cable Remarks when this route is saved.</Caption1></>

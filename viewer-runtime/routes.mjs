@@ -182,7 +182,7 @@ export function createRouteController(viewer, { signal } = {}) {
     viewer.overlays.removeScene(sceneName);
   }
 
-  function drawLines(polylines, profiles) {
+  function drawLines(polylines, profiles, endpoints) {
     removeOverlay();
     if (!polylines.length) return;
     viewer.overlays.addScene(sceneName);
@@ -192,6 +192,13 @@ export function createRouteController(viewer, { signal } = {}) {
     const cylinder = new THREE.CylinderGeometry(1, 1, 1, 8);
     const sphere = new THREE.SphereGeometry(1, 8, 6);
     overlayResources = [material, cylinder, sphere];
+    const markerPaint = (point, color) => {
+      if (!point) return null;
+      const paint = new THREE.MeshBasicMaterial({ color, depthTest: false, depthWrite: false });
+      overlayResources.push(paint);
+      return paint;
+    };
+    const from = markerPaint(endpoints.from, 0x279653), to = markerPaint(endpoints.to, 0x2371ce);
     const up = new THREE.Vector3(0, 1, 0);
     const add = mesh => { mesh.renderOrder = 1000; overlayMeshes.push(mesh); viewer.overlays.addMesh(mesh, sceneName); };
     for (const polyline of polylines) {
@@ -209,9 +216,12 @@ export function createRouteController(viewer, { signal } = {}) {
             add(mesh);
           }
         }
-        const joint = new THREE.Mesh(sphere, material);
+        const at = point => point && point.every((value, axis) => Math.abs(polyline[i][axis] - value) < 1e-7);
+        const paint = i === 0 && at(endpoints.from) ? from : i === polyline.length - 1 && at(endpoints.to) ? to : null;
+        const joint = new THREE.Mesh(sphere, paint || material);
+        const size = paint ? radius * 2.75 : radius;
         joint.position.copy(current);
-        joint.scale.set(radius, radius, radius);
+        joint.scale.set(size, size, size);
         add(joint);
       }
     }
@@ -304,10 +314,11 @@ export function createRouteController(viewer, { signal } = {}) {
       groups.push({ token: segment.token, profiles });
       await nextFrame();
     }
-    const line = buildRouteLines(groups, {
+    const displayedEndpoints = {
       from: endpoints?.from && coordinates.toDisplay(endpoints.from),
       to: endpoints?.to && coordinates.toDisplay(endpoints.to),
-    });
+    };
+    const line = buildRouteLines(groups, displayedEndpoints);
     active(ticket);
     const trayIds = found.flatMap(segment => segment.ids);
     if (geometryOnly) return {
@@ -324,7 +335,7 @@ export function createRouteController(viewer, { signal } = {}) {
     if (ids.length) viewer.isolate(ids, model);
     else model.visibilityManager.setAllVisibility(false);
     enableGhostContext();
-    drawLines(line.polylines, groups.flatMap(group => group.profiles));
+    drawLines(line.polylines, groups.flatMap(group => group.profiles), displayedEndpoints);
     routeIds = ids;
     routeBounds = null;
     if ((cad.size || endpoints) && line.polylines.length && THREE.Box3 && typeof viewer.navigation?.fitBounds === 'function') {

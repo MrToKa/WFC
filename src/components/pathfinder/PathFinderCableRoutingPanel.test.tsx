@@ -153,7 +153,7 @@ describe('exact selected-cable calculation failure diagnostics', () => {
     expect(screen.getByText('Cable diagnostic: The From point cannot reach any permitted tray.')).toBeVisible();
     expect(screen.getByText(/Latest calculation outcome: no-path/)).toHaveTextContent(id(71));
     expect(screen.getByLabelText('Cable routing')).toHaveValue('/PREVIOUS');
-    expect(screen.getByRole('button', { name: /^Show$/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^Show route$/ })).toBeDisabled();
     expect(p.onCalculate).not.toHaveBeenCalled(); expect(assignment.save).not.toHaveBeenCalled();
   });
   it.each([false, true])('presents a refreshed network without repeating its historical preparation refusal (feedback=%s)', feedback => {
@@ -173,7 +173,7 @@ describe('exact selected-cable calculation failure diagnostics', () => {
     expect(within(details).getByText(/Previous calculation job:/)).toHaveTextContent(id(71));
     expect(within(details).getByText(/Recorded refusal and update codes:/)).toHaveTextContent('ROUTING_PREPARATION_REQUIRED');
     expect(screen.getByRole('button', { name: 'Calculate routing' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: /^Show$/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^Show route$/ })).toBeDisabled();
     fireEvent.click(screen.getByText('Previous calculation diagnostics'));
     expect(within(details).getByText(/^Previous cable diagnostic:/)).toBeVisible();
     expect(within(details).getByText(/Previous calculation error code:/)).toHaveTextContent('ROUTING_PREPARATION_REQUIRED');
@@ -209,7 +209,7 @@ describe('exact selected-cable calculation failure diagnostics', () => {
       jobStatus: 'failed', itemStatus: 'failed', itemState: 'blocked', itemMessage: 'Unrelated failure.', jobFailure: null, readError: null };
     render(<FluentProvider theme={webDarkTheme}><PathFinderCableRoutingPanel {...p} /></FluentProvider>);
     expect(screen.queryByText(/Unrelated failure/)).toBeNull();
-    expect(screen.getByRole('button', { name: /^Show$/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^Show route$/ })).toBeDisabled();
   });
 });
 
@@ -218,7 +218,7 @@ describe('showing the popup From/To locations without changing them', () => {
     assignment.from.context = context('from','confirmed'); assignment.to.context = context('to','confirmed'); assignment.to.busy = true;
     const p = props(); p.cable!.cable.routing = '/BC903/BC027-2/SECONDARY';
     const view = render(<PathFinderCableRoutingPanel {...p} storedRouteSelected pathReady />);
-    const show = screen.getByRole('button',{name:'Show'});
+    const show = screen.getByRole('button',{name:'Show route'});
     expect(show).toBeDisabled();
     assignment.to.busy = false; assignment.to.context = null; assignment.to.error = 'Endpoint unavailable';
     view.rerender(<PathFinderCableRoutingPanel {...p} storedRouteSelected pathReady />);
@@ -333,7 +333,7 @@ describe('showing the popup From/To locations without changing them', () => {
     const show = vi.fn(async () => true); render(<PathFinderCableRoutingPanel {...p} onShowLocation={show} />);
     expect((screen.getByRole('textbox', { name: 'From assigned model object' }) as HTMLTextAreaElement).value).toContain('Reconnected Panel 001');
     expect(screen.getByText('Saved shared location.')).toBeVisible();
-    expect(screen.queryByText('Automatically matched — confirm with Save.')).toBeNull();
+    expect(screen.queryByText('Automatically matched — confirm to save.')).toBeNull();
     expect(screen.queryByText('Selected — not saved.')).toBeNull();
     const button = screen.getByRole('button', { name: 'Show From location' });
     expect(button).toBeEnabled(); await act(async () => { fireEvent.click(button); });
@@ -390,14 +390,14 @@ describe('persistent nonmodal cable routing panel with atomic drafts', () => {
     expect(screen.getByText(/Cable list design length: 107 m/)).toBeVisible();
     expect(screen.getByRole('textbox',{name:'Automatically calculated routing'})).toHaveValue('/AUTO/B112/SECONDARY');
     expect(screen.getByText(/Automatically calculated design length: 121 m/)).toBeVisible();
-    fireEvent.click(screen.getByRole('button',{name:'Show'}));expect(show).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('button',{name:'Show route'}));expect(show).toHaveBeenCalledOnce();
   });
   it('requires no Review or Apply when exact current cable values are already confirmed', () => {
     const p=props(); p.cable!.cable.routing='/SAVED'; p.cable!.cable.designLength='58';
     p.cable!.calculation.acceptedMatchesCurrent=true; p.cable!.calculation.currentness='current';
     render(<PathFinderCableRoutingPanel {...p} />);
     expect(screen.getByText('Routing and length saved')).toBeVisible();
-    expect(screen.queryByRole('button',{name:'Review proposed routing'})).toBeNull();
+    expect(screen.queryByRole('button',{name:'Review routing'})).toBeNull();
     expect(screen.queryByRole('button',{name:'Apply reviewed routing'})).toBeNull();
   });
   it('shows independently verified stored values as saved while retaining a later failed calculation diagnostic',()=>{
@@ -406,11 +406,11 @@ describe('persistent nonmodal cable routing panel with atomic drafts', () => {
     p.cable!.savedRoute={receiptId:id(90),jobId:id(79),proposalId:id(80),proposalHash:'b'.repeat(64),currentness:'current'};
     render(<PathFinderCableRoutingPanel {...p} pathReady calculatedRouting="/SAVED" calculatedDesignLength="58"
       calculationDiagnostics={{cableId:id(3),jobId:id(99),jobStatus:'failed',itemState:'blocked',itemStatus:'failed',itemMessage:'The later attempt exceeded its routing limit.',jobFailure:null,readError:null}} />);
-    expect(screen.getByRole('button',{name:'Show'})).toBeEnabled();
+    expect(screen.getByRole('button',{name:'Show route'})).toBeEnabled();
     expect(screen.getByText('Routing and length saved')).toBeVisible();
     expect(screen.getByText('Routing and Design length match the verified result in Cable list.')).toBeVisible();
     expect(screen.getByText('Calculation stopped: The later attempt exceeded its routing limit.')).toBeVisible();
-    expect(screen.queryByRole('button',{name:'Review proposed routing'})).toBeNull();
+    expect(screen.queryByRole('button',{name:'Review routing'})).toBeNull();
     expect(screen.queryByRole('button',{name:'Apply reviewed routing'})).toBeNull();
     expect(p.onCalculate).not.toHaveBeenCalled();
   });
@@ -421,7 +421,7 @@ describe('persistent nonmodal cable routing panel with atomic drafts', () => {
     const review = { ...reviewController(p), canReview: false, message: 'This result is outdated. Calculate routing again.',
       comparisonError: 'The batch is no longer available for review.' };
     render(<PathFinderCableRoutingPanel {...p} review={review} pathReady calculatedRouting="/SAVED" calculatedDesignLength="27" />);
-    expect(screen.getByRole('button', { name: 'Show' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Show route' })).toBeEnabled();
     expect(screen.getByText('Routing and length saved')).toBeVisible();
     expect(screen.queryByText(review.message)).toBeNull(); expect(screen.queryByText(review.comparisonError)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Apply reviewed routing' })).toBeNull();
@@ -430,7 +430,7 @@ describe('persistent nonmodal cable routing panel with atomic drafts', () => {
     const p=props(); p.cable!.calculation.automaticUpdate={status:'running',receiptId:null,reasonCode:null};
     render(<PathFinderCableRoutingPanel {...p} calculationPending />);
     expect(screen.getByText('Updating cable values')).toBeVisible();
-    expect(screen.queryByRole('button',{name:'Review proposed routing'})).toBeNull();
+    expect(screen.queryByRole('button',{name:'Review routing'})).toBeNull();
     expect(screen.getByText(/Waiting for the automatic Routing and Design length update/)).toBeVisible();
   });
   it('makes exhausted automatic write recovery explicit without permitting another write',()=>{
@@ -461,11 +461,11 @@ describe('persistent nonmodal cable routing panel with atomic drafts', () => {
     expect(screen.getByRole('button', { name: 'Refresh cable status' })).toBeEnabled(); expect(screen.getByRole('button', { name: 'Refresh From/To' })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: 'Refresh cable status' })); fireEvent.click(screen.getByRole('button', { name: 'Refresh From/To' }));
     expect(refresh).toHaveBeenCalledTimes(2); expect(assignment.refresh).toHaveBeenCalledOnce(); expect(assignment.retry).not.toHaveBeenCalled(); expect(assignment.save).not.toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: 'Calculate routing' })).toBeDisabled(); expect(screen.getByRole('button', { name: 'Review proposed routing' })).toBeDisabled(); expect(screen.getByRole('button', { name: 'Apply reviewed routing' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Calculate routing' })).toBeDisabled(); expect(screen.getByRole('button', { name: 'Review routing' })).toBeDisabled(); expect(screen.getByRole('button', { name: 'Apply reviewed routing' })).toBeDisabled();
     assignment.from.context = context('from', 'confirmed'); assignment.to.context = context('to', 'confirmed'); assignment.retired = false; assignment.error = null; assignment.pending = null;
     view.rerender(<PathFinderCableRoutingPanel {...p} onRefresh={refresh} review={review} />);
     expect(screen.queryByText('Last read location — refresh From/To before using it.')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Calculate routing' })).toBeEnabled(); expect(screen.getByRole('button', { name: 'Review proposed routing' })).toBeEnabled(); expect(screen.getByRole('button', { name: 'Apply reviewed routing' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Calculate routing' })).toBeEnabled(); expect(screen.getByRole('button', { name: 'Review routing' })).toBeEnabled(); expect(screen.getByRole('button', { name: 'Apply reviewed routing' })).toBeEnabled();
     expect(p.onCalculate).not.toHaveBeenCalled(); expect(review.apply).not.toHaveBeenCalled();
   });
   it.each(['preparation', 'model', 'cable', 'location', 'denied'] as const)('does not carry retained endpoint display across changed %s ownership', kind => {
@@ -491,7 +491,7 @@ describe('persistent nonmodal cable routing panel with atomic drafts', () => {
     expect(screen.getByRole('textbox', { name: 'From assigned model object' })).toHaveValue('Panel object 001\nX: 1 m; Y: 2 m; Z: 3 m');
     expect(screen.getByRole('textbox', { name: 'To assigned model object' })).toHaveValue('Motor object 002\nX: 2 m; Y: 2 m; Z: 3 m');
     expect(screen.getAllByText('Last read location — refresh From/To before using it.')).toHaveLength(2);
-    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled(); expect(screen.getByRole('button', { name: 'Review proposed routing' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save locations' })).toBeDisabled(); expect(screen.getByRole('button', { name: 'Review routing' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Apply reviewed routing' })).toBeDisabled(); expect(assignment.save).not.toHaveBeenCalled(); expect(review.apply).not.toHaveBeenCalled();
   });
   it('offers a default-off next-calculation drilling choice without changing endpoint Save or recorded proposal controls', () => {
@@ -532,8 +532,8 @@ describe('persistent nonmodal cable routing panel with atomic drafts', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Calculate routing' })); expect(calculate).toHaveBeenCalledOnce(); expect(configure).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole('button', { name: 'Configure routing' })); expect(configure).toHaveBeenCalledTimes(2);
     expect(screen.getByText(/earlier route has no verified barrier checks/)).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Review proposed routing' })).toBeDisabled(); expect(screen.getByRole('button', { name: 'Apply reviewed routing' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save locations' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Review routing' })).toBeDisabled(); expect(screen.getByRole('button', { name: 'Apply reviewed routing' })).toBeDisabled();
     const comparison = within(screen.getByRole('region', { name: 'Current and proposed cable values' }));
     expect(comparison.getByText('Design length: 30 m')).toBeVisible(); expect(comparison.getByText('/STORED')).toBeVisible();
     expect(comparison.getByText('/NEW/SECONDARY')).toBeVisible();
@@ -547,8 +547,8 @@ describe('persistent nonmodal cable routing panel with atomic drafts', () => {
       calculationBlockedReason="Configure barriers before calculating with drilling disabled." />);
     expect(screen.getByRole('checkbox', { name: 'Drill through the walls' })).not.toBeChecked();
     expect(screen.getByText(/Recorded result: Drill through the walls enabled/)).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Review proposed routing' })).toBeEnabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Review proposed routing' })); expect(review.review).toHaveBeenCalledOnce();
+    expect(screen.getByRole('button', { name: 'Review routing' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Review routing' })); expect(review.review).toHaveBeenCalledOnce();
     view.rerender(<PathFinderCableRoutingPanel {...p} review={{ ...review, reviewed: true, canReview: false, canApply: true }} drillThroughWalls={false} onDrillThroughWallsChange={changeDrilling}
       calculationBlockedReason="Configure barriers before calculating with drilling disabled." />);
     expect(screen.getByRole('button', { name: 'Apply reviewed routing' })).toBeEnabled();
@@ -560,7 +560,7 @@ describe('persistent nonmodal cable routing panel with atomic drafts', () => {
   it.each(['dirty-barriers', 'pending-barriers', 'stale-result'] as const)('keeps the Results owner %s refusal without deriving approval from the drill draft', reason => {
     const p = props(), review = { ...reviewController(p), canReview: false, canApply: false, message: reason, recordedDrillThroughWalls: true };
     render(<PathFinderCableRoutingPanel {...p} review={review} drillThroughWalls calculationBlockedReason="Current route configuration is unavailable." />);
-    expect(screen.getByRole('button', { name: 'Review proposed routing' })).toBeDisabled(); expect(screen.getByRole('button', { name: 'Apply reviewed routing' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Review routing' })).toBeDisabled(); expect(screen.getByRole('button', { name: 'Apply reviewed routing' })).toBeDisabled();
     expect(review.review).not.toHaveBeenCalled(); expect(review.apply).not.toHaveBeenCalled();
   });
   it('shows stored values and the actual no-endpoint-change Save meaning without a fictitious comparison failure', () => {
@@ -570,7 +570,7 @@ describe('persistent nonmodal cable routing panel with atomic drafts', () => {
     expect(stored.getByText('Design length: 30 m')).toBeVisible(); expect(stored.getByText('/STORED')).toBeVisible();
     expect(screen.getByText(/No From\/To changes to save/)).toBeVisible();
     expect(screen.queryByText(/Current cable values or their exact proposal references are unavailable/)).toBeNull();
-    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled(); expect(assignment.save).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Save locations' })).toBeDisabled(); expect(assignment.save).not.toHaveBeenCalled();
   });
   it('saves a changed From with its saved To before offering configuration-directed Calculate', async () => {
     const p = props(), configure = vi.fn(); p.access = { ...p.access, calculation: null, initialFill: null };
@@ -586,9 +586,9 @@ describe('persistent nonmodal cable routing panel with atomic drafts', () => {
     expect(screen.getByText(/It does not calculate routing or update Cable list values/)).toBeVisible(); expect(screen.queryByText(/Save recalculates affected cables/)).toBeNull();
     expect(screen.getByRole('textbox', { name: 'From assigned model object' })).toHaveValue('Selected From equipment\nX: 7 m; Y: 8 m; Z: 9 m');
     expect(screen.getByText('Selected — not saved.')).toBeVisible(); expect(screen.getAllByText('Saved shared location.')).toHaveLength(1);
-    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled(); expect(screen.getByRole('button', { name: 'Calculate routing' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save locations' })).toBeEnabled(); expect(screen.getByRole('button', { name: 'Calculate routing' })).toBeDisabled();
     expect(useCableEndpointPairSelection).toHaveBeenLastCalledWith(expect.objectContaining({ calculation: null, initialFill: null }));
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save locations' })); });
     expect(assignment.save).toHaveBeenCalledExactlyOnceWith('Confirm cable From/To model assignments.'); expect(configure).not.toHaveBeenCalled();
     const savedFrom = context('from', 'confirmed'), savedHead = { ...savedFrom.head!, mode: 'fixed-world' as const, derivation: 'manual-world-point' as const,
       sourceObject: null, attachment: null, pointProjectMetres: [7, 8, 9] as [number, number, number] };
@@ -600,9 +600,9 @@ describe('persistent nonmodal cable routing panel with atomic drafts', () => {
     view.rerender(<PathFinderCableRoutingPanel {...p} review={review} calculationBlockedReason="Configure the current barriers." />);
     expect(screen.getByRole('textbox', { name: 'From assigned model object' })).toHaveValue('Selected From equipment\nX: 7 m; Y: 8 m; Z: 9 m');
     expect(screen.getAllByText('Saved shared location.')).toHaveLength(2);
-    expect(screen.getByRole('button', { name: 'Calculate routing' })).toBeEnabled(); expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Calculate routing' })).toBeEnabled(); expect(screen.getByRole('button', { name: 'Save locations' })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'Calculate routing' })); expect(configure).toHaveBeenCalledOnce();
-    expect(screen.getByRole('button', { name: 'Review proposed routing' })).toBeDisabled(); expect(screen.getByRole('button', { name: 'Apply reviewed routing' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Review routing' })).toBeDisabled(); expect(screen.getByRole('button', { name: 'Apply reviewed routing' })).toBeDisabled();
     expect(p.cable!.cable).toMatchObject({ routing: '/STORED', designLength: '30' }); expect(review.review).not.toHaveBeenCalled(); expect(review.apply).not.toHaveBeenCalled();
   });
   it('does not use configuration-directed Calculate while exact Apply recovery is pending', () => {
@@ -632,25 +632,33 @@ describe('persistent nonmodal cable routing panel with atomic drafts', () => {
     expect(comparison.getByText('Design length: 150 m')).toBeVisible(); expect(comparison.getByText('Design length: 180 m')).toBeVisible();
     expect(review.review).not.toHaveBeenCalled(); expect(review.apply).not.toHaveBeenCalled(); expect(assignment.save).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Apply reviewed routing' })).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Review proposed routing' })); expect(review.review).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('button', { name: 'Review routing' })); expect(review.review).toHaveBeenCalledOnce();
     view.rerender(<PathFinderCableRoutingPanel {...p} review={{ ...review, reviewed: true, canReview: false, canApply: true }} />);
     fireEvent.click(screen.getByRole('button', { name: 'Apply reviewed routing' })); expect(review.apply).toHaveBeenCalledOnce();
     expect(p.cable!.cable.routing).toBe('/OLD/SECONDARY'); expect(p.cable!.cable.designLength).toBe('150'); expect(assignment.save).not.toHaveBeenCalled();
   });
+  it.each(['manual','execution'])('keeps %s protection visible and blocks Apply even with an older review', kind => {
+    const p = props(), review = { ...reviewController(p), reviewed:true, canApply:true };
+    const cable = {...p.cable!, protection:{manual:kind==='manual',execution:kind==='execution'}};
+    render(<PathFinderCableRoutingPanel {...p} cable={cable} review={review} />);
+    expect(screen.getByText(new RegExp(kind+' protection active','i'))).toBeVisible();
+    expect(screen.getByRole('button',{name:'Apply reviewed routing'})).toBeDisabled();
+    expect(review.apply).not.toHaveBeenCalled();
+  });
   it('blocks an earlier proposal while a new calculation is pending and refuses a different cable controller', () => {
     const p = props(), review = reviewController(p), view = render(<PathFinderCableRoutingPanel {...p} review={review} calculationPending />);
-    expect(screen.getByRole('button', { name: 'Review proposed routing' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Review routing' })).toBeDisabled();
     expect(screen.getByText(/Waiting for this cable’s new calculation/)).toBeVisible();
     expect(screen.queryByRole('region', { name: 'Proposed cable values' })).toBeNull();
     view.rerender(<PathFinderCableRoutingPanel {...p} review={{ ...review, cableId: id(99), canApply: true }} />);
-    expect(screen.getByRole('button', { name: 'Review proposed routing' })).toBeDisabled(); expect(screen.getByRole('button', { name: 'Apply reviewed routing' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Review routing' })).toBeDisabled(); expect(screen.getByRole('button', { name: 'Apply reviewed routing' })).toBeDisabled();
     expect(review.review).not.toHaveBeenCalled(); expect(review.apply).not.toHaveBeenCalled();
   });
   it('keeps original Apply recovery in the popup when comparison is unavailable without creating a new write', () => {
     const p = props(), review = { ...reviewController(p), comparison: null, comparisonError: 'Refresh this exact comparison.', canReview: false,
       canApply: false, pending: true, canRecover: true, recoveryError: 'The outcome is unconfirmed.' };
     render(<PathFinderCableRoutingPanel {...p} review={review} />);
-    expect(screen.getByRole('button', { name: 'Review proposed routing' })).toBeDisabled(); expect(review.retry).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Review routing' })).toBeDisabled(); expect(review.retry).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Retry pending routing Apply' })); expect(review.retry).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole('button', { name: 'Close pending routing request' })); expect(review.closePending).toHaveBeenCalledOnce();
     expect(review.apply).not.toHaveBeenCalled(); expect(assignment.save).not.toHaveBeenCalled();
@@ -679,9 +687,9 @@ describe('persistent nonmodal cable routing panel with atomic drafts', () => {
     const p = props(); render(<PathFinderCableRoutingPanel {...p} />);
     expect(screen.getByRole('textbox', { name: 'From assigned model object' })).toHaveValue('Panel object 001\nX: 1 m; Y: 2 m; Z: 3 m');
     expect(screen.getByRole('textbox', { name: 'To assigned model object' })).toHaveValue('Motor object 002\nX: 2 m; Y: 2 m; Z: 3 m');
-    expect(screen.getAllByText('Automatically matched — confirm with Save.')).toHaveLength(2);
-    expect(screen.getByRole('button', { name: 'Calculate routing' })).toBeDisabled(); expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
-    expect(assignment.save).not.toHaveBeenCalled(); fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(screen.getAllByText('Automatically matched — confirm to save.')).toHaveLength(2);
+    expect(screen.getByRole('button', { name: 'Calculate routing' })).toBeDisabled(); expect(screen.getByRole('button', { name: 'Save locations' })).toBeEnabled();
+    expect(assignment.save).not.toHaveBeenCalled(); fireEvent.click(screen.getByRole('button', { name: 'Save locations' }));
     expect(assignment.save).toHaveBeenCalledExactlyOnceWith('Confirm cable From/To model assignments.');
     expect(assignment.from.selectObject).not.toHaveBeenCalled(); expect(assignment.to.selectObject).not.toHaveBeenCalled(); expect(useCableEndpointSelection).not.toHaveBeenCalled();
   });
@@ -697,8 +705,8 @@ describe('persistent nonmodal cable routing panel with atomic drafts', () => {
     assignment.from.context = context('from', 'confirmed'); assignment.to.context = context('to', 'confirmed');
     render(<PathFinderCableRoutingPanel {...p} />);
     expect(screen.getByRole('textbox', { name: 'From assigned model object' })).toHaveValue('Panel object 001\nX: 1 m; Y: 2 m; Z: 3 m');
-    expect(screen.getAllByText('Saved shared location.')).toHaveLength(2); expect(screen.queryByText('Automatically matched — confirm with Save.')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Calculate routing' })).toBeEnabled(); expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled(); expect(assignment.save).not.toHaveBeenCalled();
+    expect(screen.getAllByText('Saved shared location.')).toHaveLength(2); expect(screen.queryByText('Automatically matched — confirm to save.')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Calculate routing' })).toBeEnabled(); expect(screen.getByRole('button', { name: 'Save locations' })).toBeDisabled(); expect(assignment.save).not.toHaveBeenCalled();
   });
   it('shows the saved fixed-world object label and coordinates while preserving the cable logical name', () => {
     const base = context('from', 'confirmed'), head = { ...base.head!, mode: 'fixed-world' as const, derivation: 'manual-world-point' as const, sourceObject: null, attachment: null };
@@ -731,7 +739,7 @@ describe('persistent nonmodal cable routing panel with atomic drafts', () => {
     assignment.legacyPending = true; assignment.canSave = false;
     assignment.legacyRecovery = { cableId: id(77), end: 'to', canRetry: true, retry: vi.fn(), close: vi.fn() };
     render(<PathFinderCableRoutingPanel {...props()} />);
-    expect(screen.getByRole('region', { name: 'Earlier endpoint recovery' })).toBeVisible(); expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    expect(screen.getByRole('region', { name: 'Earlier endpoint recovery' })).toBeVisible(); expect(screen.getByRole('button', { name: 'Save locations' })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'Retry earlier endpoint save' })); expect(assignment.legacyRecovery.retry).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole('button', { name: 'Close earlier endpoint command' })); expect(assignment.legacyRecovery.close).toHaveBeenCalledOnce();
     expect(assignment.save).not.toHaveBeenCalled(); expect(assignment.from.selectObject).not.toHaveBeenCalled();
@@ -756,24 +764,24 @@ describe('persistent nonmodal cable routing panel with atomic drafts', () => {
   it('uses the protected Show/Hide callback and still allows Hide while a new draft is unsaved', () => {
     const p = { ...props(), pathReady: true }; p.cable = cableWorkflowRowSchema.parse({ ...p.cable, calculation: { ...p.cable!.calculation,
       jobId: id(81), jobStatus: 'complete', itemState: 'complete', outcome: 'calculated', currentness: 'current', proposalId: id(80), proposalHash: 'f'.repeat(64) } });
-    const view = render(<PathFinderCableRoutingPanel {...p} />); fireEvent.click(screen.getByRole('button', { name: 'Show' })); expect(p.onTogglePath).toHaveBeenCalledOnce();
-    assignment.from.context = context('from'); view.rerender(<PathFinderCableRoutingPanel {...p} />); expect(screen.getByRole('button', { name: 'Show' })).toBeDisabled();
-    view.rerender(<PathFinderCableRoutingPanel {...p} pathVisible />); expect(screen.getByRole('button', { name: 'Hide' })).toBeEnabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Hide' })); expect(p.onTogglePath).toHaveBeenCalledTimes(2); expect(assignment.save).not.toHaveBeenCalled();
+    const view = render(<PathFinderCableRoutingPanel {...p} />); fireEvent.click(screen.getByRole('button', { name: 'Show route' })); expect(p.onTogglePath).toHaveBeenCalledOnce();
+    assignment.from.context = context('from'); view.rerender(<PathFinderCableRoutingPanel {...p} />); expect(screen.getByRole('button', { name: 'Show route' })).toBeDisabled();
+    view.rerender(<PathFinderCableRoutingPanel {...p} pathVisible />); expect(screen.getByRole('button', { name: 'Hide route' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Hide route' })); expect(p.onTogglePath).toHaveBeenCalledTimes(2); expect(assignment.save).not.toHaveBeenCalled();
   });
   it.each(['pending', 'refreshing', 'read failed', 'endpoint retired', 'result not ready'] as const)('keeps Show unavailable while %s and never draws the old route', state => {
     const p = props(); assignment.from.context = context('from', 'confirmed'); assignment.to.context = context('to', 'confirmed');
     if (state === 'endpoint retired') assignment.retired = true;
     render(<PathFinderCableRoutingPanel {...p} pathReady={state !== 'result not ready'} calculationPending={state === 'pending'}
       refreshing={state === 'refreshing'} refreshError={state === 'read failed' ? 'GET unavailable' : null} />);
-    expect(screen.getByRole('button', { name: 'Show' })).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Show' })); expect(p.onTogglePath).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Show route' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Show route' })); expect(p.onTogglePath).not.toHaveBeenCalled();
   });
   it('lets Show check and display the saved route when calculation status could not be refreshed', () => {
     const p = props();
     p.cable!.cable.routing = '/BC905/BC023/BC023-1';
     render(<PathFinderCableRoutingPanel {...p} storedRouteSelected pathReady refreshError="Status unavailable" />);
-    const show = screen.getByRole('button', { name: 'Show' });
+    const show = screen.getByRole('button', { name: 'Show route' });
     expect(show).toBeEnabled();
     fireEvent.click(show);
     expect(p.onTogglePath).toHaveBeenCalledOnce();
@@ -802,7 +810,7 @@ describe('persistent nonmodal cable routing panel with atomic drafts', () => {
     expect(screen.getByRole('button', { name: 'Assign From' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Assign To' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Calculate routing' })).toBeEnabled();
-    expect(screen.getByRole('button', { name: 'Show' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Show route' })).toBeEnabled();
     expect(assignment.save).not.toHaveBeenCalled(); expect(p.onCalculate).not.toHaveBeenCalled();
   });
   it('does not replace newer endpoint contexts with an older cable list observation', () => {
@@ -813,7 +821,7 @@ describe('persistent nonmodal cable routing panel with atomic drafts', () => {
     expect(assignment.refresh).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Assign From' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Calculate routing' })).toBeEnabled();
-    expect(screen.getByRole('button', { name: 'Show' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Show route' })).toBeEnabled();
   });
   it('defers selected-revision convergence while a Save command is unconfirmed', () => {
     assignment.from.context = context('from', 'confirmed'); assignment.to.context = context('to', 'confirmed');
@@ -831,8 +839,8 @@ describe('persistent nonmodal cable routing panel with atomic drafts', () => {
     expect(screen.getByRole('heading', { name: 'Cable list routing' })).toBeVisible();
     expect(screen.getByRole('textbox', { name: 'Cable routing' })).toHaveValue('/STORED/CABLE/LIST');
     expect(screen.getByText('Cable list design length: 153 m')).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Show' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Review proposed routing' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Show route' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Review routing' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Apply reviewed routing' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Calculate routing' })).toBeEnabled();
     expect(p.onCalculate).not.toHaveBeenCalled(); expect(p.onTogglePath).not.toHaveBeenCalled(); expect(assignment.save).not.toHaveBeenCalled();
@@ -873,7 +881,7 @@ describe('persistent nonmodal cable routing panel with atomic drafts', () => {
     expect(screen.getByRole('textbox', { name: 'Cable routing' })).toHaveValue('/SAVED');
     expect(screen.getByText('Show needs a current path for the active model, locations and obstacles. Calculate routing to update it.')).toBeVisible();
     expect(screen.queryByText(/not finished verification/)).toBeNull();
-    expect(screen.getByRole('button', { name: 'Show' })).toBeDisabled(); expect(p.onCalculate).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Show route' })).toBeDisabled(); expect(p.onCalculate).not.toHaveBeenCalled();
   });
   it('shows the separately qualified saved exact path without granting Review or Apply', () => {
     const p = props(); p.cable!.cable.routing = '/SAVED'; p.cable!.cable.designLength = '58';
@@ -881,10 +889,10 @@ describe('persistent nonmodal cable routing panel with atomic drafts', () => {
     render(<PathFinderCableRoutingPanel {...p} pathSource="saved-exact" pathReady calculatedRouting="/SAVED" calculatedDesignLength="58" review={review} />);
     expect(screen.getByRole('heading', { name: 'Cable list routing' })).toBeVisible();
     expect(screen.getByText('Cable list design length: 58 m')).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Show' })).toBeEnabled();
-    expect(screen.getByRole('button', { name: 'Review proposed routing' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Show route' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Review routing' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Apply reviewed routing' })).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Show' })); expect(p.onTogglePath).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('button', { name: 'Show route' })); expect(p.onTogglePath).toHaveBeenCalledOnce();
     expect(p.onCalculate).not.toHaveBeenCalled(); expect(assignment.save).not.toHaveBeenCalled(); expect(review.review).not.toHaveBeenCalled(); expect(review.apply).not.toHaveBeenCalled();
   });
   it('shows a receipt-proven compatible saved path as valid without offering the historical proposal for Apply', () => {
@@ -898,10 +906,10 @@ describe('persistent nonmodal cable routing panel with atomic drafts', () => {
     render(<PathFinderCableRoutingPanel {...p} pathSource="saved-exact" pathReady calculatedRouting="/SAVED" calculatedDesignLength="58" review={review} />);
     expect(screen.getByRole('heading', { name: 'Routing and length saved' })).toBeVisible();
     expect(screen.getByText('The saved route and Design length remain valid for the current model, locations and routing settings. No further approval is required.')).toBeVisible();
-    expect(screen.queryByRole('button', { name: 'Review proposed routing' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Review routing' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Apply reviewed routing' })).toBeNull();
     expect(screen.queryByText('This result is outdated. Calculate routing again.')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Show' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Show route' })).toBeEnabled();
     expect(review.review).not.toHaveBeenCalled(); expect(review.apply).not.toHaveBeenCalled(); expect(assignment.save).not.toHaveBeenCalled();
   });
   it.each(['save', 'legacy', 'review'] as const)('blocks a retained saved exact Show during pending %s while permitting Hide', kind => {
@@ -910,9 +918,9 @@ describe('persistent nonmodal cable routing panel with atomic drafts', () => {
     if (kind === 'legacy') assignment.legacyRecovery = { canRetry: false, retry: vi.fn(), close: vi.fn() } as unknown as Assignment['legacyRecovery'];
     if (kind === 'review') review.pending = true;
     const view = render(<PathFinderCableRoutingPanel {...p} pathSource="saved-exact" pathReady calculatedRouting="/SAVED" calculatedDesignLength="58" review={review} />);
-    expect(screen.getByRole('button', { name: 'Show' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Show route' })).toBeDisabled();
     view.rerender(<PathFinderCableRoutingPanel {...p} pathSource="saved-exact" pathReady pathVisible calculatedRouting="/SAVED" calculatedDesignLength="58" review={review} />);
-    expect(screen.getByRole('button', { name: 'Hide' })).toBeEnabled(); expect(p.onCalculate).not.toHaveBeenCalled(); expect(assignment.save).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Hide route' })).toBeEnabled(); expect(p.onCalculate).not.toHaveBeenCalled(); expect(assignment.save).not.toHaveBeenCalled();
   });
   it('labels retained Cable list text as previous while a new result is pending or unconfirmed', () => {
     const p = props(); p.cable!.cable.routing = '/SAVED'; p.cable!.cable.designLength = '58';
@@ -921,11 +929,11 @@ describe('persistent nonmodal cable routing panel with atomic drafts', () => {
     expect(screen.getByRole('textbox', { name: 'Cable routing' })).toHaveValue('/SAVED');
     expect(screen.getByText('Previous Cable list design length: 58 m')).toBeVisible();
     expect(screen.getByText(/The new calculated route will appear here/)).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Show' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Show route' })).toBeDisabled();
     view.rerender(<PathFinderCableRoutingPanel {...p} calculationFeedback={{ working: false, message: 'The new calculation could not be checked.' }} />);
     expect(screen.getByRole('heading', { name: 'Previous Cable list routing' })).toBeVisible();
     expect(screen.getByText('Previously saved route. Refresh cable status or calculate routing to check the current result.')).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Show' })).toBeDisabled(); expect(p.onCalculate).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Show route' })).toBeDisabled(); expect(p.onCalculate).not.toHaveBeenCalled();
   });
   it('shows new proposal text before Show is ready without changing manual Cable list values or blocking Assign and Calculate', () => {
     const p = props(); p.cable!.cable.routing = '/OLD/SECONDARY'; p.cable!.cable.designLength = '150';
@@ -936,23 +944,23 @@ describe('persistent nonmodal cable routing panel with atomic drafts', () => {
     view.rerender(<PathFinderCableRoutingPanel {...p} calculatedRouting="/NEW/SECONDARY" calculatedDesignLength="180" />);
     expect(screen.getByRole('heading', { name: 'Calculated routing' })).toBeVisible(); expect(screen.getByRole('textbox', { name: 'Cable routing' })).toHaveValue('/NEW/SECONDARY');
     expect(screen.getByText('Calculated design length: 180 m')).toBeVisible(); expect(p.cable!.cable.designLength).toBe('150');
-    expect(screen.getByRole('button', { name: 'Show' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Show route' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Assign From' })).toBeEnabled(); expect(screen.getByRole('button', { name: 'Assign To' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Calculate routing' })).toBeEnabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Show' })); expect(p.onTogglePath).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Show route' })); expect(p.onTogglePath).not.toHaveBeenCalled();
     view.rerender(<PathFinderCableRoutingPanel {...p} calculatedRouting="/NEW/SECONDARY" calculatedDesignLength="180" pathReady />);
-    expect(screen.getByRole('button', { name: 'Show' })).toBeEnabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Show' })); expect(p.onTogglePath).toHaveBeenCalledOnce();
+    expect(screen.getByRole('button', { name: 'Show route' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Show route' })); expect(p.onTogglePath).toHaveBeenCalledOnce();
     view.rerender(<PathFinderCableRoutingPanel {...p} calculatedRouting={null} calculatedDesignLength={null} />);
     expect(screen.getByRole('textbox', { name: 'Cable routing' })).toHaveValue('/OLD/SECONDARY');
     expect(screen.getByRole('heading', { name: 'Previous Cable list routing' })).toBeVisible();
     expect(screen.getByText('Previous Cable list design length: 150 m')).toBeVisible();
-    expect(screen.queryByRole('button', { name: /copy/i })).toBeNull(); expect(assignment.save).not.toHaveBeenCalled(); expect(p.onCalculate).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Copy route' })).toBeEnabled(); expect(assignment.save).not.toHaveBeenCalled(); expect(p.onCalculate).not.toHaveBeenCalled();
     expect(p.cable!.cable).toMatchObject({ routing: '/OLD/SECONDARY', designLength: '150' });
   });
   it('lets the user Hide an already visible path even when its refreshed row no longer offers a proposal', () => {
     const p = props(); render(<PathFinderCableRoutingPanel {...p} pathVisible />);
-    expect(screen.getByRole('button', { name: 'Hide' })).toBeEnabled(); fireEvent.click(screen.getByRole('button', { name: 'Hide' }));
+    expect(screen.getByRole('button', { name: 'Hide route' })).toBeEnabled(); fireEvent.click(screen.getByRole('button', { name: 'Hide route' }));
     expect(p.onTogglePath).toHaveBeenCalledOnce(); expect(assignment.save).not.toHaveBeenCalled(); expect(p.onCalculate).not.toHaveBeenCalled();
   });
   it('does not invoke the hook for denied, cross-project or explicit MV cables', () => {
@@ -996,9 +1004,9 @@ describe('selected bounding-box point presentation', () => {
     expect(screen.getByRole('textbox', { name: 'From assigned model object' })).toHaveValue('BOX 1 of EQUIPMENT\nX: 1 m; Y: 2 m; Z: 3 m');
     expect(screen.getByRole('heading', { name: 'From: Panel 001' })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Calculate routing' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled(); expect(assignment.save).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Save locations' })).toBeEnabled(); expect(assignment.save).not.toHaveBeenCalled();
     expect(screen.getByText(/connection starts at the centre of its bottom face/)).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: 'Save' })); expect(assignment.save).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('button', { name: 'Save locations' })); expect(assignment.save).toHaveBeenCalledOnce();
   });
 });
 describe('Path Finder detached window integration', () => {
@@ -1052,7 +1060,7 @@ describe('Path Finder detached window integration', () => {
     fireEvent.click(child.getByRole('button', { name: 'Assign To' })); expect(assignment.to.selectObject).toHaveBeenCalledOnce(); expect(assignment.save).not.toHaveBeenCalled();
     fireEvent.click(child.getByRole('button', { name: 'Return to page' })); expect(popup.close).toHaveBeenCalled();
     expect(screen.getByRole('textbox', { name: 'From assigned model object' })).toHaveValue('Parent equipment\nX: 7 m; Y: 8 m; Z: 9 m');
-    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled(); expect(p.onCalculate).not.toHaveBeenCalled(); expect(p.onTogglePath).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Save locations' })).toBeEnabled(); expect(p.onCalculate).not.toHaveBeenCalled(); expect(p.onTogglePath).not.toHaveBeenCalled();
     view.unmount(); frame.remove();
   });
   it('keeps the separate window across cable switches and closes it on role revocation', () => {

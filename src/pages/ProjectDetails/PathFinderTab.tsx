@@ -1,3 +1,4 @@
+import { FullscreenButton, RoutingLegend, RoutingStatus, useWorkbenchStyles } from './RoutingWorkbench';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ControlPanelOpenButton, ControlPanelPart, useControlPanelDetached } from '@/components/ControlPanelWindow';
 import { Body1, Button, Caption1, Checkbox, Field, Input, Spinner, Tab, TabList, makeStyles, tokens } from '@fluentui/react-components';
@@ -97,6 +98,16 @@ function AdminPathFinderTab({ focus,projectId, loadedProjectId, token, isAdmin, 
   };
   const [lookupBusy, setLookupBusy] = useState(false);
   const displayGeneration = useRef(0), [displayOwner, setDisplayOwner] = useState<'none' | 'proposal' | 'lookup' | 'standalone' | 'obstacle' | 'barrier'>('none');
+  const workbench = useWorkbenchStyles();
+  const [storedTransparencyAvailable, setStoredTransparencyAvailable] = useState(false);
+  const [viewEpoch, setViewEpoch] = useState(0);
+  const [inspection, setInspection] = useState<{name:string;scope:string}>();
+  const networkScope = JSON.stringify([projectId, loadedProjectId, accountId, token, pf.data?.activeModel,
+    pf.preparationViewerGeneration, pf.data?.artifacts?.[0]?.id]);
+  const [network, setNetwork] = useState<{scope:string; storage:string; ready:boolean}>();
+  const networkChanged = useCallback((storage:string, ready:boolean) => {
+    setNetwork({scope:networkScope, storage, ready});
+  }, [networkScope]);
   const [secondaryDraft, setSecondaryDraft] = useState<string | null>(null);
   const [savingSecondary, setSavingSecondary] = useState(false);
   const [secondaryError, setSecondaryError] = useState<string | null>(null);
@@ -149,8 +160,8 @@ function AdminPathFinderTab({ focus,projectId, loadedProjectId, token, isAdmin, 
     }
     return { secondaryDistanceMeters: secondaryValue, preferVerticalApproach: preferVertical, barrierRouting: barriers };
   }, [projectId, token, validSecondary, secondaryValue, preferVertical]);
-  const calculationBlocker = !validSecondaryInput ? 'Enter a SECONDARY trigger distance from 0 to 1,000,000 metres in Path.'
-    : !validSecondary ? 'Save the SECONDARY trigger distance in Path before calculating.'
+  const calculationBlocker = !validSecondaryInput ? 'Enter a SECONDARY trigger distance from 0 to 1,000,000 metres in Cable routing.'
+    : !validSecondary ? 'Save the SECONDARY trigger distance in Cable routing before calculating.'
     : barrierAuthoring.pending ? 'A barrier change is awaiting confirmation. In Barriers, choose Inspect saved outcome; if no terminal outcome is recorded, choose Close this exact command, then check and save the intended barrier set before calculating.'
       : barrierAuthoring.dirty ? 'Save the obstacle selection in Barriers before calculating.'
         : !currentBarrierRegistry ? 'Check the current model and saved selection in Barriers before calculating.'
@@ -163,6 +174,7 @@ function AdminPathFinderTab({ focus,projectId, loadedProjectId, token, isAdmin, 
   }, [currentBarrierRegistry, validSecondary, secondaryValue, preferVertical, barrierAuthoring.dirty, barrierAuthoring.pending]);
   const transparencyValue = transparency.trim() ? Number(transparency) : NaN;
   const claimViewer = (owner: typeof displayOwner, clear = true) => {
+    if (clear) setViewEpoch(value => value + 1);
     const current = ++displayGeneration.current; setDisplayOwner(owner); pf.cancelPicking(); if (clear) pf.clear();
     return () => displayGeneration.current === current;
   };
@@ -214,6 +226,7 @@ function AdminPathFinderTab({ focus,projectId, loadedProjectId, token, isAdmin, 
       && previous.preparationKey === value.preparationKey && previous.from.contextSha256 === value.from.contextSha256
       && previous.to.contextSha256 === value.to.contextSha256 ? previous : value);
   }, []);
+  useEffect(() => { setDrillDraft(null); }, [selectedCableId]);
   const [workflowReview, setWorkflowReview] = useState<PathFinderWorkflowReview | null>(null);
   const [calculatedItem, setCalculatedItem] = useState<PathFinderCalculatedItemIdentity | null>(null);
   const calculationCommitted = useCallback((value: PathFinderCalculatedItemIdentity) => {
@@ -229,7 +242,7 @@ function AdminPathFinderTab({ focus,projectId, loadedProjectId, token, isAdmin, 
   }, []);
   const workflowDisplayChanged = useCallback((value: PathFinderWorkflowDisplay) => setWorkflowDisplay(previous => previous.cableId === value.cableId
     && previous.jobId === value.jobId && previous.proposalId === value.proposalId && previous.proposalHash === value.proposalHash && previous.ready === value.ready
-    && previous.visible === value.visible && previous.routing === value.routing && previous.designLength === value.designLength
+    && previous.source === value.source && previous.visible === value.visible && previous.routing === value.routing && previous.designLength === value.designLength
     && previous.verifiedScope === value.verifiedScope && previous.verifiedRow === value.verifiedRow
     && previous.checking === value.checking && previous.message === value.message ? previous : value), []);
   const [cableWriteRefresh, setCableWriteRefresh] = useState(0);
@@ -250,6 +263,7 @@ function AdminPathFinderTab({ focus,projectId, loadedProjectId, token, isAdmin, 
   useEffect(() => { setWorkflowSelection(null); }, [projectId, accountId, token, data?.activeModel.modelVersionId, data?.activeModel.selectionRevision]);
   useEffect(() => { setWorkflowCalculationPreferences(null); }, [projectId, accountId, token, secondaryValue, data?.activeModel.modelVersionId, data?.activeModel.selectionRevision, pf.preparationViewerGeneration]);
   const changeMode = (next: 'routes' | 'path' | 'lookup') => {
+    if (next !== 'routes') setInspection(undefined);
     if (next === mode) return;
     clearView(); setLocalError(null); setMode(next);
   };
@@ -259,6 +273,7 @@ function AdminPathFinderTab({ focus,projectId, loadedProjectId, token, isAdmin, 
     if (!focus || handledFocus.current === focus || !controlsVisible || projectId !== loadedProjectId)
       return;
     if (focus.name) {
+      setInspection(undefined);
       changeMode('routes');
       handledFocus.current = focus;
       return;
@@ -293,67 +308,96 @@ function AdminPathFinderTab({ focus,projectId, loadedProjectId, token, isAdmin, 
     const location = data?.locations.find(value => value.id === match.locationId) ?? data?.locations.find(value => [value.name, ...value.aliases].some(alias => normalized(alias) === normalized(name)));
     fillLocation(location, name);
   };
+  const currentNetwork = network?.scope === networkScope ? network : undefined;
+  const job = data?.jobs?.find(job => job.status === 'running' || job.status === 'queued');
+  const review = selectedCableId && workflowReview?.cableId === selectedCableId ? workflowReview : null;
+  const result = !selectedCableId ? 'No selection' : review?.pending ? 'Check save'
+    : review?.applied ? 'Saved' : review?.canApply ? 'Reviewed' : review?.canReview ? 'Review required'
+    : workflowDisplay.cableId !== selectedCableId ? 'Unchecked' : workflowDisplay.checking ? 'Checking'
+    : workflowDisplay.ready ? 'Viewable' : 'Unverified';
+  const canAdjust = pf.viewerPhase === 'ready' && !pf.busy && !(mode === 'lookup' && lookupBusy)
+    && (displayOwner === 'proposal' || displayOwner === 'standalone' || displayOwner === 'lookup' || storedTransparencyAvailable);
+  const inspected = inspection?.scope === networkScope ? inspection : undefined;
   return <section ref={anchor} hidden={!controlsVisible && !detached} aria-label="Path Finder" data-testid="pathfinder-tab">
     <div className={styles.layout} style={{ height, ...(detached ? { gridTemplateColumns: 'minmax(0, 1fr)', gridTemplateRows: 'minmax(0, 1fr)' } : {}) }}>
       <ControlPanelPart order={1} hidden={!controlsVisible}>
       <div className={styles.controls} style={detached ? { overflowY: 'visible' } : undefined}>
+        <div className={workbench.header}>
         <div className={styles.actions} style={{ alignItems: 'center', justifyContent: 'space-between' }}>
           <h2 className={extra.heading}>Path Finder</h2>
           <ControlPanelOpenButton />
         </div>
-        <div role="status" aria-live="polite" data-testid="pathfinder-status" data-phase={pf.viewerPhase}>
-          {pf.loading || pf.viewerPhase === 'loading' ? <Spinner size="tiny" label={pf.viewerMessage} /> : <Body1>{pf.viewerMessage}</Body1>}
+        <TabList size="small" className={workbench.tabs} aria-label="Path Finder tools" selectedValue={mode} onTabSelect={(_, value) => changeMode(value.value as 'routes' | 'path' | 'lookup')}>
+          <Tab id={`${panelId}-routes-tab`} value="routes" aria-controls={`${panelId}-routes-panel`}>Network</Tab>
+          <Tab id={`${panelId}-path-tab`} value="path" aria-controls={`${panelId}-path-panel`}>Cable routing</Tab>
+          <Tab id={`${panelId}-lookup-tab`} value="lookup" aria-controls={`${panelId}-lookup-panel`}>Bundles</Tab>
+        </TabList>
+        <RoutingStatus model={pf.viewerPhase} network={currentNetwork?.storage}
+          ready={Boolean(currentNetwork?.ready && !calculationBlocker && pf.viewerPhase === 'ready' && !pf.loading)}
+          job={job?.status ?? (batchBusy || lookupBusy || networkCheckBusy || pf.busy ? 'Working' : 'Idle')} result={result} />
         </div>
-        {mode !== 'routes' || pf.viewerPhase !== 'ready' ? <div className={styles.actions}><Button disabled={pf.busy} onClick={refreshPathFinder}>Refresh Path Finder</Button><Button disabled={pf.busy} onClick={pf.reloadViewer}>Reload model</Button></div> : null}
         {pf.error || localError ? <Body1 role="alert" className={styles.error}>{localError ?? pf.error}</Body1> : null}
         {notice ? <Body1 role="status">{notice}</Body1> : null}
-        <div className={extra.warning} data-testid="pathfinder-readiness" style={{ display: mode === 'routes' ? 'none' : undefined }}>
-          {mode === 'lookup' ? <><Body1>Select a From or To location to show its connected cable routes together.</Body1><Caption1>This tool does not change cable endpoints, routes or lengths.</Caption1></> : <><Body1>{artifact ? `Model snapshot: ${artifact.objectCount.toLocaleString()} objects.` : 'Check project trays in Routes to prepare the routing network.'}</Body1><Caption1>Shared endpoints are saved for this model. Current automatic results can update unprotected cables; manual and execution protection retain the used route.</Caption1></>}
-        </div>
-        {mode === 'path' ? <Caption1>Connection gap: {data?.settings.connectionGap ?? 'Not set'} m; SECONDARY: {data?.settings.secondaryTrayLength ?? 'Not set'} m; connection reserve: {data?.settings.endConnectionLength ?? 'Not set'} m; increase: {data?.settings.additionalBendingPercent ?? 'Not set'}%. Change these in Project Details.</Caption1> : null}
+        {mode !== 'routes' && drillThroughWalls && <Body1 role="alert">Obstacle checks are off for this calculation. All registered obstacles will be ignored.</Body1>}
+        {mode !== 'routes' && (barrierAuthoring.pending || barrierAuthoring.dirty || secondaryChanged) && calculationBlocker && <Body1 role="alert">
+          {barrierAuthoring.pending ? 'Confirm the previous barrier change before calculating.'
+            : barrierAuthoring.dirty ? 'Unsaved barrier changes block calculation.' : 'Save or discard the SECONDARY distance change before calculating.'}
+        </Body1>}
         <div style={{ display: mode === 'routes' ? 'none' : 'block' }}>
-        <div className={styles.actions}>
-          <Button disabled={pf.viewerPhase !== 'ready'} onClick={clearView}>Clear</Button>
-          <Button disabled={pf.viewerPhase !== 'ready'} onClick={pf.zoom}>Zoom to path</Button>
-          <Button disabled={pf.viewerPhase !== 'ready'} onClick={restoreView}>Restore view</Button>
+        <div className={workbench.tools}>
+          <Button size="small" disabled={pf.viewerPhase !== 'ready'} onClick={clearView}>Clear selection</Button>
+          <Button size="small" disabled={pf.viewerPhase !== 'ready'} onClick={pf.zoom}>Fit route</Button>
+          <Button size="small" disabled={pf.viewerPhase !== 'ready'} onClick={restoreView}>Restore view</Button>
+          <Button size="small" disabled={!canAdjust} onClick={() => { setTransparency('100'); void pf.setPathTransparency(100); }}>Isolate</Button>
+          <FullscreenButton host={anchor} />
         </div>
-        {obstacleDisplay.message && (!obstacleDisplay.shown || displayOwner === 'obstacle') ? <Caption1 role="status">{obstacleDisplay.message}</Caption1> : null}
-        {obstacleDisplay.error && (!obstacleDisplay.shown || displayOwner === 'obstacle') ? <Caption1 role="alert">{obstacleDisplay.error}</Caption1> : null}
-        {displayOwner === 'obstacle' && obstacleDisplay.shown ? <Button disabled={obstacleDisplay.working || pf.busy} onClick={() => void obstacleDisplay.hide()}>Hide obstacle</Button> : null}
-        <div ref={barrierConfiguration} tabIndex={-1} role="region" aria-label="Routing barrier configuration">
-          <PathFinderBarriersPanel claimViewer={() => claimViewer('barrier')} projectId={projectId} loadedProjectId={loadedProjectId} token={token} isAdmin={isAdmin} pf={pf} onStateChange={barrierStateChanged} refreshKey={barrierReadKey} />
-        </div>
-        <Checkbox label="Drill through the walls" checked={drillThroughWalls} disabled={pf.busy || barrierAuthoring.pending || !currentBarrierRegistry}
-          onChange={(_, value) => setDrillDraft({ owner: barrierOwner, checked: value.checked === true })} />
-        <Caption1>For this calculation only, ignore all registered obstacles, including walls, partitions, floors, ceilings, pipes and tanks. Existing results keep their original setting.</Caption1>
-        {!barrierRouting ? <Caption1>Configure the registered barriers before calculating, or explicitly enable drilling for this calculation.</Caption1> : null}
-        <details><summary>Background model recalculation</summary><PathFinderCalculationGrantPanel
-          projectId={projectId} loadedProjectId={loadedProjectId} token={token} accountId={accountId ?? null} isAdmin={isAdmin}
-          active={active} contextKey={JSON.stringify([data?.activeModel.modelVersionId,data?.activeModel.selectionRevision,data?.activeModel.contentFingerprint])}
-          preferences={backgroundPreferences} onChanged={pf.refresh} onAuthorityLost={pf.refresh}
-        /></details>
-        </div>
-        <div style={{ display: mode === 'lookup' ? 'none' : 'block' }}>
-          <ModelLocationMatchPanel pf={{ ...pf, busy: pf.busy || networkCheckBusy }} accountId={accountId ?? null} active={mode !== 'lookup'} refreshRevision={barrierRefreshRevision}
-            onChanged={cableValuesChanged} onBusyChange={setLocationCheckBusy} calculationMatchRef={calculationMatch} />
-        </div>
-        <TabList aria-label="Path Finder tools" selectedValue={mode} onTabSelect={(_, value) => changeMode(value.value as 'routes' | 'path' | 'lookup')}>
-          <Tab id={`${panelId}-routes-tab`} value="routes" aria-controls={`${panelId}-routes-panel`}>Routes</Tab>
-          <Tab id={`${panelId}-path-tab`} value="path" aria-controls={`${panelId}-path-panel`}>Path</Tab>
-          <Tab id={`${panelId}-lookup-tab`} value="lookup" aria-controls={`${panelId}-lookup-panel`}>Bundles lookup</Tab>
-        </TabList>
+        <details><summary>Transparency &amp; viewer tools</summary>
         <div className={extra.panel} style={{ display: mode === 'routes' ? 'none' : 'flex' }}>
           <Field label="Background transparency to apply (%)"><Input aria-label="Background transparency to apply percent" disabled={pf.busy || mode === 'lookup' && lookupBusy} value={transparency} onChange={(_, value) => setTransparency(value.value)} /></Field>
           <div className={styles.actions}>
-            <Button disabled={pf.busy || mode === 'lookup' && lookupBusy || pf.viewerPhase !== 'ready' || displayOwner === 'none' || !Number.isInteger(transparencyValue) || transparencyValue < 0 || transparencyValue > 100} onClick={() => void pf.setPathTransparency(transparencyValue)}>Apply transparency</Button>
-            <Button disabled={pf.busy || mode === 'lookup' && lookupBusy || pf.viewerPhase !== 'ready' || displayOwner === 'none'} onClick={() => { setTransparency('0'); void pf.setPathTransparency(0); }}>Opaque background</Button>
+            <Button disabled={!canAdjust || !Number.isInteger(transparencyValue) || transparencyValue < 0 || transparencyValue > 100} onClick={() => void pf.setPathTransparency(transparencyValue)}>Apply transparency</Button>
+            <Button disabled={!canAdjust} onClick={() => { setTransparency('0'); void pf.setPathTransparency(0); }}>Opaque background</Button>
           </div>
         </div>
+          <Caption1 block>0% opaque · 100% transparent. Available for displayed computed paths and bundles. Section planes and measurement are unavailable in this viewer.</Caption1>
+        </details>
+        </div>
+        {mode === 'routes' && <FullscreenButton host={anchor} />}
+        <RoutingLegend />
+        {obstacleDisplay.message && (!obstacleDisplay.shown || displayOwner === 'obstacle') ? <Caption1 role="status">{obstacleDisplay.message}</Caption1> : null}
+        {obstacleDisplay.error && (!obstacleDisplay.shown || displayOwner === 'obstacle') ? <Caption1 role="alert">{obstacleDisplay.error}</Caption1> : null}
+        {displayOwner === 'obstacle' && obstacleDisplay.shown ? <Button disabled={obstacleDisplay.working || pf.busy} onClick={() => void obstacleDisplay.hide()}>Hide obstacle</Button> : null}
         <div id={`${panelId}-routes-panel`} role="tabpanel" aria-labelledby={`${panelId}-routes-tab`} className={extra.panel} style={{ display: mode === 'routes' ? 'flex' : 'none' }}>
-        <PathFinderRoutes focus={focus?.name?focus:undefined} pf={{ ...pf, busy: pf.busy || locationCheckBusy }} active={mode === 'routes'} onBusyChange={setNetworkCheckBusy} onNetworkReady={setBarrierRefreshKey}
+        {inspected && <Button onClick={() => changeMode('path')}>Back to cable routing</Button>}
+        <PathFinderRoutes onStatus={networkChanged} focus={inspected ?? (focus?.name?focus:undefined)} pf={{ ...pf, busy: pf.busy || locationCheckBusy }} active={mode === 'routes'} onBusyChange={setNetworkCheckBusy} onNetworkReady={setBarrierRefreshKey}
           calculationNetworkRef={calculationNetwork} />
         </div>
         <div id={`${panelId}-path-panel`} role="tabpanel" aria-labelledby={`${panelId}-path-tab`} className={extra.panel} style={{ display: mode === 'path' ? 'flex' : 'none' }}>
+        <PathFinderRecalculateAll projectId={projectId} accountId={accountId ?? null} token={token}
+          modelKey={JSON.stringify(data?.activeModel)} preferences={backgroundPreferences}
+          blocker={calculationBlocker ?? (!data?.artifacts.length ? 'Prepare the tray network in Network before recalculating all cables.' : null)}
+          disabled={pf.busy || locationCheckBusy || networkCheckBusy || !data?.artifacts.length}
+          issueList={<PathFinderRecalculationIssueList cables={data?.cables} onOpenCable={cable => cableWorkspace.current?.openProjectCable(cable) ?? false} />}
+          endpointState={data} refreshState={pf.refreshState} onChanged={cableValuesChanged} onReviewReady={showReviewQueue}>
+        <PathFinderCableWorkspace projectId={projectId} loadedProjectId={loadedProjectId} accountId={accountId ?? null} token={token} isAdmin={isAdmin}
+          viewEpoch={viewEpoch} onStoredTransparencyAvailable={setStoredTransparencyAvailable}
+          onInspectTray={name => { setInspection({name, scope:networkScope}); changeMode('routes'); }}
+          pf={pf} active={mode !== 'routes'} selectedCableId={selectedCableId} refreshKey={cableWriteRefresh} workspaceRef={cableWorkspace}
+          reviewRunId={reviewRun?.owner === reviewOwner ? reviewRun.jobId : null}
+          preferences={backgroundPreferences} readPreferences={backgroundPreferences ?? readPreferences} onConfigureCalculation={configureCalculation} onResultRefresh={workflowResultRefreshed}
+          calculationBlocker={calculationBlocker} getCalculationPreferences={getCableCalculationPreferences} onCalculationPreferences={setWorkflowCalculationPreferences}
+          display={workflowDisplay} review={popupReview} onCalculationStart={workflowCalculationStarted} onTogglePath={cableId => setWorkflowDisplayRequest(previous => ({ cableId, requestId: (previous?.requestId ?? 0) + 1,
+            action: workflowDisplay.cableId === cableId && workflowDisplay.visible ? 'hide' : 'show' }))}
+          onEndpointForegroundContexts={endpointForegroundChanged}
+          onSelect={row => { setSelectedCableId(row.cable.id); setWorkflowSelection(row);
+            setWorkflowCalculationPreferences(previous => previous?.cableId === row.cable.id ? previous : null); }} />
+        <PathFinderResults pf={pf} accountId={accountId} selectedCableId={selectedCableId} workflowSelection={workflowSelection} workflowRefreshRequest={workflowRefreshRequest} workflowCalculationPreferences={workflowCalculationPreferences} workflowConfigurationReady={workflowConfigurationReady} onCableValuesChanged={cableValuesChanged} active={mode !== 'routes'} displayOwned={mode !== 'routes' && displayOwner === 'proposal'} claimViewer={() => claimViewer('proposal', false)} options={preferences} backgroundOptions={backgroundPreferences} readPreferences={preferences ?? readPreferences} onBatchBusyChange={setBatchBusy}
+          calculationBlocker={calculationBlocker} onConfigureCalculation={validSecondary ? configureCalculation : undefined}
+          workflowDisplayRequest={workflowDisplayRequest} onWorkflowDisplayChange={workflowDisplayChanged} onWorkflowReviewChange={workflowReviewChanged}
+          endpointForegroundContexts={endpointForegroundContexts}
+          onCalculationCommitted={calculationCommitted} />
+        <h3 className={workbench.group}>Calculation settings</h3>
+        {mode === 'path' ? <Caption1>Connection gap: {data?.settings.connectionGap ?? 'Not set'} m; SECONDARY: {data?.settings.secondaryTrayLength ?? 'Not set'} m; connection reserve: {data?.settings.endConnectionLength ?? 'Not set'} m; increase: {data?.settings.additionalBendingPercent ?? 'Not set'}%. Change these in Project Details.</Caption1> : null}
         <Field label="SECONDARY trigger distance (m)" hint="Approaches longer than this distance use the SECONDARY length from Project Details.">
           <Input aria-label="SECONDARY trigger distance in metres" value={secondaryDistance} disabled={savingSecondary || pf.busy}
             onBlur={() => { if (!secondaryChanged) setSecondaryDraft(null); }} onChange={(_, { value }) => {
@@ -371,11 +415,7 @@ function AdminPathFinderTab({ focus,projectId, loadedProjectId, token, isAdmin, 
         {!validSecondaryInput ? <Body1 role="alert">Enter a SECONDARY trigger distance from 0 to 1,000,000 metres.</Body1> : null}
         {secondaryError ? <Body1 role="alert">{secondaryError}</Body1> : null}
         <label><input type="checkbox" checked={preferVertical} onChange={event => { clearView(); setPreferVertical(event.target.checked); }} />Prefer vertical approach</label>
-        <PathFinderRecalculateAll projectId={projectId} accountId={accountId ?? null} token={token}
-          modelKey={JSON.stringify(data?.activeModel)} preferences={backgroundPreferences}
-          blocker={calculationBlocker ?? (!data?.artifacts.length ? 'Prepare the tray network in Routes before recalculating all cables.' : null)}
-          disabled={pf.busy || locationCheckBusy || networkCheckBusy || !data?.artifacts.length}
-          endpointState={data} refreshState={pf.refreshState} onChanged={cableValuesChanged} onReviewReady={showReviewQueue}>
+        <h3 className={workbench.group}>Background calculation</h3>
         {/* Keep command recovery active across viewer tool changes; its busy state stays local. */}
         <PathFinderRecalculationPanel projectId={projectId} loadedProjectId={loadedProjectId} accountId={accountId ?? null} token={token} isAdmin={isAdmin}
           active={active} contextKey={JSON.stringify([data?.activeModel.modelVersionId, data?.activeModel.selectionRevision, data?.activeModel.contentFingerprint])}
@@ -383,16 +423,44 @@ function AdminPathFinderTab({ focus,projectId, loadedProjectId, token, isAdmin, 
           prepareEnable={validSecondary && !barrierAuthoring.dirty && !barrierAuthoring.pending ? prepareAutomaticCalculation : undefined}
           preparationAvailable={mode !== 'lookup' && pf.viewerPhase === 'ready' && !pf.busy && !networkCheckBusy && !locationCheckBusy}
           onChanged={cableValuesChanged} onAuthorityLost={cableValuesChanged} onReviewReady={showReviewQueue} />
-        <PathFinderCableWorkspace projectId={projectId} loadedProjectId={loadedProjectId} accountId={accountId ?? null} token={token} isAdmin={isAdmin}
-          pf={pf} active={mode !== 'routes'} selectedCableId={selectedCableId} refreshKey={cableWriteRefresh} workspaceRef={cableWorkspace}
-          reviewRunId={reviewRun?.owner === reviewOwner ? reviewRun.jobId : null}
-          preferences={backgroundPreferences} readPreferences={backgroundPreferences ?? readPreferences} onConfigureCalculation={configureCalculation} onResultRefresh={workflowResultRefreshed}
-          calculationBlocker={calculationBlocker} getCalculationPreferences={getCableCalculationPreferences} onCalculationPreferences={setWorkflowCalculationPreferences}
-          display={workflowDisplay} review={popupReview} onCalculationStart={workflowCalculationStarted} onTogglePath={cableId => setWorkflowDisplayRequest(previous => ({ cableId, requestId: (previous?.requestId ?? 0) + 1,
-            action: workflowDisplay.cableId === cableId && workflowDisplay.visible ? 'hide' : 'show' }))}
-          onEndpointForegroundContexts={endpointForegroundChanged}
-          onSelect={row => { setSelectedCableId(row.cable.id); setWorkflowSelection(row);
-            setWorkflowCalculationPreferences(previous => previous?.cableId === row.cable.id ? previous : null); }} />
+        <details><summary>Background model recalculation</summary><PathFinderCalculationGrantPanel
+          projectId={projectId} loadedProjectId={loadedProjectId} token={token} accountId={accountId ?? null} isAdmin={isAdmin}
+          active={active} contextKey={JSON.stringify([data?.activeModel.modelVersionId,data?.activeModel.selectionRevision,data?.activeModel.contentFingerprint])}
+          preferences={backgroundPreferences} onChanged={pf.refresh} onAuthorityLost={pf.refresh}
+        /></details>
+        </PathFinderRecalculateAll>
+        </div>
+        <div id={`${panelId}-lookup-panel`} role="tabpanel" aria-labelledby={`${panelId}-lookup-tab`} className={extra.panel} style={{ display: mode === 'lookup' ? 'flex' : 'none' }}>
+          {mode === 'lookup' && token && <PathFinderBundles
+            key={JSON.stringify([projectId, token, data?.activeModel, artifact?.id, pf.preparationViewerGeneration])}
+            pf={pf} token={token} displayOwned={displayOwner === 'lookup'} claimViewer={() => claimViewer('lookup')}
+            onOpenCable={cable => cableWorkspace.current?.openProjectCable(cable) ?? false}
+            onClear={clearView} onBusyChange={setLookupBusy} />}
+        </div>
+        <div style={{ display: mode === 'routes' ? 'none' : 'block' }}>
+        <h3 className={workbench.group}>Barriers</h3>
+        <div ref={barrierConfiguration} style={{scrollMarginTop:"11rem"}} tabIndex={-1} role="region" aria-label="Routing barrier configuration">
+          <PathFinderBarriersPanel claimViewer={() => claimViewer('barrier')} projectId={projectId} loadedProjectId={loadedProjectId} token={token} isAdmin={isAdmin} pf={pf} onStateChange={barrierStateChanged} refreshKey={barrierReadKey} />
+        </div>
+        <Checkbox label="Drill through the walls" checked={drillThroughWalls} disabled={pf.busy || barrierAuthoring.pending || !currentBarrierRegistry}
+          onChange={(_, value) => setDrillDraft({ owner: barrierOwner, checked: value.checked === true })} />
+        <Caption1>For this calculation only, ignore all registered obstacles, including walls, partitions, floors, ceilings, pipes and tanks. Existing results keep their original setting.</Caption1>
+        {!barrierRouting ? <Caption1>Configure the registered barriers before calculating, or explicitly enable drilling for this calculation.</Caption1> : null}
+        </div>
+        <div style={{ display: mode === 'lookup' ? 'none' : 'block' }}>
+        <h3 className={workbench.group}>Location matching</h3>
+          <ModelLocationMatchPanel pf={{ ...pf, busy: pf.busy || networkCheckBusy }} accountId={accountId ?? null} active={mode !== 'lookup'} refreshRevision={barrierRefreshRevision}
+            onChanged={cableValuesChanged} onBusyChange={setLocationCheckBusy} calculationMatchRef={calculationMatch} />
+        </div>
+        <h3 className={workbench.group}>Diagnostics</h3>
+        <div role="status" aria-live="polite" data-testid="pathfinder-status" data-phase={pf.viewerPhase}>
+          {pf.loading || pf.viewerPhase === 'loading' ? <Spinner size="tiny" label={pf.viewerMessage} /> : <Body1>{pf.viewerMessage}</Body1>}
+        </div>
+        {mode !== 'routes' || pf.viewerPhase !== 'ready' ? <div className={styles.actions}><Button disabled={pf.busy} onClick={refreshPathFinder}>Refresh Path Finder</Button><Button disabled={pf.busy} onClick={pf.reloadViewer}>Reload model</Button></div> : null}
+        <div className={extra.warning} data-testid="pathfinder-readiness" style={{ display: mode === 'routes' ? 'none' : undefined }}>
+          {mode === 'lookup' ? <><Body1>Select a From or To location to show its connected cable routes together.</Body1><Caption1>This tool does not change cable endpoints, routes or lengths.</Caption1></> : <><Body1>{artifact ? `Model snapshot: ${artifact.objectCount.toLocaleString()} objects.` : 'Check project trays in Network to prepare the routing network.'}</Body1><Caption1>Shared endpoints are saved for this model. Current automatic results can update unprotected cables; manual and execution protection retain the used route.</Caption1></>}
+        </div>
+        <div className={extra.panel} hidden={mode !== 'path'} style={{display:mode === 'path' ? 'flex' : 'none'}}>
         <details><summary>Advanced standalone path</summary><PathFinderPreview {...cablePurposes} pf={pf} active={mode === 'path'} displayOwned={mode === 'path' && displayOwner === 'standalone'} claimViewer={() => claimViewer('standalone')} options={preferences} onInputChange={clearView} onEndpointNamesChange={() => {}} /></details>
         <details><summary>Advanced project cables and shared locations</summary>
         <Field label="Search cables"><Input aria-label="Search Path Finder cables" value={search} onChange={(_, value) => setSearch(value.value)} /></Field>
@@ -438,20 +506,6 @@ function AdminPathFinderTab({ focus,projectId, loadedProjectId, token, isAdmin, 
           />
         </div>
         </details>
-        <PathFinderResults pf={pf} accountId={accountId} selectedCableId={selectedCableId} workflowSelection={workflowSelection} workflowRefreshRequest={workflowRefreshRequest} workflowCalculationPreferences={workflowCalculationPreferences} workflowConfigurationReady={workflowConfigurationReady} onCableValuesChanged={cableValuesChanged} active={mode !== 'routes'} displayOwned={mode !== 'routes' && displayOwner === 'proposal'} claimViewer={() => claimViewer('proposal', false)} options={preferences} backgroundOptions={backgroundPreferences} readPreferences={preferences ?? readPreferences} onBatchBusyChange={setBatchBusy}
-          calculationBlocker={calculationBlocker} onConfigureCalculation={validSecondary ? configureCalculation : undefined}
-          workflowDisplayRequest={workflowDisplayRequest} onWorkflowDisplayChange={workflowDisplayChanged} onWorkflowReviewChange={workflowReviewChanged}
-          endpointForegroundContexts={endpointForegroundContexts}
-          onCalculationCommitted={calculationCommitted} />
-        <PathFinderRecalculationIssueList cables={data?.cables} onOpenCable={cable => cableWorkspace.current?.openProjectCable(cable) ?? false} />
-        </PathFinderRecalculateAll>
-        </div>
-        <div id={`${panelId}-lookup-panel`} role="tabpanel" aria-labelledby={`${panelId}-lookup-tab`} className={extra.panel} style={{ display: mode === 'lookup' ? 'flex' : 'none' }}>
-          {mode === 'lookup' && token && <PathFinderBundles
-            key={JSON.stringify([projectId, token, data?.activeModel, artifact?.id, pf.preparationViewerGeneration])}
-            pf={pf} token={token} displayOwned={displayOwner === 'lookup'} claimViewer={() => claimViewer('lookup')}
-            onOpenCable={cable => cableWorkspace.current?.openProjectCable(cable) ?? false}
-            onClear={clearView} onBusyChange={setLookupBusy} />}
         </div>
       </div>
       </ControlPanelPart>

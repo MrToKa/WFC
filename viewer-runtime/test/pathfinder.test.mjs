@@ -476,12 +476,16 @@ test('preparation subtree pagination bounds actual UTF8 records without silent t
 test('exact ordered path is rendered without fitting; filled Ghost and all original fades restore', () => {
   const f = fixture(), coordinates = modelCoordinates(f.model), points = [[4, 5, 6], [5, 7, 9], [8, 9, 10]].map(point => coordinates.toCanonical(point));
   f.controller.showPath({ points, objectIds: [2] });
-  assert.equal(f.meshes.length, 1); assert.equal(f.meshes[0].material.color, 0xffe600); assert.equal(f.meshes[0].isMesh, true); assert.equal(f.meshes[0].material.depthTest, false);
+  assert.equal(f.meshes.length, 3); assert.equal(f.meshes[0].material.color, 0xffe600); assert.equal(f.meshes[0].isMesh, true); assert.equal(f.meshes[0].material.depthTest, false);
   const positions = f.meshes[0].geometry.position.array, centre = index => Array.from(positions.slice(index * 3, index * 3 + 3)).map(value => Math.round(value * 1e6) / 1e6);
   assert.deepEqual([centre(16), centre(17), centre(34), centre(35)], [[0, 0, 0], [1, 2, 3], [1, 2, 3], [4, 4, 4]]);
   assert.ok(f.meshes[0].geometry.index.array instanceof Uint16Array); assert.equal(f.meshes[0].geometry.index.array.length, 192);
   assert.deepEqual(f.viewer.isolated, [2]); assert.equal(f.viewer.impl.showGhosting, true); assert.equal(f.viewer.impl.fadeMaterial.opacity, 0.025);
-  const resource = f.meshes[0]; f.controller.clear(); assert.equal(f.meshes.length, 0);
+  const endpoints = f.meshes.slice(1);
+  assert.deepEqual(endpoints.map(mesh => mesh.material.color), [0x279653, 0x2371ce]);
+  assert.deepEqual(endpoints.map(({ position: { x, y, z } }) => [x, y, z].map(Math.round)), [[4, 5, 6], [8, 9, 10]]);
+  const resource = f.meshes[0]; f.controller.clear();
+  assert.ok(endpoints.every(mesh => mesh.material.disposed && mesh.geometry.disposed)); assert.equal(f.meshes.length, 0);
   assert.equal(resource.geometry.disposed, true); assert.equal(resource.material.disposed, true);
   assert.equal(f.viewer.impl.fadeMaterial.opacity, 0.15); assert.equal(f.viewer.impl.fadeMaterial.variants[0].opacity, 0.3); assert.equal(f.viewer.impl.showGhosting, false); f.controller.dispose();
 });
@@ -520,7 +524,7 @@ test('computed path and tray focus replace each other without retaining overlays
   f.controller.showPath({ points, objectIds: [2] }); const oldOverlay = f.meshes[0];
   f.controller.showTray([3]); assert.equal(f.meshes.length, 0); assert.equal(oldOverlay.geometry.disposed, true); assert.equal(oldOverlay.material.disposed, true);
   assert.deepEqual(f.viewer.isolated, [3]); assert.equal(f.viewer.impl.fadeMaterial.opacity, 0.025);
-  f.controller.showPath({ points, objectIds: [2] }); assert.equal(f.meshes.length, 1); assert.deepEqual(f.viewer.isolated, [2]);
+  f.controller.showPath({ points, objectIds: [2] }); assert.equal(f.meshes.length, 3); assert.deepEqual(f.viewer.isolated, [2]);
   f.controller.clear(); assert.equal(f.meshes.length, 0); assert.equal(visibility.defaultVisible, true); assert.deepEqual(visibility.states, [[3, false]]);
   assert.equal(f.viewer.impl.fadeMaterial.opacity, 0.15); f.controller.dispose();
 });
@@ -582,7 +586,7 @@ test('a computed path without SDK object IDs ghosts the full context and restore
   const f = fixture(), coordinates = modelCoordinates(f.model), manager = f.model.visibilityManager;
   const prior = structuredClone({ defaultVisible: manager.defaultVisible, states: manager.states });
   f.controller.showPath({ points: [[4, 5, 6], [8, 9, 10]].map(point => coordinates.toCanonical(point)), objectIds: [] });
-  assert.equal(manager.defaultVisible, false); assert.equal(f.viewer.impl.showGhosting, true); assert.equal(f.viewer.impl.fadeMaterial.opacity, 0.025); assert.equal(f.meshes.length, 1);
+  assert.equal(manager.defaultVisible, false); assert.equal(f.viewer.impl.showGhosting, true); assert.equal(f.viewer.impl.fadeMaterial.opacity, 0.025); assert.equal(f.meshes.length, 3);
   f.controller.clear(); assert.deepEqual({ defaultVisible: manager.defaultVisible, states: manager.states }, prior); assert.equal(f.viewer.impl.showGhosting, false); assert.equal(f.viewer.impl.fadeMaterial.opacity, 0.15); f.controller.dispose();
 });
 
@@ -777,7 +781,7 @@ test('successive tray and endpoint parent unions retain every descendant colour 
       assert.equal(shown, original); assert.equal(shown.opacity, 0.6); assert.equal(shown.transparent, true);
     }
   }
-  assert.equal(f.meshes.length, 1); assert.equal(f.meshes[0].material.color, 0xffe600);
+  assert.equal(f.meshes.length, 3); assert.equal(f.meshes[0].material.color, 0xffe600);
   f.controller.clear();
   for (let id = 0; id < originalByFragment.length; id++) assert.equal(f.fragmentMaterials.get(id), originalByFragment[id]);
   assert.deepEqual(materials.map(item => item.color), colours);
@@ -839,7 +843,7 @@ test('twenty cable switches replace tray and endpoint foreground without accumul
   const pathA = { points: [[1, 2, 3], [4, 5, 6], [7, 9, 8]], objectIds: [20, 21, 30] };
   const pathB = { points: [[15, 14, 13], [12, 10, 11], [9, 8, 7]], objectIds: [22, 23, 31] };
   const assertDrawnPoints = points => {
-    assert.equal(f.meshes.length, 1);
+    assert.equal(f.meshes.length, 3);
     const mesh = f.meshes[0], positions = mesh.geometry.position.array;
     // Every cylinder stores its two axis centres after its sixteen ring vertices.
     for (let segment = 0; segment < points.length - 1; segment++) {

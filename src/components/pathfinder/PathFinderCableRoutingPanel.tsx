@@ -1,3 +1,6 @@
+import { RouteSegments } from './RouteSegments';
+import { LocationSavePreview } from './LocationSavePreview';
+import type { PathFinderCable } from '@/api/pathfinder';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useFloatingCablePanel, type FloatingCableWindowRequest } from '@/hooks/useFloatingCablePanel';
@@ -28,6 +31,9 @@ export type PathFinderCalculationDiagnostics = {
 export type StoredEndpointContexts = Partial<Pick<PathFinderEndpointForegroundContexts, 'from' | 'to'>>;
 export type PathFinderCableRoutingPanelProps = {
   access: Omit<CableEndpointPairSelectionAccess, 'cableId'>;
+  projectCables?:readonly PathFinderCable[];
+  onInspectTray?:(name:string)=>void;
+  onChooseProposal?:(value:boolean)=>void;
   requestedPopup?: FloatingCableWindowRequest | null;
   cable: CableWorkflowRow | null; open: boolean; onClose: () => void; anchor?: HTMLElement | null;
   locationLoadError?: string | null;
@@ -87,7 +93,7 @@ function LoadingLocationPanel({ name, error, onClose, floating }: {
     </div>
   }</CablePopupSurface>);
 }
-function OwnedCableRoutingPanel({ access, cable, open, onClose, anchor, onCalculate, onTogglePath, onShowLocation, onShowLocationPoint, onHideLocation, pathVisible = false,
+function OwnedCableRoutingPanel({ access, cable, projectCables, onInspectTray, onChooseProposal, open, onClose, anchor, onCalculate, onTogglePath, onShowLocation, onShowLocationPoint, onHideLocation, pathVisible = false,
   pathReady = false, pathSource = null, endpointRefreshKey = 0, actionsBusy = false, calculatedRouting, calculatedDesignLength, review, calculationPending = false, calculationBlockedReason = null,
   onConfigureCalculation, drillThroughWalls = false, onDrillThroughWallsChange, preferVerticalApproach, onPreferVerticalApproachChange,
   submittedDrillThroughWalls, calculationFeedback, calculationDiagnostics,
@@ -190,6 +196,7 @@ function OwnedCableRoutingPanel({ access, cable, open, onClose, anchor, onCalcul
   }, [foregroundKey, onEndpointForegroundContexts]);
   const currentReview = review?.cableId === cable.cable.id ? review : null;
   const savedExactPending = pathSource === 'saved-exact' && Boolean(pending || legacyRecovery || currentReview?.pending);
+  const protectedRoute = Boolean(cable.protection?.manual || cable.protection?.execution || cable.savedManualRoute);
   const reviewBlocked = busy || Boolean(pending) || unsaved || calculationPending || refreshing || Boolean(refreshError)
     || endpointReadUnavailable || Boolean(currentReview?.pending) || pathSource === 'saved-exact';
   const oldBarrierProof = cable.calculation.reasonCodes.includes('BARRIER_WRITE_PROOF_REQUIRED');
@@ -216,6 +223,9 @@ function OwnedCableRoutingPanel({ access, cable, open, onClose, anchor, onCalcul
     diagnostics, review: currentReview, useSaved: usingSavedExactPath || storedRouteSelected,
     saved: cable.savedRoute ?? (hasVerifiedSavedCableRoute(cable) ? cable.calculation : null) });
   const storedRouting = cable.cable.routing?.trim() ? cable.cable.routing : null;
+  const routeSource=storedRouteSelected||usingSavedExactPath||!hasCalculatedRouting||pairSaved&&calculatedRouting===storedRouting?'Saved route':'Calculated proposal';
+  const inspectTray=active&&!busy&&!unsaved&&!pending&&!legacyRecovery&&!calculationPending&&!refreshing&&!refreshError&&!currentReview?.pending&&!currentReview?.busy&&!storedRouteWorking ? onInspectTray:undefined;
+  const targets=([from,to]).flatMap(state=>state.draft&&state.context?.logicalName?[{name:state.context.logicalName,id:state.context.location?.id}]:[]);
   const showingStoredRouting = (storedRouteSelected||!hasCalculatedRouting) && storedRouting !== null;
   const showingManualRouting = showingStoredRouting && cable.savedManualRoute === true;
   const manualRoutingDescriptionId = `${title}-manual-routing`;
@@ -286,7 +296,7 @@ function OwnedCableRoutingPanel({ access, cable, open, onClose, anchor, onCalcul
       {!name?.trim() ? <a href={`/projects/${access.projectId}/cables/${cable.cable.id}`}>Set the {side} location name in Cable list</a> : null}
       <textarea aria-label={`${side} assigned model object`} className={styles.value} readOnly value={value} rows={3} />
       {entryConfirmation ? <MessageBar intent="success" layout="multiline" politeness="polite"><MessageBarBody>{entryConfirmation}</MessageBarBody></MessageBar>
-        : <Caption1>{lastRead ? 'Last read location — refresh From/To before using it.' : selectedDraft ? 'Selected — not saved.' : automatic ? 'Automatically matched — confirm with Save.'
+        : <Caption1>{lastRead ? 'Last read location — refresh From/To before using it.' : selectedDraft ? 'Selected — not saved.' : automatic ? 'Automatically matched — confirm to save.'
           : displayContext?.head ? 'Saved shared location.' : 'Choose one object in the Model Browser.'}</Caption1>}
       <div className={styles.actions}>
         <Button disabled={busy || locationWorking || Boolean(pending) || !name?.trim() || !state.canSelect}
@@ -354,9 +364,22 @@ function OwnedCableRoutingPanel({ access, cable, open, onClose, anchor, onCalcul
         {assignment.error ? <p role="alert" className={styles.note}>{assignment.error}</p> : null}
         {assignment.notice ? <p role="status" className={styles.note}>{assignment.notice}</p> : null}
       </> : <>
+      <div style={{background:tokens.colorNeutralBackground3,padding:10,borderRadius:6}}>
+        <strong style={{overflowWrap:'anywhere'}}>
+          <span style={{borderInlineStart:'4px solid #279653',paddingInlineStart:6}}>From {cable.cable.fromLocation||'not assigned'}</span>
+          {' → '}<span style={{borderInlineStart:'4px solid #2371ce',paddingInlineStart:6}}>To {cable.cable.toLocation||'not assigned'}</span>
+        </strong>
+        <div>{cable.protection?.execution?'Execution protection active':cable.protection?.manual||cable.savedManualRoute?'Manual protection active':cable.protection?'No routing protection':'Protection status unavailable'}</div>
+        {protectedRoute&&<Caption1>Automatic calculations can be inspected. The protected route is retained.</Caption1>}
+        {unsaved&&<div>Confirm From and To before calculating.</div>}
+      </div>
       {endpoint('from', from, styles)}{endpoint('to', to, styles)}
       <section className={styles.field} aria-label="Cable routing actions">
         <h4 className={styles.heading}>{routingHeading}</h4>
+        {onChooseProposal&&<div className={styles.actions} role="group" aria-label="Route source">
+          <Button size="small" disabled={busy||unsaved||calculationPending} aria-pressed={storedRouteSelected} onClick={()=>onChooseProposal(false)}>Saved route</Button>
+          <Button size="small" disabled={busy||unsaved||calculationPending} aria-pressed={!storedRouteSelected} onClick={()=>onChooseProposal(true)}>Calculated proposal</Button>
+        </div>}
         {cable.savedRouteModelChanged ? <p role="status" className={styles.note}>{SAVED_ROUTE_MODEL_CHANGED_NOTICE}</p> : null}
         <textarea
           aria-label="Cable routing"
@@ -380,6 +403,8 @@ function OwnedCableRoutingPanel({ access, cable, open, onClose, anchor, onCalcul
         </> : calculatedDesignLength !== undefined ? <p className={styles.note}>{usingSavedExactPath ? 'Cable list' : 'Calculated'} design length: {calculatedDesignLength ?? 'Not available'} m</p> : null}
         {storedRouteSelected&&hasCalculatedRouting?<section aria-label="Automatic routing result"><h4>Automatically calculated routing</h4><textarea aria-label="Automatically calculated routing" className={styles.value} readOnly value={calculatedRouting} rows={3}/><p className={styles.note}>Automatically calculated design length: {calculatedDesignLength??'Not available'} m. Show displays the saved Cable list route above.</p></section>:null}
         {usingSavedExactPath ? <Caption1>Saved route. Show displays its saved path without recalculating.</Caption1> : null}
+        {storedRouting&&<RouteSegments route={storedRouting} source="Saved route" onShowTray={inspectTray}/>}
+        {hasCalculatedRouting&&calculatedRouting!==storedRouting&&<RouteSegments route={calculatedRouting} source="Calculated proposal" onShowTray={inspectTray}/>}
         <PathFinderObstacleList execution={obstacleReport.execution} loading={obstacleReport.loading} error={obstacleReport.error} onRetry={obstacleReport.retry} />
         {onPreferVerticalApproachChange ? <>
           <Checkbox label="Prefer vertical approach" checked={preferVerticalApproach}
@@ -411,12 +436,16 @@ function OwnedCableRoutingPanel({ access, cable, open, onClose, anchor, onCalcul
           {cable.calculation.reasonCodes.length ? <p className={styles.note}>{preparationUpdated ? 'Recorded refusal and update codes' : 'Reason codes'}: {cable.calculation.reasonCodes.join(', ')}.</p> : null}
           {cable.calculation.errorCode ? <p className={styles.note}>{preparationUpdated ? 'Previous calculation error code' : 'Error code'}: {cable.calculation.errorCode}.</p> : null}
         </details> : null}
+        {unsaved&&<LocationSavePreview cables={projectCables} cableId={cable.cable.id} targets={targets}
+          calculate={Boolean(access.calculation)} automatic={Boolean(access.automaticPairPolicy||access.initialFill)}/>}
+        {drillThroughWalls&&<p role="alert">All registered obstacle types will be ignored for this cable’s next calculation.</p>}
+        {pathReady&&<Caption1>3D source · {routeSource}</Caption1>}
         <div className={styles.actions}>
+          <Button appearance="primary" disabled={busy || Boolean(pending) || !assignment.canSave} onClick={() => void assignment.save('Confirm cable From/To model assignments.')}>Save locations</Button>
           <Button disabled={busy || Boolean(pending) || Boolean(legacyRecovery) || Boolean(currentReview?.pending) || unsaved || endpointReadUnavailable || calculationPending || !onCalculate} onClick={() => void onCalculate?.()}>Calculate routing</Button>
           <Button disabled={busy || storedRouteWorking || !onTogglePath || !pathVisible && (!pathReady || refreshing
             || (storedRouteSelected ? readingStoredEndpoints : Boolean(refreshError) || unsaved || calculationPending || endpointReadUnavailable || savedExactPending))}
-          aria-pressed={pathVisible} onClick={togglePath}>{storedRouteWorking?'Showing saved route…':pathVisible ? 'Hide' : 'Show'}</Button>
-          <Button appearance="primary" disabled={busy || Boolean(pending) || !assignment.canSave} onClick={() => void assignment.save('Confirm cable From/To model assignments.')}>Save</Button>
+          aria-pressed={pathVisible} onClick={togglePath}>{storedRouteWorking?'Showing saved route…':pathVisible ? 'Hide route' : 'Show route'}</Button>
         </div>
         {calculationBlockedReason ? <p role="status" className={styles.note}>{calculationBlockedReason}</p> : null}
         {calculationBlockedReason && onConfigureCalculation ? <Button disabled={busy} onClick={onConfigureCalculation}>Configure routing</Button> : null}
@@ -478,8 +507,8 @@ function OwnedCableRoutingPanel({ access, cable, open, onClose, anchor, onCalcul
         {currentReview?.reviewed ? <p role="status" className={styles.note}>Review confirmed for this exact proposal. Apply updates routing and design length together.</p> : null}
         {currentReview?.applied ? <p role="status" className={styles.note}>The matching Apply receipt is confirmed. Cable list values have been updated.</p> : null}
         {!pairSaved && !automaticWriting ? <div className={styles.actions}>
-          <Button disabled={reviewBlocked || !currentReview?.canReview || currentReview.busy} onClick={() => currentReview?.review()}>Review proposed routing</Button>
-          <Button appearance="primary" disabled={reviewBlocked || !currentReview?.canApply || currentReview.busy} onClick={() => currentReview?.apply()}>Apply reviewed routing</Button>
+          <Button disabled={reviewBlocked || !currentReview?.canReview || currentReview.busy} onClick={() => currentReview?.review()}>Review routing</Button>
+          <Button appearance="primary" disabled={protectedRoute || reviewBlocked || !currentReview?.canApply || currentReview.busy} onClick={() => currentReview?.apply()}>Apply reviewed routing</Button>
         </div> : null}
         {currentReview?.pending ? <section aria-label="Pending cable routing Apply">
           <p className={styles.note}>The original Apply command is retained. Check its outcome before approving another result.</p>

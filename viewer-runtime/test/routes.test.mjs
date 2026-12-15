@@ -173,7 +173,9 @@ test('saved -WG-7308 preview displays its endpoints and written order in an offs
   assert.equal(result.drawableCount, 4);
   assert.deepEqual(result.diagnostics.groupClips.map(group => group.token), Object.keys(trayPaths));
   assert.ok(f.facts.meshes.length > 0);
-  assert.ok(f.facts.meshes.every(mesh => mesh.material.options.color === 0xffe600));
+  assert.equal(f.facts.meshes[0].material.options.color, 0x279653);
+  assert.ok(f.facts.meshes.slice(1, -1).every(mesh => mesh.material.options.color === 0xffe600));
+  assert.equal(f.facts.meshes.at(-1).material.options.color, 0x2371ce);
 
   const toDisplay = point => point.map((value, axis) => value / unitScale - offset[axis]);
   const points = fitted.points;

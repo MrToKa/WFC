@@ -16,6 +16,7 @@ type Props = Credentials & {
   refreshState: () => Promise<PathFinderState | null>; onChanged: () => void;
   onReviewReady?: (jobId: string) => void;
   children?: ReactNode;
+  issueList?: ReactNode;
 };
 type FilteredSelection = { query: Omit<CableWorkflowQuery, 'cursor'>; contextSha256: string };
 type IssueSelection = { kind: 'calculation' | 'saving'; reason: string; trigger: HTMLButtonElement };
@@ -172,7 +173,7 @@ function pendingRequest(value: string | null, projectId: string): BulkRequest | 
   } catch { return 'legacy'; }
 }
 
-function BackgroundPass({ projectId, accountId, token, preferences, disabled, blocker, endpointState, refreshState, onChanged, onReviewReady, children }: Props) {
+function BackgroundPass({ projectId, accountId, token, preferences, disabled, blocker, endpointState, refreshState, onChanged, onReviewReady, children, issueList }: Props) {
   const storageKey = `wfc.recalculate-all:${projectId}:${accountId}`;
   const [stored] = useState(() => {
     try { return localStorage.getItem(storageKey); } catch { return null; }
@@ -472,15 +473,17 @@ function BackgroundPass({ projectId, accountId, token, preferences, disabled, bl
     </div>
     {error || pending && !submitting ? <Caption1 block role="alert">{error ?? (pending === 'legacy' ? legacyMessage : unknownMessage)}</Caption1> : null}
   </>;
-  return <><section aria-label="Recalculate all cables">
+  return <FilteredRecalculation.Provider value={{ disabled: startDisabled, start, progress: displayFiltered ? progress : null, issue, closeIssue }}>
+    {children}
+  <section aria-label="Recalculate all cables">
     <Button appearance="primary" disabled={startDisabled} onClick={() => void start()}>Recalculate all the cables</Button>
     <Caption1 block>Recalculates the complete cable list in the background. You can continue working with the open cable.</Caption1>
     <Caption1 block>Each run recalculates every eligible cable, including previously saved routes. Routing and Design length update together automatically for unprotected cables. Protected routes remain unchanged; automatic results are retained separately. Cables with missing locations or unsupported purposes are skipped; MV is excluded.</Caption1>
     {blocker ? <Caption1 block>{blocker}</Caption1> : null}
     {!displayFiltered ? progress : null}
-  </section><FilteredRecalculation.Provider value={{ disabled: startDisabled, start, progress: displayFiltered ? progress : null, issue, closeIssue }}>
-    {children}
-  </FilteredRecalculation.Provider></>;
+  </section>
+  {issueList}
+  </FilteredRecalculation.Provider>;
 }
 
 const issuePageSize = 50;
@@ -525,7 +528,7 @@ function IssueList({ cables, issue, onOpenCable, onClose }: IssueListProps & { i
   const first = currentPage * issuePageSize;
   const end = Math.min(first + issuePageSize, orderedIds.length);
   return <section className={styles.root} aria-labelledby={headingId}>
-    <h3 className={styles.heading} id={headingId} ref={heading} tabIndex={-1}>Cables by recalculation result</h3>
+    <h3 className={styles.heading} id={headingId} ref={heading} style={{scrollMarginTop:"11rem"}} tabIndex={-1}>Cables by recalculation result</h3>
     <div>{selection.reason}</div>
     <div className={styles.controls}>
       <Caption1 role="status">{orderedIds.length === 0 ? 'No cables remain in this group.'

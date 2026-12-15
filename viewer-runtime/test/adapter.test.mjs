@@ -791,7 +791,7 @@ test('computed route keeps its manual trays visible, filters streamed CAD and re
   class Disposable { dispose() {} }
   class Geometry extends Disposable { setAttribute() {} setIndex() {} setIndices() {} }
   class Mesh { constructor(geometry, material) { Object.assign(this, { geometry, material, position: new Vector3() }); } }
-  Object.assign(f.window.THREE, { Vector3, Box3, BufferGeometry: Geometry, BufferAttribute: class {}, MeshBasicMaterial: Disposable, Mesh });
+  Object.assign(f.window.THREE, { Vector3, Box3, SphereGeometry: Geometry, BufferGeometry: Geometry, BufferAttribute: class {}, MeshBasicMaterial: Disposable, Mesh });
   class DynamicModel {
     id = 77; data = { loadOptions: {} }; records = new Map(); next = 0;
     instances = {
