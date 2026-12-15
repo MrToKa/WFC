@@ -19,6 +19,23 @@ function execution(crossings: number[] = [], blockers: number[] = [], drill = fa
 function Location() { return <output data-testid="location">{JSON.stringify(useLocation())}</output>; }
 
 describe('visible recorded obstacle list', () => {
+  it.each(['exact', 'component-membership'] as const)('opens Barriers only for an individually attributed blocker (%s)', attribution => {
+    const value = execution([], [18]);
+    value.proof = null;
+    value.diagnostics = { ...value.diagnostics, status: 'blocked' };
+    value.obstacleReport = { ...value.obstacleReport!, blockingAttribution: attribution };
+    render(<MemoryRouter><PathFinderObstacleList execution={value} /><Location /></MemoryRouter>);
+    const action = screen.queryByRole('button', { name: 'Show barrier #18 in 3D' });
+    if (attribution === 'component-membership') {
+      expect(action).toBeNull();
+      expect(screen.getByText(/cannot identify which individual object was touched/)).toBeVisible();
+      return;
+    }
+    expect(action).toBeVisible();
+    fireEvent.click(action!);
+    expect(JSON.parse(screen.getByTestId('location').textContent!).state.pathfinderObstacle)
+      .toMatchObject({ ...value.context.binding.scope, dbId: 18, openBarriers: true });
+  });
   it('always shows both groups with explicit recorded zero findings', () => {
     render(<PathFinderObstacleList execution={execution()} />);
     expect(screen.getByRole('heading', { name: 'Obstacles crossed by this route (0)' })).toBeVisible();

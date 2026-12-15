@@ -2,14 +2,22 @@ import { useEffect, useRef, useState } from 'react';
 import { Button, Caption1, Field, Select, Spinner, Textarea, Tooltip, makeStyles, tokens } from '@fluentui/react-components';
 import { usePathfinderBarriers, type BarrierAuthoringOptions, type BarrierAuthoringState, type BarrierSelectedParent } from './hooks/usePathfinderBarriers';
 import { BARRIER_LIMITS } from '../../../shared/pathfinderBarriers';
+import type { PathfinderObstacleRequest } from './pathFinderObstacleNavigation';
 
-export type PathFinderBarriersPanelProps = BarrierAuthoringOptions & { onStateChange?: (state: BarrierAuthoringState) => void; claimViewer?: () => () => boolean };
+export type PathFinderBarriersPanelProps = BarrierAuthoringOptions & {
+  onStateChange?: (state: BarrierAuthoringState) => void;
+  claimViewer?: () => () => boolean;
+  focusedBarrier?: PathfinderObstacleRequest;
+};
 const useStyles = makeStyles({
   panel: { display: 'grid', gap: '0.5rem', minWidth: 0, overflowWrap: 'anywhere', borderTop: `1px solid ${tokens.colorNeutralStroke2}`, paddingTop: '0.75rem' },
   heading: { margin: 0, fontSize: tokens.fontSizeBase400, fontWeight: tokens.fontWeightSemibold },
   row: { display: 'flex', flexWrap: 'wrap', gap: '0.375rem', alignItems: 'center' },
   list: { margin: 0, paddingLeft: '1.25rem', maxHeight: '18rem', overflowY: 'auto' },
-  item: { marginBottom: '0.5rem' },
+  item: {
+    marginBottom: '0.5rem',
+    '&[aria-current="true"]': { backgroundColor: tokens.colorBrandBackground2 },
+  },
 });
 const kinds: BarrierSelectedParent['kind'][] = ['wall', 'partition', 'floor', 'ceiling', 'obstacle'];
 const kindLabel = (kind: string) => kind.charAt(0).toUpperCase() + kind.slice(1);
@@ -134,7 +142,8 @@ function AdminBarriersPanel(props: PathFinderBarriersPanelProps) {
         <Caption1>{saved.status === 'current' ? 'The published selection matches the current model and frame.'
           : saved.status === 'recapture-required' ? 'This saved selection belongs to another model or frame. Select current objects and save a new capture; the old geometry is not ready for calculation.'
             : 'Last saved selection for reference. Current readiness is unavailable.'}</Caption1>
-        {saved.manifest.selectedParents.length ? <ul className={styles.list} aria-label="Saved barrier parents">{saved.manifest.selectedParents.map(parent => <li className={styles.item} key={objectScope + parent.selectionId}>
+        {saved.manifest.selectedParents.length ? <ul className={styles.list} aria-label="Saved barrier parents">{saved.manifest.selectedParents.map(parent => <li className={styles.item} key={objectScope + parent.selectionId}
+          aria-current={props.focusedBarrier?.dbId === parent.dbId && isCurrentScope(props.focusedBarrier) && isCurrentScope(saved.manifest.scope) ? 'true' : undefined}>
           <BarrierObject parent={parent} pf={props.pf} displayBusy={displayBusy} shown={displayObject === parent.dbId && Boolean(ownedDisplay.current?.owns())} onHide={hideObject} onShow={showObject} current={isCurrentScope(saved.manifest.scope)} disabled={disabled} />
         </li>)}</ul> : saved.manifest.geometry.mode === 'explicit-empty' ? <Caption1>Published empty declaration: {saved.manifest.geometry.reason}</Caption1> : null}
         <details><summary>Saved selection scope</summary>

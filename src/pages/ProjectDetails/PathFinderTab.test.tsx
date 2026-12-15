@@ -192,6 +192,21 @@ describe('admin PathFinder interface', { timeout: 60_000 }, () => {
     await waitFor(() => expect(pf.hideTray).toHaveBeenCalledWith(request));
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Hide obstacle' })).not.toBeInTheDocument());
   });
+  it('opens the collapsed Cable routing barriers from a recorded blocking object', async () => {
+    const focus = vi.spyOn(window, 'focus').mockImplementation(() => {}); onTestFinished(() => focus.mockRestore());
+    const props = { projectId, loadedProjectId: projectId, token: 'isolated-test-token', accountId, isAdmin: true };
+    const view = render(<PathFinderTab {...props} />);
+    fireEvent.click(screen.getByRole('tab', { name: 'Bundles' }));
+    expect(screen.getAllByRole('tab')).toHaveLength(3);
+    expect(screen.queryByText('Barriers', { selector: 'summary' })).not.toBeVisible();
+    const request = createObstacleNavigation({ projectId, modelVersionId: modelId, selectionRevision: '2', contentFingerprint: 'a'.repeat(64),
+      captureFrameId: '88888888-8888-4888-8888-888888888888', captureFrameSha256: 'c'.repeat(64), coordinateFrame: 'canonical-world-metres' }, 18, true).state.pathfinderObstacle;
+    view.rerender(<PathFinderTab {...props} obstacleRequest={request} />);
+    const barriers = screen.getByRole('region', { name: 'Routing barrier configuration' });
+    expect(barriers.closest('details')).toHaveAttribute('open');
+    expect(screen.getByRole('tab', { name: 'Cable routing', selected: true })).toBeVisible();
+    await waitFor(() => expect(pf.showTray).toHaveBeenCalledExactlyOnceWith(request, [18]));
+  });
   it('reveals the main viewport once for an eligible request and leaves a wrong model alone', async () => {
     const focus = vi.spyOn(window, 'focus').mockImplementation(() => {}); onTestFinished(() => focus.mockRestore());
     const request = createObstacleNavigation({ projectId, modelVersionId: modelId, selectionRevision: '2', contentFingerprint: 'a'.repeat(64),
@@ -388,12 +403,14 @@ describe('admin PathFinder interface', { timeout: 60_000 }, () => {
     const current = proposalModel(); vi.mocked(usePathFinder).mockReturnValue(current);
     const focusWindow = vi.spyOn(window, 'focus').mockImplementation(() => undefined);
     render(<PathFinderTab projectId={projectId} loadedProjectId={projectId} token="isolated-test-token" accountId={accountId} isAdmin />);
-    const configuration = screen.getByRole('region', { name: 'Routing barrier configuration' });
+    const configuration = screen.getByLabelText('Routing barrier configuration');
+    expect(configuration.closest('details')).not.toHaveAttribute('open');
     const scroll = vi.fn(); Object.defineProperty(configuration, 'scrollIntoView', { configurable: true, value: scroll });
     await waitFor(() => expect((workspaceCapture.render.mock.calls.at(-1)?.[0] as PathFinderCableWorkspaceProps).preferences).toBeNull());
     const workspace = workspaceCapture.render.mock.calls.at(-1)?.[0] as PathFinderCableWorkspaceProps;
     expect(workspace.onConfigureCalculation).toBeTypeOf('function');
     act(() => workspace.onConfigureCalculation?.());
+    expect(configuration.closest('details')).toHaveAttribute('open');
     expect(focusWindow).toHaveBeenCalledOnce(); expect(scroll).toHaveBeenCalledWith({ block: 'start' }); expect(configuration).toHaveFocus();
     expect(screen.getByRole('checkbox', { name: 'Drill through the walls' })).not.toBeChecked();
     expect(current.calculate).not.toHaveBeenCalled(); expect(current.action).not.toHaveBeenCalled(); expect(current.reviewProposal).not.toHaveBeenCalled();

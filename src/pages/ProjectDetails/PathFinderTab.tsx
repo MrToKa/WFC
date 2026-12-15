@@ -1,5 +1,5 @@
 import { FullscreenButton, RoutingLegend, RoutingStatus, useWorkbenchStyles } from './RoutingWorkbench';
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ControlPanelOpenButton, ControlPanelPart, useControlPanelDetached } from '@/components/ControlPanelWindow';
 import { Body1, Button, Caption1, Checkbox, Field, Input, Spinner, Tab, TabList, makeStyles, tokens } from '@fluentui/react-components';
 import type { PathFinderCable, PathFinderLocation, PathFinderPreferences } from '@/api/pathfinder';
@@ -69,13 +69,25 @@ function AdminPathFinderTab({ focus,projectId, loadedProjectId, token, isAdmin, 
   const styles = useRoutingsViewerStyles(), extra = useStyles();
   const anchor = useRef<HTMLElement>(null), container = useRef<HTMLDivElement>(null);
   const barrierConfiguration = useRef<HTMLDivElement>(null);
+  const barrierSection = useRef<HTMLDetailsElement>(null);
+  const [barrierFocus, setBarrierFocus] = useState(0);
   const configureCalculation = useCallback(() => {
+    setMode('path');
+    setBarrierFocus(value => value + 1);
+  }, []);
+  const barrierRequestId = obstacleRequest?.openBarriers && obstacleRequest.projectId === projectId ? obstacleRequest.requestId : null;
+  useEffect(() => {
+    if (barrierRequestId && projectId === loadedProjectId) configureCalculation();
+  }, [configureCalculation, barrierRequestId, projectId, loadedProjectId]);
+  useLayoutEffect(() => {
+    if (!barrierFocus || !barrierSection.current) return;
+    barrierSection.current.open = true;
     const target = barrierConfiguration.current;
     if (!target) return;
     try { target.ownerDocument.defaultView?.focus(); } catch { /* Focus can be restricted by the browser. */ }
     target.scrollIntoView?.({ block: 'start' });
     target.focus({ preventScroll: true });
-  }, []);
+  }, [barrierFocus]);
   const height = useRoutingsViewerHeight(anchor);
   const [batchBusy, setBatchBusy] = useState(false);
   const controller = usePathFinder({ projectId, loadedProjectId, token, isAdmin, container, automaticStatePolling: false });
@@ -415,6 +427,16 @@ function AdminPathFinderTab({ focus,projectId, loadedProjectId, token, isAdmin, 
         {!validSecondaryInput ? <Body1 role="alert">Enter a SECONDARY trigger distance from 0 to 1,000,000 metres.</Body1> : null}
         {secondaryError ? <Body1 role="alert">{secondaryError}</Body1> : null}
         <label><input type="checkbox" checked={preferVertical} onChange={event => { clearView(); setPreferVertical(event.target.checked); }} />Prefer vertical approach</label>
+        <Checkbox label="Drill through the walls" checked={drillThroughWalls} disabled={pf.busy || barrierAuthoring.pending || !currentBarrierRegistry}
+          onChange={(_, value) => setDrillDraft({ owner: barrierOwner, checked: value.checked === true })} />
+        <Caption1>For this calculation only, ignore all registered obstacles, including walls, partitions, floors, ceilings, pipes and tanks. Existing results keep their original setting.</Caption1>
+        {!barrierRouting ? <Caption1>Configure the registered barriers before calculating, or explicitly enable drilling for this calculation.</Caption1> : null}
+        <details ref={barrierSection}>
+          <summary>Barriers</summary>
+          <div ref={barrierConfiguration} style={{ scrollMarginTop: '11rem' }} tabIndex={-1} role="region" aria-label="Routing barrier configuration">
+            <PathFinderBarriersPanel claimViewer={() => claimViewer('barrier')} projectId={projectId} loadedProjectId={loadedProjectId} token={token} isAdmin={isAdmin} pf={pf} onStateChange={barrierStateChanged} refreshKey={barrierReadKey} focusedBarrier={barrierRequestId ? obstacleRequest ?? undefined : undefined} />
+          </div>
+        </details>
         <h3 className={workbench.group}>Background calculation</h3>
         {/* Keep command recovery active across viewer tool changes; its busy state stays local. */}
         <PathFinderRecalculationPanel projectId={projectId} loadedProjectId={loadedProjectId} accountId={accountId ?? null} token={token} isAdmin={isAdmin}
@@ -436,16 +458,6 @@ function AdminPathFinderTab({ focus,projectId, loadedProjectId, token, isAdmin, 
             pf={pf} token={token} displayOwned={displayOwner === 'lookup'} claimViewer={() => claimViewer('lookup')}
             onOpenCable={cable => cableWorkspace.current?.openProjectCable(cable) ?? false}
             onClear={clearView} onBusyChange={setLookupBusy} />}
-        </div>
-        <div style={{ display: mode === 'routes' ? 'none' : 'block' }}>
-        <h3 className={workbench.group}>Barriers</h3>
-        <div ref={barrierConfiguration} style={{scrollMarginTop:"11rem"}} tabIndex={-1} role="region" aria-label="Routing barrier configuration">
-          <PathFinderBarriersPanel claimViewer={() => claimViewer('barrier')} projectId={projectId} loadedProjectId={loadedProjectId} token={token} isAdmin={isAdmin} pf={pf} onStateChange={barrierStateChanged} refreshKey={barrierReadKey} />
-        </div>
-        <Checkbox label="Drill through the walls" checked={drillThroughWalls} disabled={pf.busy || barrierAuthoring.pending || !currentBarrierRegistry}
-          onChange={(_, value) => setDrillDraft({ owner: barrierOwner, checked: value.checked === true })} />
-        <Caption1>For this calculation only, ignore all registered obstacles, including walls, partitions, floors, ceilings, pipes and tanks. Existing results keep their original setting.</Caption1>
-        {!barrierRouting ? <Caption1>Configure the registered barriers before calculating, or explicitly enable drilling for this calculation.</Caption1> : null}
         </div>
         <div style={{ display: mode === 'lookup' ? 'none' : 'block' }}>
         <h3 className={workbench.group}>Location matching</h3>

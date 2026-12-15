@@ -24,15 +24,18 @@ export function obstacleTextParts(text: string, managedOnly = false): Part[] {
   return parts;
 }
 
-function RoutedObstacleNumber({ dbId, scope }: { dbId: number; scope: BarrierModelScope }) {
+type ObstacleLinkProps = { dbId: number; scope: BarrierModelScope; showBarrier?: boolean };
+
+function RoutedObstacleNumber({ dbId, scope, showBarrier }: ObstacleLinkProps) {
   const navigate = useNavigate();
-  return <Link as="button" type="button" aria-label={`Show obstacle #${dbId} in 3D`} onClick={() => {
-    const target = createObstacleNavigation(scope, dbId); navigate(target.to, { state: target.state });
-  }}>#{dbId}</Link>;
+  return <Link as="button" type="button" aria-label={showBarrier ? `Show barrier #${dbId} in 3D` : `Show obstacle #${dbId} in 3D`} onClick={() => {
+    const target = createObstacleNavigation(scope, dbId, showBarrier ? true : undefined);
+    navigate(target.to, { state: target.state });
+  }}>{showBarrier ? `Show barrier #${dbId}` : `#${dbId}`}</Link>;
 }
 
 /** The recorded scope travels with the number, including from detached windows. */
-export function ObstacleModelLink(props: { dbId: number; scope: BarrierModelScope }) {
+export function ObstacleModelLink(props: ObstacleLinkProps) {
   const routed = useInRouterContext();
   return routed && props.dbId > 0 ? <RoutedObstacleNumber {...props} /> : <>#{props.dbId}</>;
 }
