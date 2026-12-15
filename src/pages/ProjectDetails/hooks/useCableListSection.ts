@@ -223,6 +223,7 @@ export const useCableListSection = ({
 }: UseCableListSectionParams): UseCableListSectionResult => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const latestRequest = useRef(0);
+  const pendingRead = useRef<AbortController | null>(null);
   const manualReadEpoch = useRef(0);
   const manualReadBudget = useRef({ scope: '', attempts: 0 });
   const draftBases = useRef<Record<string, CableFormState>>({});
@@ -442,6 +443,8 @@ export const useCableListSection = ({
     async ({ showSpinner = true }: { showSpinner?: boolean } = {}) => {
       manualReadEpoch.current++;
       const request = ++latestRequest.current;
+      pendingRead.current?.abort();
+      pendingRead.current = new AbortController();
       if (!projectId) {
         setCables([]);
         setIsLoading(false);
@@ -458,7 +461,7 @@ export const useCableListSection = ({
       setError(null);
 
       try {
-        const response = await fetchCables(projectId);
+        const response = await fetchCables(projectId, pendingRead.current.signal);
         if (request !== latestRequest.current) return;
         setCables(sortCables(response.cables));
       } catch (err) {
@@ -492,6 +495,7 @@ export const useCableListSection = ({
     void reloadCables({ showSpinner: true });
     return () => {
       latestRequest.current += 1;
+      pendingRead.current?.abort();
     };
   }, [projectId, reloadCables]);
 
@@ -738,6 +742,7 @@ export const useCableListSection = ({
     const ticket = latestRequest.current,
       epoch = manualReadEpoch.current;
     const targetIds = new Set(pollState.current.pendingVisible.map((cable) => cable.id));
+    const controller = new AbortController();
     const currentOwner = () =>
       !closed &&
       latestRequest.current === ticket &&
@@ -749,7 +754,7 @@ export const useCableListSection = ({
       if (!currentOwner() || manualReadBudget.current.attempts >= 30) return;
       manualReadBudget.current.attempts++;
       try {
-        const response = await fetchCableRows(projectId, [...targetIds]);
+        const response = await fetchCableRows(projectId, [...targetIds], controller.signal);
         if (!currentOwner()) return;
         const fresh = new Map(
           response.cables
@@ -783,6 +788,7 @@ export const useCableListSection = ({
     timer = setTimeout(() => void poll(), 2000);
     return () => {
       closed = true;
+      controller.abort();
       if (timer) clearTimeout(timer);
     };
   }, [projectId, projectSnapshot?.id, token, pollScope, pendingVisibleKey, pollBlocked]);
@@ -855,7 +861,7 @@ export const useCableListSection = ({
         if (context.jobId && (progress !== lastProgress || finalDrain)) {
           const ids = pollState.current.visibleClean.map((cable) => cable.id).slice(0, 100);
           if (ids.length) {
-            const response = await fetchCableRows(projectId, ids);
+            const response = await fetchCableRows(projectId, ids, operation.signal);
             if (!owner()) return;
             const fresh = new Map(
               response.cables

@@ -1,6 +1,9 @@
 import { AddTrayPurpose, TrayPurposeNameEditor, type TrayPurposeManagement } from './TrayPurposeControls';
 import { ChangeLogTable } from '@/components/ChangeLogTable';
-import { useId } from 'react';
+import { Fragment, useId, useState } from 'react';
+import { DraftContext, useSettingsControls } from './SettingsControls';
+import { displayValue } from './settingsReview';
+import type { SaveResult } from './hooks/useSettingsWrite';
 import {
   Accordion,
   AccordionHeader,
@@ -14,6 +17,7 @@ import {
   Field,
   Input,
   Option,
+  Select,
   tokens,
 } from '@fluentui/react-components';
 
@@ -50,7 +54,7 @@ type NumericFieldConfig = {
   error: string | null;
   saving: boolean;
   onInputChange: (value: string) => void;
-  onSave: () => Promise<void>;
+  onSave: () => Promise<SaveResult>;
 };
 
 type SupportDistanceOverrideConfig = {
@@ -71,7 +75,7 @@ type SupportDistanceOverrideConfig = {
   saving: boolean;
   onInputChange: (value: string) => void;
   onSupportChange: (supportId: string | null) => void;
-  onSave: () => Promise<void>;
+  onSave: () => Promise<SaveResult>;
 };
 
 type FormattedDates = {
@@ -79,7 +83,8 @@ type FormattedDates = {
   updated: string;
 } | null;
 
-type DetailsTabProps = {
+export type DetailsTabProps = {
+  overview?: React.ReactNode;
   settings?: boolean;
   assistant?: React.ReactNode;
   purposeManagement?: TrayPurposeManagement;
@@ -113,7 +118,8 @@ type DetailsTabProps = {
   onTrayTemplateChange: (purpose: string, fileId: string | null) => Promise<void>;
 };
 
-export const DetailsTab = ({ assistant, settings = true,
+export const DetailsTab = (props: DetailsTabProps) => {
+  const { assistant, overview, settings = true,
   purposeManagement,
   purposeRevision = 0,
   canExport = false,
@@ -137,66 +143,22 @@ export const DetailsTab = ({ assistant, settings = true,
   trayTemplateErrors,
   canEditTrayTemplates,
   onTrayTemplateChange,
-}: DetailsTabProps) => {
+} = props;
   const supportsErrorMessage =
     supportDistanceOverrides.find((override) => override.supportsError)?.supportsError ?? null;
   const isSavingTrayTemplate = Object.values(trayTemplateSaving).some(Boolean);
   const rerouteHelpId = useId();
 
-  return (
-    <div className={styles.tabPanel} role="tabpanel" aria-label={settings ? "Project settings" : "Overview"}>
-      {settings && <h2>Project settings</h2>}
-      {!settings && <>
-      {formattedDates ? (
-        <div className={styles.metadata}>
-          <div className={styles.panel}>
-            <Caption1>Created</Caption1>
-            <Body1>{formattedDates.created}</Body1>
-          </div>
-          <div className={styles.panel}>
-            <Caption1>Last updated</Caption1>
-            <Body1>{formattedDates.updated}</Body1>
-          </div>
-        </div>
-      ) : null}
-
-      <div className={styles.panel}>
-        <Caption1>Description</Caption1>
-        <Body1>{project.description ? project.description : 'No description provided.'}</Body1>
-      </div>
-      <div className={styles.panel}>
-        <Caption1>Project manager</Caption1>
-        <Body1>{project.manager ? project.manager : 'No manager specified.'}</Body1>
-      </div>
-      </>}
-      <ProjectModelSection
-        className={styles.panel}
-        projectId={modelProjectId}
-        token={modelToken}
-        canEdit={Boolean(isAdmin && modelToken && project.id === modelProjectId)}
-      />
-      {settings && <>
-      <h3>Cable positioning and routing</h3>
-      <CablePositioningCard
-        key={`positioning:${project.id}:${purposeRevision}`}
-        className={styles.panel}
-        projectId={modelProjectId}
-        loadedProjectId={project.id}
-        token={modelToken}
-        isAdmin={drawingPolicyAdmin}
-        onSaved={onDrawingPolicySaved}
-      />
-      <RoutingPurposePolicyCard
-        key={`routing:${project.id}:${purposeRevision}`}
-        className={styles.panel}
-        projectId={modelProjectId}
-        loadedProjectId={project.id}
-        token={modelToken}
-        isAdmin={routingPolicyAdmin}
-      />
-      <h3>Length and tray calculations</h3>
+  const [section, setSection] = useState('All sections');
+  const [modelRevision, setModelRevision] = useState(0);
+  const sections = ['All sections', 'General', 'Routing', 'Cable positioning', 'Length calculation', 'Tray calculation', 'Model'];
+  const hasPermissions = Boolean(routingPolicyAdmin && modelToken && modelProjectId === project.id);
+  if (hasPermissions) sections.push('Permissions');
+  const hidden = (name: string) => settings && section !== 'All sections' && section !== name;
+  const { controls, report, save, confirm, policyDirty } = useSettingsControls(props);
+  const numberFields = (...fields: NumericFieldName[]) => (
       <div className={styles.numericFieldsRow}>
-        {numericFields.map((field) => {
+        {numericFields.filter(field => fields.includes(field.field)).map((field) => {
           const currentValue = project[field.field];
           const isSpecified = currentValue !== null && currentValue !== undefined;
           const formattedValue = isSpecified
@@ -235,7 +197,7 @@ export const DetailsTab = ({ assistant, settings = true,
                   <Button
                     appearance="primary"
                     size="small"
-                    onClick={() => void field.onSave()}
+                    onClick={() => void save(field.field, field.label, field.onSave)}
                     disabled={field.saving}
                   >
                     {field.saving ? 'Saving...' : 'Save'}
@@ -246,177 +208,85 @@ export const DetailsTab = ({ assistant, settings = true,
           );
         })}
       </div>
-      <div className={styles.panel}>
-        <Caption1>Automatic cable length calculation</Caption1>
-        <Body1><strong>Path Finder calculated length</strong></Body1>
-        <Body1>
-          Auto calculated length [m] shows the latest successful checked Path Finder result.
-          It is read-only and uses the model geometry and the project allowances below.
-        </Body1>
-        <Body1>
-          ceil((max(0, Geometric length − flagged From/To approach lengths) + Secondary tray
-          length × number of flagged approaches + For end connection) × (1 + Additional % for
-          bending / 100))
-        </Body1>
-        <Body1>
-          Current Path Finder values: SECONDARY trigger distance {project.secondaryTriggerDistance ?? 2} m;
-          {' '}SECONDARY length {project.secondaryTrayLength === null ? 'Not specified' : `${formatNumeric(project.secondaryTrayLength)} m`};
-          {' '}end connection reserve {formatNumeric(project.endConnectionLength)} m;
-          {' '}bending allowance {formatNumeric(project.additionalBendingPercent)}%.
-        </Body1>
-        <Caption1>
-          Each flagged approach is replaced by SECONDARY. The end connection reserve is added
-          once before the percentage, then the result is rounded up. Measured connection gaps
-          are already included in geometric length and are not added again. Connection gap
-          controls which gaps can be connected.
-        </Caption1>
-        <Caption1>
-          A direct SECONDARY connection uses the actual 3D From/To distance, then adds For end
-          connection once before Additional % for bending and rounds up. Secondary tray length
-          does not replace this direct distance.
-        </Caption1>
-        <Caption1>
-          Existing Design length remains manually editable and changes from Path Finder only
-          after Review → Apply. When both Routing and Design length are empty, the confirmed
-          shared-location Save may fill them automatically after successful checks. Pending,
-          blocked or outdated calculations are shown beside the retained Auto length.
-        </Caption1>
-      </div>
-      {supportDistanceOverrides.length > 0 ? (
-        <div className={styles.panel}>
-          <Caption1>Distance between supports by tray type</Caption1>
-          <div className={styles.numericFieldsRow}>
-            {supportDistanceOverrides.map((override) => {
-              const hasDistanceOverride = override.currentDistance !== null;
-              const distanceDisplay = hasDistanceOverride
-                ? `${formatNumeric(override.currentDistance)} m`
-                : override.defaultValue !== null
-                  ? `Default (${formatNumeric(override.defaultValue)} m)`
-                  : 'Not specified';
-              const supportDisplay = override.currentSupportType ?? 'Not specified';
-              const trayWidthDisplay =
-                override.trayWidthMm !== null
-                  ? `${override.trayWidthMm.toLocaleString()} mm`
-                  : 'Not recorded';
-              const supportPlaceholder = override.supportsLoading
-                ? 'Loading supports...'
-                : override.supportOptions.length > 0
-                  ? 'Select support'
-                  : override.trayWidthMm !== null && !override.hasWidthConflict
-                    ? 'No matching supports'
-                    : 'No supports available';
-              const dropdownDisabled = override.saving || override.supportsLoading;
-              const selectedOption = override.selectedSupportId ?? '';
+  );
 
-              return (
-                <div key={override.trayType} className={styles.numericField}>
-                  <Body1 className={styles.numericFieldLabel}>{override.trayType}</Body1>
-                  <Caption1>Current distance</Caption1>
-                  <Body1>{distanceDisplay}</Body1>
-                  <Caption1>Current support</Caption1>
-                  <Body1>
-                    {supportDisplay}
-                    {override.selectedSupportMissing ? ' (not in catalogue)' : ''}
-                  </Body1>
-                  <Caption1>Tray width</Caption1>
-                  <Body1>
-                    {trayWidthDisplay}
-                    {override.hasWidthConflict ? ' (multiple widths detected)' : ''}
-                  </Body1>
-                  {override.supportOptions.length === 0 && !override.supportsLoading ? (
-                    <Caption1>
-                      {override.trayWidthMm !== null && !override.hasWidthConflict
-                        ? 'No supports with matching length were found.'
-                        : 'No supports available.'}
-                    </Caption1>
-                  ) : null}
-                  {isAdmin ? (
-                    <div className={styles.numericFieldControls}>
-                      <Field
-                        className={styles.numericFieldInput}
-                        label="Override distance [m]"
-                        validationState={override.error ? 'error' : undefined}
-                        validationMessage={override.error}
-                      >
-                        <Input
-                          value={override.input}
-                          onChange={(_, data) => override.onInputChange(data.value)}
-                          disabled={override.saving}
-                          inputMode="decimal"
-                          type="number"
-                          step="0.1"
-                          min={0}
-                          size="small"
-                        />
-                      </Field>
-                      <Field className={styles.numericFieldInput} label="Select support">
-                        <Dropdown
-                          value={override.selectedSupportLabel}
-                          placeholder={supportPlaceholder}
-                          selectedOptions={[selectedOption]}
-                          onOptionSelect={(_, data) => {
-                            const optionValue =
-                              typeof data.optionValue === 'string' ? data.optionValue : null;
-                            override.onSupportChange(
-                              optionValue && optionValue !== '' ? optionValue : null,
-                            );
-                          }}
-                          disabled={dropdownDisabled}
-                        >
-                          <Option value="" text="None (use default support)">
-                            None (use default support)
-                          </Option>
-                          {override.selectedSupportId &&
-                          override.selectedSupportId !== '' &&
-                          !override.supportOptions.some(
-                            (support) => support.id === override.selectedSupportId,
-                          ) ? (
-                            <Option
-                              value={override.selectedSupportId}
-                              text={override.selectedSupportLabel}
-                            >
-                              {override.selectedSupportLabel}
-                            </Option>
-                          ) : null}
-                          {override.supportOptions.map((support) => {
-                            const label =
-                              support.lengthMm !== null
-                                ? `${support.type} - ${support.lengthMm.toLocaleString()} mm`
-                                : support.type;
-
-                            return (
-                              <Option key={support.id} value={support.id} text={label}>
-                                {label}
-                              </Option>
-                            );
-                          })}
-                        </Dropdown>
-                      </Field>
-                      <Button
-                        appearance="primary"
-                        size="small"
-                        onClick={() => void override.onSave()}
-                        disabled={override.saving}
-                      >
-                        {override.saving ? 'Saving...' : 'Save'}
-                      </Button>
-                    </div>
-                  ) : null}
-                </div>
-              );
-            })}
+  return (
+    <DraftContext.Provider value={report}>
+    <div className={styles.tabPanel} role="tabpanel" aria-label={settings ? 'Project settings' : 'Overview'}>
+      {settings ? <>
+        <h2>Project settings</h2>
+        <Field label="Settings section">
+          <Select value={section} onChange={(_, data) => setSection(data.value)}>
+            {sections.map(name => <option key={name}>{name}</option>)}
+          </Select>
+        </Field>
+        {isAdmin && <Body1>Each Save applies only to its own card. Review changes below before saving. Changing sections keeps your drafts.</Body1>}
+      </> : <Fragment key={modelRevision}>{overview}</Fragment>}
+      {controls}
+      <div hidden={hidden('General')}><div className={styles.tabPanel}>
+      {settings && <><h3>General</h3>
+        <Body1>{project.projectNumber} · {project.name} · {project.customer}</Body1>
+        <Caption1>{isAdmin ? 'You can edit project settings.' : 'Read-only access'}</Caption1>
+      </>}
+      {formattedDates ? (
+        <div className={styles.metadata}>
+          <div className={styles.panel}>
+            <Caption1>Created</Caption1>
+            <Body1>{formattedDates.created}</Body1>
           </div>
-          {isAdmin ? (
-            <Caption1 className={styles.supportOverridesNote}>
-              Leave the distance empty and clear the support selection to use the defaults.
-            </Caption1>
-          ) : null}
-          {supportsErrorMessage ? (
-            <Body1 className={styles.errorText}>{supportsErrorMessage}</Body1>
-          ) : null}
+          <div className={styles.panel}>
+            <Caption1>Last updated</Caption1>
+            <Body1>{formattedDates.updated}</Body1>
+          </div>
         </div>
       ) : null}
 
+      <div className={styles.panel}>
+        <Caption1>Description</Caption1>
+        <Body1>{project.description ? project.description : 'No description provided.'}</Body1>
+      </div>
+      <div className={styles.panel}>
+        <Caption1>Project manager</Caption1>
+        <Body1>{project.manager ? project.manager : 'No manager specified.'}</Body1>
+      </div>
+      </div></div>
+      <div hidden={hidden('Model')}>
+      <ProjectModelSection
+        onSelectionChanged={setModelRevision}
+        className={styles.panel}
+        projectId={modelProjectId}
+        token={modelToken}
+        canEdit={Boolean(isAdmin && modelToken && project.id === modelProjectId)}
+      />
+      </div>
+      {settings && <>
+      <div hidden={hidden('Routing')}><div className={styles.tabPanel}>
+        <h3>Routing</h3>
+        <Body1>Connection gap affects which tray ends can connect in the routing network. Prepare the network again before checking affected routes.</Body1>
+        {numberFields('connectionGap')}
+      </div></div>
+      {hasPermissions && <div hidden={hidden('Permissions')}>
+      <RoutingPurposePolicyCard
+        key={`routing:${project.id}:${purposeRevision}`}
+        className={styles.panel}
+        projectId={modelProjectId}
+        loadedProjectId={project.id}
+        token={modelToken}
+        isAdmin={routingPolicyAdmin}
+      />
+      </div>}
+      <div hidden={hidden('Cable positioning')}><div className={styles.tabPanel}>
+        <h3>Cable positioning</h3>
+        <Body1>Bundle dimensions and spacing affect tray fill and free space. Check affected cross sections and routes after saving.</Body1>
+      <CablePositioningCard
+        key={`positioning:${project.id}:${purposeRevision}`}
+        className={styles.panel}
+        projectId={modelProjectId}
+        loadedProjectId={project.id}
+        token={modelToken}
+        isAdmin={drawingPolicyAdmin}
+        onSaved={onDrawingPolicySaved}
+      />
       <div className={styles.panel}>
         <Caption1>Bundles configuration</Caption1>
         <div className={styles.numericFieldsRow}>
@@ -495,7 +365,7 @@ export const DetailsTab = ({ assistant, settings = true,
                 <Button
                   appearance="primary"
                   size="small"
-                  onClick={() => void cableSpacingField.onSave()}
+                  onClick={() => void save('spacing', cableSpacingField.label, cableSpacingField.onSave)}
                   disabled={cableSpacingField.saving}
                 >
                   {cableSpacingField.saving ? 'Saving...' : 'Save'}
@@ -507,7 +377,14 @@ export const DetailsTab = ({ assistant, settings = true,
               checked={cableSpacingField.considerBundleSpacingAsFree}
               onChange={(_, data) => {
                 if (typeof data.checked === 'boolean') {
-                  void cableSpacingField.onToggleConsiderBundleSpacingAsFree(data.checked);
+                  const checked = data.checked;
+                  const label = 'Consider space between bundles as free';
+                  confirm({
+                    label,
+                    before: displayValue(cableSpacingField.considerBundleSpacingAsFree),
+                    after: displayValue(checked),
+                    apply: () => void save('considerBundleSpacingAsFree', label, () => cableSpacingField.onToggleConsiderBundleSpacingAsFree(checked)),
+                  });
                 }
               }}
               disabled={!isAdmin || cableSpacingField.saving}
@@ -518,7 +395,14 @@ export const DetailsTab = ({ assistant, settings = true,
               aria-describedby={rerouteHelpId}
               onChange={(_, data) => {
                 if (typeof data.checked === 'boolean') {
-                  void cableSpacingField.onToggleAutoRerouteForFreeSpace(data.checked);
+                  const checked = data.checked;
+                  const label = 'Require minimum tray free space when routing';
+                  confirm({
+                    label,
+                    before: displayValue(cableSpacingField.autoRerouteForFreeSpace),
+                    after: displayValue(checked),
+                    apply: () => void save('autoRerouteForFreeSpace', label, () => cableSpacingField.onToggleAutoRerouteForFreeSpace(checked)),
+                  });
                 }
               }}
               disabled={!isAdmin || cableSpacingField.saving || (
@@ -673,7 +557,7 @@ export const DetailsTab = ({ assistant, settings = true,
                       <Button
                         appearance="primary"
                         size="small"
-                        onClick={() => void card.onSave()}
+                        onClick={() => void save(card.key, card.label, card.onSave)}
                         disabled={card.saving}
                       >
                         {card.saving ? 'Saving...' : 'Save'}
@@ -790,7 +674,7 @@ export const DetailsTab = ({ assistant, settings = true,
                 appearance="primary"
                 size="small"
                 disabled={customBundleRanges.saving || !customBundleRanges.hasChanges}
-                onClick={() => void customBundleRanges.onSave()}
+                onClick={() => void save('ranges', 'Custom bundle size ranges', customBundleRanges.onSave)}
               >
                 {customBundleRanges.saving ? 'Saving...' : 'Save bundle ranges'}
               </Button>
@@ -798,10 +682,190 @@ export const DetailsTab = ({ assistant, settings = true,
           </div>
         ) : null}
       </div>
+      </div></div>
+      <div hidden={hidden('Length calculation')}><div className={styles.tabPanel}>
+        <h3>Length calculation</h3>
+        <Body1>Changes affect future Path Finder length calculations. Review the calculated lengths before updating Design lengths.</Body1>
+        {numberFields('secondaryTrayLength', 'additionalBendingPercent', 'endConnectionLength')}
+      <div className={styles.panel}>
+        <Caption1>Automatic cable length calculation</Caption1>
+        <Body1><strong>Path Finder calculated length</strong></Body1>
+        <Body1>
+          Auto calculated length [m] shows the latest successful checked Path Finder result.
+          It is read-only and uses the model geometry and the project allowances below.
+        </Body1>
+        <Body1>
+          ceil((max(0, Geometric length − flagged From/To approach lengths) + Secondary tray
+          length × number of flagged approaches + For end connection) × (1 + Additional % for
+          bending / 100))
+        </Body1>
+        <Body1>
+          Current Path Finder values: SECONDARY trigger distance {project.secondaryTriggerDistance ?? 2} m;
+          {' '}SECONDARY length {project.secondaryTrayLength === null ? 'Not specified' : `${formatNumeric(project.secondaryTrayLength)} m`};
+          {' '}end connection reserve {formatNumeric(project.endConnectionLength)} m;
+          {' '}bending allowance {formatNumeric(project.additionalBendingPercent)}%.
+        </Body1>
+        <Caption1>
+          Each flagged approach is replaced by SECONDARY. The end connection reserve is added
+          once before the percentage, then the result is rounded up. Measured connection gaps
+          are already included in geometric length and are not added again. Connection gap
+          controls which gaps can be connected.
+        </Caption1>
+        <Caption1>
+          A direct SECONDARY connection uses the actual 3D From/To distance, then adds For end
+          connection once before Additional % for bending and rounds up. Secondary tray length
+          does not replace this direct distance.
+        </Caption1>
+        <Caption1>
+          Existing Design length remains manually editable and changes from Path Finder only
+          after Review → Apply. When both Routing and Design length are empty, the confirmed
+          shared-location Save may fill them automatically after successful checks. Pending,
+          blocked or outdated calculations are shown beside the retained Auto length.
+        </Caption1>
+      </div>
+      </div></div>
+      <div hidden={hidden('Tray calculation')}><div className={styles.tabPanel}>
+        <h3>Tray calculation</h3>
+        <Body1>Support spacing, weight and the safety factor affect tray loads. Check the affected tray calculations and reports after saving.</Body1>
+        {numberFields('supportDistance', 'supportWeight', 'trayLoadSafetyFactor')}
+      {supportDistanceOverrides.length > 0 ? (
+        <div className={styles.panel}>
+          <Caption1>Distance between supports by tray type</Caption1>
+          <div className={styles.numericFieldsRow}>
+            {supportDistanceOverrides.map((override) => {
+              const hasDistanceOverride = override.currentDistance !== null;
+              const distanceDisplay = hasDistanceOverride
+                ? `${formatNumeric(override.currentDistance)} m`
+                : override.defaultValue !== null
+                  ? `Default (${formatNumeric(override.defaultValue)} m)`
+                  : 'Not specified';
+              const supportDisplay = override.currentSupportType ?? 'Not specified';
+              const trayWidthDisplay =
+                override.trayWidthMm !== null
+                  ? `${override.trayWidthMm.toLocaleString()} mm`
+                  : 'Not recorded';
+              const supportPlaceholder = override.supportsLoading
+                ? 'Loading supports...'
+                : override.supportOptions.length > 0
+                  ? 'Select support'
+                  : override.trayWidthMm !== null && !override.hasWidthConflict
+                    ? 'No matching supports'
+                    : 'No supports available';
+              const dropdownDisabled = override.saving || override.supportsLoading;
+              const selectedOption = override.selectedSupportId ?? '';
 
+              return (
+                <div key={override.trayType} className={styles.numericField}>
+                  <Body1 className={styles.numericFieldLabel}>{override.trayType}</Body1>
+                  <Caption1>Current distance</Caption1>
+                  <Body1>{distanceDisplay}</Body1>
+                  <Caption1>Current support</Caption1>
+                  <Body1>
+                    {supportDisplay}
+                    {override.selectedSupportMissing ? ' (not in catalogue)' : ''}
+                  </Body1>
+                  <Caption1>Tray width</Caption1>
+                  <Body1>
+                    {trayWidthDisplay}
+                    {override.hasWidthConflict ? ' (multiple widths detected)' : ''}
+                  </Body1>
+                  {override.supportOptions.length === 0 && !override.supportsLoading ? (
+                    <Caption1>
+                      {override.trayWidthMm !== null && !override.hasWidthConflict
+                        ? 'No supports with matching length were found.'
+                        : 'No supports available.'}
+                    </Caption1>
+                  ) : null}
+                  {isAdmin ? (
+                    <div className={styles.numericFieldControls}>
+                      <Field
+                        className={styles.numericFieldInput}
+                        label="Override distance [m]"
+                        validationState={override.error ? 'error' : undefined}
+                        validationMessage={override.error}
+                      >
+                        <Input
+                          value={override.input}
+                          onChange={(_, data) => override.onInputChange(data.value)}
+                          disabled={override.saving}
+                          inputMode="decimal"
+                          type="number"
+                          step="0.1"
+                          min={0}
+                          size="small"
+                        />
+                      </Field>
+                      <Field className={styles.numericFieldInput} label="Select support">
+                        <Dropdown
+                          value={override.selectedSupportLabel}
+                          placeholder={supportPlaceholder}
+                          selectedOptions={[selectedOption]}
+                          onOptionSelect={(_, data) => {
+                            const optionValue =
+                              typeof data.optionValue === 'string' ? data.optionValue : null;
+                            override.onSupportChange(
+                              optionValue && optionValue !== '' ? optionValue : null,
+                            );
+                          }}
+                          disabled={dropdownDisabled}
+                        >
+                          <Option value="" text="None (use default support)">
+                            None (use default support)
+                          </Option>
+                          {override.selectedSupportId &&
+                          override.selectedSupportId !== '' &&
+                          !override.supportOptions.some(
+                            (support) => support.id === override.selectedSupportId,
+                          ) ? (
+                            <Option
+                              value={override.selectedSupportId}
+                              text={override.selectedSupportLabel}
+                            >
+                              {override.selectedSupportLabel}
+                            </Option>
+                          ) : null}
+                          {override.supportOptions.map((support) => {
+                            const label =
+                              support.lengthMm !== null
+                                ? `${support.type} - ${support.lengthMm.toLocaleString()} mm`
+                                : support.type;
+
+                            return (
+                              <Option key={support.id} value={support.id} text={label}>
+                                {label}
+                              </Option>
+                            );
+                          })}
+                        </Dropdown>
+                      </Field>
+                      <Button
+                        appearance="primary"
+                        size="small"
+                        onClick={() => void save('support:' + override.trayType, override.trayType + ' support', override.onSave)}
+                        disabled={supportDistanceOverrides.some(row => row.saving)}
+                      >
+                        {override.saving ? 'Saving...' : 'Save'}
+                      </Button>
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+          {isAdmin ? (
+            <Caption1 className={styles.supportOverridesNote}>
+              Leave the distance empty and clear the support selection to use the defaults.
+            </Caption1>
+          ) : null}
+          {supportsErrorMessage ? (
+            <Body1 className={styles.errorText}>{supportsErrorMessage}</Body1>
+          ) : null}
+        </div>
+      ) : null}
       {isAdmin ? <div className={styles.panel}>
         <Caption1>Tray report templates</Caption1>
-        {purposeManagement ? <AddTrayPurpose management={purposeManagement} disabled={!canEditTrayTemplates || isSavingTrayTemplate || Boolean(purposeManagement?.busy)} /> : null}
+        {policyDirty && <Body1>Save or discard your routing permissions and cable positioning edits before changing tray purposes.</Body1>}
+        {purposeManagement ? <AddTrayPurpose management={purposeManagement} disabled={policyDirty || !canEditTrayTemplates || isSavingTrayTemplate || Boolean(purposeManagement?.busy)} /> : null}
         {trayTemplateRows.length === 0 ? (
           <Body1>No tray purposes found for this project.</Body1>
         ) : (
@@ -830,7 +894,7 @@ export const DetailsTab = ({ assistant, settings = true,
                     return (
                       <tr key={row.purpose}>
                         <td className={styles.tableCell}>
-                          {purposeManagement ? <TrayPurposeNameEditor name={row.purpose} management={purposeManagement} disabled={!canEditTrayTemplates || isSavingTrayTemplate || Boolean(purposeManagement?.busy)} /> : <Body1>{row.label}</Body1>}
+                          {purposeManagement ? <TrayPurposeNameEditor name={row.purpose} management={purposeManagement} disabled={policyDirty || !canEditTrayTemplates || isSavingTrayTemplate || Boolean(purposeManagement?.busy)} /> : <Body1>{row.label}</Body1>}
                           {!row.selectedFileAvailable && row.selectedFileId ? (
                             <Caption1 className={styles.errorText}>
                               The selected file is no longer attached to this project.
@@ -853,7 +917,12 @@ export const DetailsTab = ({ assistant, settings = true,
                               if (nextValue === row.selectedFileId) {
                                 return;
                               }
-                              void onTrayTemplateChange(row.purpose, nextValue);
+                              confirm({
+                                label: 'Tray report template for ' + row.label,
+                                before: selectedLabel,
+                                after: trayTemplateOptions.find(option => option.id === nextValue)?.label ?? 'No template selected',
+                                apply: () => void onTrayTemplateChange(row.purpose, nextValue),
+                              });
                             }}
                           >
                             {showMissingOption && row.selectedFileId ? (
@@ -891,8 +960,10 @@ export const DetailsTab = ({ assistant, settings = true,
           </>
         )}
       </div> : null}
+      </div></div>
       </>}
       {assistant}
+      {settings && <div hidden={hidden('General')}>
       <Accordion collapsible defaultOpenItems={[]} key={project.id}>
         <AccordionItem value="change-tracker" className={styles.panel}>
           <AccordionHeader>Change tracker</AccordionHeader>
@@ -906,6 +977,8 @@ export const DetailsTab = ({ assistant, settings = true,
           </AccordionPanel>
         </AccordionItem>
       </Accordion>
+      </div>}
     </div>
+    </DraftContext.Provider>
   );
 };

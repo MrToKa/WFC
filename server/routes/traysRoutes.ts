@@ -1,3 +1,4 @@
+import { rememberMeasurements } from '../services/trayOverview.js';
 import type { PoolClient } from 'pg';
 import { randomUUID } from 'crypto';
 import path from 'node:path';
@@ -139,6 +140,7 @@ traysRouter.get('/', async (req: Request, res: Response): Promise<void> => {
   try {
     if (req.query.drawingMetrics === '1') {
       const metrics = await drawingAccessTransaction(pool, projectId, requestPrincipal(req), async client => projectDrawingMetricsSchema.parse(await readProjectDrawingFreeSpace(client, projectId)));
+      rememberMeasurements(metrics);
       res.setHeader('Cache-Control', 'private, no-store'); res.json(metrics); return;
     }
     const project = await ensureProjectExists(projectId);

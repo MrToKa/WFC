@@ -5,8 +5,9 @@ import { PROJECT_FILE_MAX_BYTES, PROJECT_FILE_SIZE_ERROR } from '../../shared/pr
 export async function fetchProjectFiles(
   projectId: string,
   token: string,
+  signal?: AbortSignal,
 ): Promise<{ files: ProjectFile[] }> {
-  return request<{ files: ProjectFile[] }>(`/api/projects/${projectId}/files`, { token });
+  return request<{ files: ProjectFile[] }>(`/api/projects/${projectId}/files`, { token, signal });
 }
 
 export async function uploadProjectFile(

@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSettingsWrite, type ReloadSettings, type SaveResult } from './useSettingsWrite';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ApiError,
   MaterialSupport,
   Project,
-  ProjectSupportOverridePayload,
-  updateProject
+  ProjectSupportOverridePayload
 } from '@/api/client';
 import {
   formatDecimalInputValue,
@@ -37,7 +37,7 @@ type UseSupportDistanceOverridesParams = {
   token: string | null;
   isAdmin: boolean;
   showToast: ShowToast;
-  reloadProject: () => Promise<void>;
+  reloadProject: ReloadSettings;
 };
 
 export type SupportDistanceOverrideField = {
@@ -58,7 +58,7 @@ export type SupportDistanceOverrideField = {
   saving: boolean;
   onInputChange: (value: string) => void;
   onSupportChange: (supportId: string | null) => void;
-  onSave: () => Promise<void>;
+  onSave: () => Promise<SaveResult>;
 };
 
 export const useSupportDistanceOverrides = ({
@@ -72,44 +72,35 @@ export const useSupportDistanceOverrides = ({
   showToast,
   reloadProject
 }: UseSupportDistanceOverridesParams) => {
+  const writeSettings = useSettingsWrite(project?.id, token, isAdmin, reloadProject, showToast);
   const [inputs, setInputs] = useState<Record<string, string>>({});
   const [supportIds, setSupportIds] = useState<Record<string, string | null>>({});
   const [errors, setErrors] = useState<Record<string, string | null | undefined>>({});
   const [saving, setSaving] = useState<Record<string, boolean>>({});
 
+  const baseline = useRef<Record<string, string>>({});
   useEffect(() => {
-    const overrides = project?.supportDistanceOverrides ?? {};
-    setInputs(() => {
-      const next: Record<string, string> = {};
-      trayTypeDetails.forEach(({ trayType }) => {
-        const override = overrides[trayType];
-        if (
-          override &&
-          override.distance !== null &&
-          override.distance !== undefined
-        ) {
-          next[trayType] = formatDecimalInputValue(
-            override.distance,
-            SUPPORT_DISTANCE_DECIMAL_PLACES
-          );
-        } else {
-          next[trayType] = '';
-        }
-      });
-      return next;
-    });
-    setSupportIds(() => {
-      const next: Record<string, string | null> = {};
-      trayTypeDetails.forEach(({ trayType }) => {
-        const override = overrides[trayType];
-        next[trayType] =
-          override && override.supportId ? override.supportId : null;
-      });
-      return next;
-    });
-    setErrors({});
-    setSaving({});
-  }, [project?.supportDistanceOverrides, trayTypeDetails]);
+    const next: Record<string, string> = {};
+    const distances: Record<string, string> = {};
+    const ids: Record<string, string | null> = {};
+    const cleared: Record<string, null> = {};
+    for (const { trayType } of trayTypeDetails) {
+      const row = project?.supportDistanceOverrides?.[trayType];
+      next[trayType] = JSON.stringify([project?.id, token, isAdmin, row?.distance, row?.supportId]);
+      if (baseline.current[trayType] === next[trayType]) continue;
+      distances[trayType] = row?.distance == null ? '' :
+        formatDecimalInputValue(row.distance, SUPPORT_DISTANCE_DECIMAL_PLACES);
+      ids[trayType] = row?.supportId ?? null;
+      cleared[trayType] = null;
+    }
+    baseline.current = next;
+    if (!Object.keys(distances).length) return;
+    setInputs(previous => ({ ...previous, ...distances }));
+    setSupportIds(previous => ({ ...previous, ...ids }));
+    setErrors(previous => ({ ...previous, ...cleared }));
+  }, [project?.id, token, isAdmin, project?.supportDistanceOverrides, trayTypeDetails]);
+
+  useEffect(() => { setSaving({}); }, [project?.id, token, isAdmin]);
 
   const supportsById = useMemo(
     () =>
@@ -292,14 +283,15 @@ export const useSupportDistanceOverrides = ({
           };
         }
 
-        await updateProject(token, project.id, {
+        const result = await writeSettings({
           supportDistances: nextOverrides
         });
-        await reloadProject();
+        if (result !== 'saved') return result;
         showToast({
           intent: 'success',
           title: `Support settings for ${trayType} updated`
         });
+        return result;
       } catch (error) {
         console.error(
           `Failed to update support settings for tray type "${trayType}"`,
@@ -325,7 +317,7 @@ export const useSupportDistanceOverrides = ({
         }));
       }
     },
-    [inputs, supportIds, isAdmin, project, reloadProject, showToast, token]
+    [inputs, supportIds, isAdmin, project, writeSettings, showToast, token]
   );
 
   const fields: SupportDistanceOverrideField[] = useMemo(() => {

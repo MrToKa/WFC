@@ -18,6 +18,7 @@ import { materialsRouter } from './routes/materialsRoutes.js';
 import { materialComponentsRouter, materialTrayCadRouter } from './materialCad/routes.js';
 import { cadDesignEnabled } from './cadDesign/configuration.js';
 import { projectsRouter } from './routes/projectsRoutes.js';
+import { backgroundOperations } from './routes/backgroundOperations.js';
 import { templateFilesRouter } from './routes/templateFilesRoutes.js';
 import { checkAssistantKey } from './assistant/keyLease.js';
 import { accountApiKeyRouter } from './routes/accountApiKey.js';
@@ -165,6 +166,7 @@ export const createApp = (): Express => {
   }
   app.use('/api/materials', materialsRouter);
   app.use('/api/templates', templateFilesRouter);
+  app.get('/api/operations', authenticate, requireAdmin, backgroundOperations(pool));
   app.use('/api/projects', projectsRouter);
 
   return app;

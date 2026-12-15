@@ -37,7 +37,7 @@ export type TrayMeasurements = Record<
 >;
 export async function fetchTrays(
   projectId: string,
-  options: { drawingMetrics?: true; token?: string } = {},
+  options: { drawingMetrics?: true; token?: string; signal?: AbortSignal } = {},
 ): Promise<{
   trays: Tray[];
   measurements?: TrayMeasurements;
@@ -50,6 +50,7 @@ export async function fetchTrays(
     freeSpaceByTrayId?: Record<string, number | null>;
   }>(`/api/projects/${projectId}/trays${options.drawingMetrics ? '?drawingMetrics=1' : ''}`, {
     token: options.token,
+    signal: options.signal,
   });
   if (options.drawingMetrics) {
     const parsed = projectDrawingMetricsSchema.safeParse(response);

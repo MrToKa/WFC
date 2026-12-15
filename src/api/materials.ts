@@ -121,10 +121,10 @@ export async function deleteStandardMaterial(
 }
 
 // Material Cable Types
-export async function fetchMaterialCableTypes(): Promise<{
+export async function fetchMaterialCableTypes(signal?: AbortSignal): Promise<{
   cableTypes: MaterialCableType[];
 }> {
-  return request<{ cableTypes: MaterialCableType[] }>('/api/materials/cable-types');
+  return request<{ cableTypes: MaterialCableType[] }>('/api/materials/cable-types', { signal });
 }
 
 export async function createMaterialCableType(
@@ -880,6 +880,7 @@ export async function getMaterialSupportTemplate(token: string): Promise<Blob> {
 
 // Material Supports
 export async function fetchMaterialSupports(options?: {
+  signal?: AbortSignal;
   page?: number;
   pageSize?: number;
 }): Promise<{ supports: MaterialSupport[]; pagination: PaginationMeta }> {
@@ -897,6 +898,7 @@ export async function fetchMaterialSupports(options?: {
 
   return request<{ supports: MaterialSupport[]; pagination: PaginationMeta }>(
     `/api/materials/supports${query ? `?${query}` : ''}`,
+    { signal: options?.signal },
   );
 }
 

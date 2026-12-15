@@ -14,6 +14,7 @@ import {
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { SignOut20Regular } from '@fluentui/react-icons';
 import { ThemeToggle } from '@/components/ThemeToggle';
+import { OperationsButton, OperationsProvider } from '@/components/ProjectOperations';
 import { canReadCatalogs } from '@/utils/permissions';
 import { useAuth } from '@/context/AuthContext';
 
@@ -168,7 +169,13 @@ const useStyles = makeStyles({
   },
 });
 
-export const AppShell = () => {
+export const AppShell = () => (
+  <OperationsProvider>
+    <ShellContent />
+  </OperationsProvider>
+);
+
+const ShellContent = () => {
   const styles = useStyles();
   const navigate = useNavigate();
   const { pathname } = useLocation();
@@ -213,6 +220,7 @@ export const AppShell = () => {
             ))}
           </nav>
           <div className={styles.headerActions}>
+            <OperationsButton />
             <ThemeToggle />
             {user ? (
               <>

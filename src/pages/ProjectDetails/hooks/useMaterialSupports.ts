@@ -35,6 +35,7 @@ export const useMaterialSupports = ({
 
   useEffect(() => {
     let cancelled = false;
+    const controller = new AbortController();
     setSupports([]);
 
     const loadSupports = async () => {
@@ -48,12 +49,13 @@ export const useMaterialSupports = ({
 
         while (true) {
           const { supports: pageSupports, pagination } = isAdmin
-            ? await fetchMaterialSupports({ page, pageSize: PAGE_SIZE })
+            ? await fetchMaterialSupports({ page, pageSize: PAGE_SIZE, signal: controller.signal })
             : {
-                supports: projectId ? (await fetchProjectTrayData(projectId)).supports : [],
+                supports: projectId ? (await fetchProjectTrayData(projectId, controller.signal)).supports : [],
                 pagination: null,
               };
 
+          if (cancelled) return;
           loaded.push(...pageSupports);
 
           if (!pagination || pagination.totalPages === 0 || page >= pagination.totalPages) {
@@ -68,8 +70,8 @@ export const useMaterialSupports = ({
           setSupports(loaded);
         }
       } catch (error) {
-        console.error('Failed to load supports', error);
         if (!cancelled) {
+          console.error('Failed to load supports', error);
           const message = error instanceof ApiError ? error.message : 'Failed to load supports.';
           setSupportsError(message);
           if (isAdmin) {
@@ -91,6 +93,7 @@ export const useMaterialSupports = ({
 
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [isAdmin, projectId, showToast]);
 

@@ -119,6 +119,7 @@ export const useProjectFilesSection = ({
 }: UseProjectFilesSectionParams): UseProjectFilesSectionResult => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const latestRequest = useRef(0);
+  const pendingRead = useRef<AbortController | null>(null);
   const [files, setFiles] = useState<ProjectFile[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
@@ -157,6 +158,8 @@ export const useProjectFilesSection = ({
   const reloadFiles = useCallback(
     async (options?: { showSpinner?: boolean }) => {
       const request = ++latestRequest.current;
+      pendingRead.current?.abort();
+      pendingRead.current = new AbortController();
       if (!projectId || !token) {
         setFiles([]);
         setIsLoading(false);
@@ -173,7 +176,7 @@ export const useProjectFilesSection = ({
       setError(null);
 
       try {
-        const response = await fetchProjectFiles(projectId, token);
+        const response = await fetchProjectFiles(projectId, token, pendingRead.current.signal);
         if (request !== latestRequest.current) return;
         setFiles(response.files);
       } catch (err) {
@@ -196,6 +199,7 @@ export const useProjectFilesSection = ({
     void reloadFiles({ showSpinner: true });
     return () => {
       latestRequest.current += 1;
+      pendingRead.current?.abort();
     };
   }, [reloadFiles]);
 

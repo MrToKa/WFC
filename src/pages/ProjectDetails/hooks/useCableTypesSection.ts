@@ -142,6 +142,7 @@ export const useCableTypesSection = ({
 }: UseCableTypesSectionParams): UseCableTypesSectionResult => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const latestRequest = useRef(0);
+  const pendingRead = useRef<AbortController | null>(null);
   const projectSnapshot = defaultProjectSnapshot(project);
 
   const [cableTypes, setCableTypes] = useState<CableType[]>([]);
@@ -286,6 +287,8 @@ export const useCableTypesSection = ({
   const reloadCableTypes = useCallback(
     async ({ showSpinner = true }: { showSpinner?: boolean } = {}) => {
       const request = ++latestRequest.current;
+      pendingRead.current?.abort();
+      pendingRead.current = new AbortController();
       if (!projectId) {
         setCableTypes([]);
         setIsLoading(false);
@@ -302,7 +305,7 @@ export const useCableTypesSection = ({
       setError(null);
 
       try {
-        const response = await fetchCableTypes(projectId);
+        const response = await fetchCableTypes(projectId, pendingRead.current.signal);
         if (request !== latestRequest.current) return;
         setCableTypes(sortCableTypes(response.cableTypes));
         setPage(1);
@@ -338,11 +341,13 @@ export const useCableTypesSection = ({
     void reloadCableTypes({ showSpinner: true });
     return () => {
       latestRequest.current += 1;
+      pendingRead.current?.abort();
     };
   }, [projectId, reloadCableTypes]);
 
   useEffect(() => {
     let active = true;
+    const controller = new AbortController();
 
     const loadMaterialCableTypes = async () => {
       if (!token) {
@@ -354,7 +359,7 @@ export const useCableTypesSection = ({
       setMaterialCableTypesError(null);
 
       try {
-        const response = await fetchMaterialCableTypes();
+        const response = await fetchMaterialCableTypes(controller.signal);
 
         if (!active) {
           return;
@@ -385,6 +390,7 @@ export const useCableTypesSection = ({
 
     return () => {
       active = false;
+      controller.abort();
     };
   }, [sortMaterialCableTypes, token]);
 

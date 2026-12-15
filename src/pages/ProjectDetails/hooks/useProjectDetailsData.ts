@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, Project, fetchProject, updateProject } from '@/api/client';
 
 type UseProjectDetailsDataParams = {
+  compact?: boolean;
   projectId?: string;
   token?: string | null;
 };
@@ -17,6 +18,7 @@ type UseProjectDetailsDataResult = {
 };
 
 export const useProjectDetailsData = ({
+  compact = false,
   projectId,
   token,
 }: UseProjectDetailsDataParams): UseProjectDetailsDataResult => {
@@ -24,12 +26,17 @@ export const useProjectDetailsData = ({
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const latestRequest = useRef(0);
-  const identity = useMemo(() => ({ projectId, token }), [projectId, token]);
+  const pending = useRef<AbortController | null>(null);
+  const identity = useMemo(() => ({ projectId, token, compact }), [projectId, token, compact]);
   const currentIdentity = useRef(identity);
   currentIdentity.current = identity;
   const [settledIdentity, setSettledIdentity] = useState<typeof identity | null>(null);
 
   const loadProject = useCallback(async (options?: { showSpinner?: boolean }) => {
+    if (currentIdentity.current !== identity) return;
+    pending.current?.abort();
+    const controller = new AbortController();
+    pending.current = controller;
     const request = ++latestRequest.current;
     if (!projectId || token === null || token === '') {
       setError(!projectId ? 'Project not found.' : 'Sign in to view this project.');
@@ -43,7 +50,8 @@ export const useProjectDetailsData = ({
     setError(null);
 
     try {
-      const response = await (typeof token === 'string' ? fetchProject(projectId, token) : fetchProject(projectId));
+      const response = await fetchProject(projectId, token ?? undefined, { compact, signal: controller.signal });
+      if (response.project.id !== projectId) throw new Error('Project mismatch');
       if (request !== latestRequest.current) return;
       setProject(response.project);
     } catch (err) {
@@ -63,12 +71,13 @@ export const useProjectDetailsData = ({
         setSettledIdentity(identity);
       }
     }
-  }, [projectId, token, identity]);
+  }, [projectId, token, identity, compact]);
 
   useEffect(() => {
     setProject(null);
     void loadProject();
     return () => {
+      pending.current?.abort();
       latestRequest.current += 1;
     };
   }, [loadProject]);

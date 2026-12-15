@@ -1,3 +1,4 @@
+import { useSettingsDraft } from '@/pages/ProjectDetails/SettingsControls';
 import { Button, Checkbox, Spinner, tokens } from '@fluentui/react-components';
 import { useRoutingPurposePolicy } from '@/pages/ProjectDetails/hooks/useRoutingPurposePolicy';
 
@@ -25,6 +26,7 @@ export function routingPurposeDisplayLabels(keys: readonly (string | null)[]): M
 
 export function RoutingPurposePolicyCard({ projectId, loadedProjectId, token, isAdmin, className }: Props) {
   const state = useRoutingPurposePolicy({ projectId, loadedProjectId, token, isAdmin });
+  useSettingsDraft('Routing permissions', state.dirty);
   const displayLabels = routingPurposeDisplayLabels(state.rows.map(row => row.purposeKey));
   if (!isAdmin || !projectId || projectId !== loadedProjectId || !token) return null;
   return <section className={className} aria-label="Path Finder routing permissions">
@@ -63,6 +65,7 @@ export function RoutingPurposePolicyCard({ projectId, loadedProjectId, token, is
             const display = row.purposeKey === null ? undefined : displayLabels.get(row.purposeKey);
             const accessibleLabel = display?.label ?? label;
             const unavailable = row.categories.filter(category => !state.cablePurposes.includes(category));
+            const before = row.dirty ? state.snapshot?.policy.rules.find(rule => rule.purposeKey === row.purposeKey)?.allowedCategories : undefined;
             const activeCategories = row.categories.filter(category => state.cablePurposes.includes(category));
             return <tr key={row.purposeKey ?? 'missing-purpose'} style={{ borderTop: `1px solid ${tokens.colorNeutralStroke2}` }}>
               <th scope="row" style={{ textAlign: 'left', fontWeight: tokens.fontWeightRegular, padding: '8px 4px', overflowWrap: 'anywhere' }}>
@@ -74,6 +77,7 @@ export function RoutingPurposePolicyCard({ projectId, loadedProjectId, token, is
                 aria-label={`${category} for ${accessibleLabel}`} checked={row.categories.includes(category)} disabled={!state.canEdit || row.blocked}
                 onChange={(_, data) => { if (row.purposeKey !== null) state.toggle(row.purposeKey, category, data.checked === true); }} /></td>)}
               <td>{row.configured ? activeCategories.length ? 'Configured' : unavailable.length ? 'Needs configuration' : 'Excluded' : 'Unconfigured'}{row.blocked ? ' · Routing identity issue' : ''}{row.dirty ? ' · Unsaved' : ''}
+                {row.dirty && <div>Previously · {before ? before.join(', ') || 'Excluded' : 'Unconfigured'}</div>}
                 {unavailable.length ? <div style={{ fontSize: tokens.fontSizeBase200 }}>No matching Cable types Purpose: {unavailable.join(', ')}. Select current purposes or reset this row.</div> : null}
               </td>
               <td><div style={{ display: 'flex', gap: 4 }}><Button size="small" aria-label={`Exclude ${accessibleLabel}`} disabled={!state.canEdit || row.blocked || row.configured && !row.categories.length}

@@ -115,6 +115,12 @@ beforeEach(() => {
       }
       if (path === '/api/users/me/openai-key') return json({configured:false});
       if (path === '/api/users/me') return json({ user: { ...basicUser, role } });
+      if (path.endsWith('/overview')) return json({
+        projectId: path.split('/')[3], updatedAt: project.updatedAt,
+        network: { status: 'Not prepared', version: null }, recent: [],
+        cables: { all: 0, routed: 0, unrouted: 0, missing: 0, protected: 0, review: 0 },
+        trays: { trays: 0, below: null, over: null, measured: 0, measuredAt: null },
+      });
       if (path === '/api/users/me/cable-list-columns') return json({ columns: ['cableId', 'revision', 'mto', 'tag', 'typeName', 'fromLocation', 'toLocation', 'routing', 'designLength', 'actions'] });
       if (path === '/api/variables') return json({version:1,base:null,revision:1,changes:[],resolverRevision:2});
       if (path === '/api/projects') return json({ projects: role === 'engineer' ? [project] : [] });
@@ -178,6 +184,39 @@ afterEach(async () => {
   await act(async () => {});
   vi.unstubAllGlobals();
 });
+
+it('opens an overview metric without preloading engineering lists, drawings or a viewer', async () => {
+  const key = '2jcp.grid.v1.' + JSON.stringify([basicUser.id, projectId, 'cables']);
+  sessionStorage.setItem(key, JSON.stringify({
+    page: 5, size: 20, quick: 'Protected', criteria: 'tag', query: 'stale', selection: 'old', sort: [],
+  }));
+  onTestFinished(() => { sessionStorage.removeItem(key); });
+  const router = mount('/projects/' + projectId);
+  const metric = await screen.findByRole('link', { name: 'Routed 0' }, {timeout:30000});
+  expect(screen.getByRole('link', { name: 'Over capacity Unknown' })).toHaveAttribute('href', '/projects/' + projectId + '?tab=trays&metric=over');
+  expect(requests.some(path => /\/(cables|cable-types|trays|tray-data|files|viewer-sessions)$/.test(path))).toBe(false);
+  expect(document.querySelector('iframe')).toBeNull();
+  fireEvent.click(metric);
+  await waitFor(() => expect(router.state.location.search).toBe('?tab=cable-list&metric=routed'));
+  expect(await screen.findByRole('button', { name: 'Routed', pressed: true })).toBeVisible();
+  expect(JSON.parse(sessionStorage.getItem(key)!)).toMatchObject({
+    page: 1, quick: 'Routed', criteria: 'all', query: '', selection: null,
+  });
+  expect(mutations).toEqual([]);
+}, 60000);
+
+it('leaves untouched project settings without a warning or a recalculation', async () => {
+  role = 'engineer';
+  projectEditable = true;
+  const router = mount('/projects/' + projectId + '?tab=settings');
+  await screen.findByRole('heading', { name: 'Project settings' }, { timeout: 30000 });
+  await act(async () => {});
+  expect(screen.queryByRole('table', { name: 'Review unsaved settings' })).toBeNull();
+  await act(async () => { await router.navigate('/projects/' + otherProjectId); });
+  expect(await screen.findByRole('heading', { name: /P-002/ })).toBeVisible();
+  expect(screen.queryByText('Leave without saving?')).toBeNull();
+  expect(mutations).toEqual([]);
+}, 60000);
 
 describe('project model selection permissions', () => {
   it.each([

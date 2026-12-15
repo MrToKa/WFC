@@ -1,30 +1,15 @@
+import { routingSummary } from '../../../shared/projectOverview';
 import { routingDiagnosticText } from '../../../shared/cableRoutingLabels';
 import type { CSSProperties } from 'react';
 import { Tooltip, tokens } from '@fluentui/react-components';
 import type { Cable } from '@/api/client';
 import {
   CABLE_ROUTING_PALETTE,
-  cableRoutingTone,
-  emptyRoutingControl,
   executionRoutingReasons,
 } from '../../../shared/cableRoutingControl';
 
 export function cableRoutingPresentation(cable: Cable) {
-  const control = cable.routingControl ?? {
-    ...emptyRoutingControl(),
-    manualRouting: cable.routing,
-    manualProtected: Boolean(cable.routing),
-  };
-  const automatic = cable.autoCalculatedRouting ?? null;
-  const stale =
-    ['pending', 'stale', 'invalid'].includes(cable.manualRouteLengthStatus ?? '') ||
-    ['stale', 'failed', 'blocked', 'unavailable'].includes(cable.autoRoutingStatus ?? '');
-  const tone = cableRoutingTone(
-    control,
-    automatic,
-    stale || Boolean(cable.routingDiagnostics?.length),
-    cable.routing,
-  );
+  const { control, automatic, tone } = routingSummary(cable);
   const facts = {
     installLength: cable.installLength,
     pullDate: cable.pullDate,

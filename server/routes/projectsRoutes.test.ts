@@ -36,7 +36,7 @@ const handlerFor = (method: string, path: string): Handler => {
 };
 
 const responseStub = () => {
-  const response = { status: vi.fn(), json: vi.fn() };
+  const response = { status: vi.fn(), json: vi.fn(), setHeader: vi.fn() };
   response.status.mockReturnValue(response);
   return response as unknown as Response;
 };
@@ -60,6 +60,46 @@ beforeEach(() => {
 });
 
 afterEach(() => vi.restoreAllMocks());
+
+describe('project directory', () => {
+  it('omits full history only for an explicitly compact project read', async () => {
+    database.query.mockResolvedValue({ rows: [projectRow] });
+    for (const compact of ['1', undefined]) {
+      const request = { params: { projectId }, query: { compact } } as unknown as Request;
+      const response = responseStub();
+      await handlerFor('get', '/:projectId')(request, response);
+      expect(response.json).toHaveBeenCalledWith({
+        project: expect.objectContaining({ id: projectId, canEdit: false, trayPurposeTemplates: {} }),
+      });
+    }
+    expect(database.query.mock.calls[0][0]).not.toContain('p.change_log');
+    expect(database.query.mock.calls[1][0]).toContain('p.change_log');
+  });
+
+  it('reads active model status and edit rights with the same project access query', async () => {
+    database.query.mockResolvedValue({
+      rows: [
+        { ...projectRow, model_status: 'ready', can_edit: true },
+        { ...projectRow, id: fileId, model_status: 'unavailable', can_edit: false },
+      ],
+    });
+    const response = responseStub();
+    await handlerFor('get', '/')({ userId: 'engineer-id', role: 'engineer' } as unknown as Request, response);
+    expect(database.query).toHaveBeenCalledOnce();
+    const [sql, args] = database.query.mock.calls[0];
+    expect(args).toEqual([false, 'engineer-id', true]);
+    expect(sql).toContain('LEFT JOIN project_model_selections selection ON selection.project_id = p.id');
+    expect(sql).toContain('model.project_id = p.id AND model.id = selection.active_model_version_id');
+    expect(sql).toContain("WHEN selection.active_model_version_id IS NULL THEN 'not-selected'");
+    expect(sql).toContain("model.state = 'ready' AND model.health = 'healthy'");
+    expect(sql).toContain('access.project_id = p.id AND access.user_id = $2');
+    expect(response.setHeader).toHaveBeenCalledWith('Cache-Control', 'private, no-store');
+    expect(response.json).toHaveBeenCalledWith({ projects: [
+      expect.objectContaining({ id: projectId, modelStatus: 'ready', canEdit: true }),
+      expect.objectContaining({ id: fileId, modelStatus: 'unavailable', canEdit: false }),
+    ] });
+  });
+});
 
 describe('project mutations', () => {
   it.each([true, false])('persists automatic free-space rerouting=%s through a partial layout merge', async flag => {

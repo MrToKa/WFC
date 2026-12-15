@@ -1,13 +1,20 @@
 import { useState, useCallback, useLayoutEffect, type SetStateAction } from 'react';
 import { z } from 'zod';
-import type { Cable, Tray } from '@/api/client';
-import type { TrayMeasurements } from '@/api/trays';
+import type { Cable } from '@/api/client';
+import {
+  capacity,
+  classifyCable,
+  cableMetrics,
+  trayMetrics,
+} from '../../../shared/projectOverview';
+export { capacity };
 import { cableRoutingPresentation } from '@/components/pathfinder/CableRoutingValue';
 import { obstacleTextParts } from '@/components/pathfinder/ObstacleModelLink';
 
 export const cableFilters = [
   'All cables',
   'Needs review',
+  'Routed',
   'Unrouted',
   'Protected',
   'Manual',
@@ -34,6 +41,12 @@ const stateSchema = z.object({
   sort: z.array(z.object({ id: z.string(), desc: z.boolean() })).max(30),
 });
 type State = z.infer<typeof stateSchema>;
+export function overviewFilter(tab: string, metric: string | null): Partial<State> | null {
+  const labels: Record<string, string> | null =
+    tab === 'cable-list' ? cableMetrics : tab === 'trays' ? trayMetrics : null;
+  if (!metric || !labels || !Object.hasOwn(labels, metric)) return null;
+  return { quick: labels[metric], query: '', criteria: 'all', page: 1, selection: null };
+}
 type Sort = State['sort'];
 export type GridView = State & {
   scope: string;
@@ -123,73 +136,15 @@ export function orderBy<T extends { id: string }>(
   });
 }
 export function matchesCable(c: Cable, filter: string) {
-  switch (filter) {
-    case 'All cables':
-      return true;
-    case 'Missing locations':
-      return !c.fromLocation?.trim() || !c.toLocation?.trim();
-    case 'Unrouted':
-      return !c.routing?.trim();
-    case 'With obstacles':
-      return obstacleTextParts(c.remarks ?? '', true).some((p) => p.dbId !== undefined);
-    case 'Needs review':
-      return (
-        cableRoutingPresentation(c).tone === 'warning' ||
-        !c.routing?.trim() ||
-        !c.fromLocation?.trim() ||
-        !c.toLocation?.trim() ||
-        !!c.routingDiagnostics?.length
-      );
-    case 'Manual':
-      return !!cableRoutingPresentation(c).control.manualRouting?.trim();
-    case 'Protected': {
-      const control = cableRoutingPresentation(c).control;
-      return control.manualProtected || control.executionLocked;
-    }
-    default:
-      return true;
-  }
+  if (filter === 'With obstacles')
+    return obstacleTextParts(c.remarks ?? '', true).some((p) => p.dbId !== undefined);
+  if (filter === 'Manual') return !!cableRoutingPresentation(c).control.manualRouting?.trim();
+  const key = (Object.keys(cableMetrics) as (keyof typeof cableMetrics)[]).find(
+    (k) => cableMetrics[k] === filter,
+  );
+  return !key || key === 'all' || classifyCable(c)[key];
 }
 
-export function capacity(
-  tray: Tray,
-  percent: number | null | undefined,
-  widths: TrayMeasurements[string] | undefined,
-  min: number | null,
-  max: number | null,
-) {
-  const width = tray.widthMm;
-  if (!width || width <= 0 || !tray.heightMm || tray.heightMm <= 0)
-    return { status: 'No data', reason: 'Check the tray width and height in Details.' };
-  if (percent == null || !Number.isFinite(percent))
-    return {
-      status: 'Not verified',
-      reason:
-        tray.purpose?.trim().toLowerCase() === 'type a (pink color) for mv cables'
-          ? 'Excluded from project free-space calculations.'
-          : 'Check the drawing and cable data in Details.',
-    };
-  const free = widths?.freeWidthMm ?? (percent * width) / 100;
-  const reduction = min === null ? null : Math.max(0, (width * (min - percent)) / 100);
-  const status =
-    free < 0
-      ? 'Over capacity'
-      : min !== null && percent < min
-        ? 'Below reserve'
-        : max !== null && percent > max
-          ? 'Above target'
-          : min === null && max === null
-            ? 'No target'
-            : 'Within target';
-  return {
-    status,
-    free,
-    occupied: widths?.occupiedWidthMm,
-    deficit: Math.max(0, -free),
-    reduction,
-    percent,
-  };
-}
 export type TrayCapacity = ReturnType<typeof capacity>;
 export function pageOf(rows: { id: string }[], id: string | null, size: number) {
   if (!id) return 0;

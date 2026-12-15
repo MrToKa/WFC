@@ -25,6 +25,7 @@ export class ApiError extends Error {
 }
 
 type RequestOptions = {
+  signal?: AbortSignal;
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: unknown;
   token?: string;
@@ -128,7 +129,8 @@ const readJson = async (response: Response): Promise<unknown> => {
   }
   try {
     return await response.json();
-  } catch {
+  } catch (error) {
+    if (isRecord(error) && error.name === 'AbortError') throw error;
     // Preserve HTTP status for authorization and validation errors, even when a
     // proxy returns an empty or malformed response body.
     if (!response.ok) return null;
@@ -151,6 +153,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
 
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method: options.method ?? 'GET',
+    signal: options.signal,
     headers,
     body: form ?? (options.body !== undefined ? JSON.stringify(options.body) : undefined),
   });

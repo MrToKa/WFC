@@ -10,6 +10,7 @@ export type Project = {
   changeLog?: ProjectChangeLogEntry[];
   id: string;
   canEdit?: boolean;
+  modelStatus?: 'ready' | 'unavailable' | 'not-selected';
   projectNumber: string;
   name: string;
   customer: string;

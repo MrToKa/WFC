@@ -5,6 +5,7 @@ import type { ProjectRow } from '../models/project.js';
 export const ensureProjectExists = async (
   projectId: string,
   database: Pick<PoolClient, 'query'> = pool,
+  options: { compact?: boolean } = {},
 ): Promise<ProjectRow | null> => {
   if (!projectId) {
     return null;
@@ -14,7 +15,7 @@ export const ensureProjectExists = async (
     `
       SELECT
         p.id,
-        p.change_log,
+        ${options.compact ? "'[]'::jsonb AS change_log" : 'p.change_log'},
         p.project_number,
         p.name,
         p.customer,

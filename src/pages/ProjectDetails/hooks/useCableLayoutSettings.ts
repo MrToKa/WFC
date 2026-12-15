@@ -1,6 +1,7 @@
+import { useSettingsWrite, type ReloadSettings, type SaveResult } from './useSettingsWrite';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { ApiError, Project, updateProject } from '@/api/client';
+import { ApiError, Project } from '@/api/client';
 import type { CableBundleSpacing } from '@/api/types';
 
 import { parseNumberInput } from '../../ProjectDetails.utils';
@@ -108,9 +109,9 @@ export type CableSpacingController = {
   onInputChange: (value: string) => void;
   onMinFreeSpaceChange: (value: string) => void;
   onMaxFreeSpaceChange: (value: string) => void;
-  onSave: () => Promise<void>;
-  onToggleConsiderBundleSpacingAsFree: (value: boolean) => Promise<void>;
-  onToggleAutoRerouteForFreeSpace: (value: boolean) => Promise<void>;
+  onSave: () => Promise<SaveResult>;
+  onToggleConsiderBundleSpacingAsFree: (value: boolean) => Promise<SaveResult>;
+  onToggleAutoRerouteForFreeSpace: (value: boolean) => Promise<SaveResult>;
 };
 
 export type CableCategoryController = {
@@ -145,7 +146,7 @@ export type CableCategoryController = {
   onTrefoilChange: (value: boolean) => void;
   onTrefoilSpacingChange: (value: boolean) => void;
   onPhaseRotationChange: (value: boolean) => void;
-  onSave: () => Promise<void>;
+  onSave: () => Promise<SaveResult>;
 };
 
 type UseCableLayoutSettingsParams = {
@@ -153,7 +154,7 @@ type UseCableLayoutSettingsParams = {
   token: string | null;
   isAdmin: boolean;
   showToast: ShowToast;
-  reloadProject: () => Promise<void>;
+  reloadProject: ReloadSettings;
 };
 
 type UseCableLayoutSettingsResult = {
@@ -233,6 +234,7 @@ export const useCableLayoutSettings = ({
   showToast,
   reloadProject
 }: UseCableLayoutSettingsParams): UseCableLayoutSettingsResult => {
+  const writeSettings = useSettingsWrite(project?.id, token, isAdmin, reloadProject, showToast);
   const [spacingInput, setSpacingInput] = useState<string>('');
   const [spacingError, setSpacingError] = useState<string | null>(null);
   const [spacingSaving, setSpacingSaving] = useState<boolean>(false);
@@ -273,7 +275,7 @@ export const useCableLayoutSettings = ({
       project?.cableLayout?.cableSpacing ?? DEFAULT_CABLE_SPACING;
     setSpacingInput(String(currentValue));
     setSpacingError(null);
-  }, [project?.cableLayout?.cableSpacing]);
+  }, [rerouteOwner, project?.cableLayout?.cableSpacing]);
 
   useEffect(() => {
     const minValue = project?.cableLayout?.minFreeSpacePercent ?? null;
@@ -281,7 +283,7 @@ export const useCableLayoutSettings = ({
       minValue !== null && minValue !== undefined ? String(minValue) : ''
     );
     setMinFreeSpaceError(null);
-  }, [project?.cableLayout?.minFreeSpacePercent]);
+  }, [rerouteOwner, project?.cableLayout?.minFreeSpacePercent]);
 
   useEffect(() => {
     const maxValue = project?.cableLayout?.maxFreeSpacePercent ?? null;
@@ -289,23 +291,38 @@ export const useCableLayoutSettings = ({
       maxValue !== null && maxValue !== undefined ? String(maxValue) : ''
     );
     setMaxFreeSpaceError(null);
-  }, [project?.cableLayout?.maxFreeSpacePercent]);
+  }, [rerouteOwner, project?.cableLayout?.maxFreeSpacePercent]);
 
   useEffect(() => {
     setConsiderBundleSpacingAsFree(
       Boolean(project?.cableLayout?.considerBundleSpacingAsFree)
     );
-  }, [project?.cableLayout?.considerBundleSpacingAsFree]);
+  }, [rerouteOwner, project?.cableLayout?.considerBundleSpacingAsFree]);
 
   useEffect(() => {
     setRerouteDraft(previous => previous?.owner === rerouteOwner && previous.saving ? previous : null);
   }, [rerouteOwner, project?.cableLayout?.autoRerouteForFreeSpace]);
 
+  const baseline = useRef<Partial<Record<CategoryKey, string>>>({});
   useEffect(() => {
-    setCategoryInputs(createInitialCategoryInputs(project));
-    setCategoryErrors(createInitialCategoryErrors());
+    const inputs: Partial<Record<CategoryKey, CategoryInputState>> = {};
+    const errors: Partial<Record<CategoryKey, CategoryErrorState>> = {};
+    for (const key of CATEGORY_KEYS) {
+      const next = JSON.stringify([rerouteOwner, project?.cableLayout?.[key]]);
+      if (baseline.current[key] === next) continue;
+      baseline.current[key] = next;
+      inputs[key] = formatCategoryInput(project, key);
+      errors[key] = {};
+    }
+    if (!Object.keys(inputs).length) return;
+    setCategoryInputs(previous => ({ ...previous, ...inputs }));
+    setCategoryErrors(previous => ({ ...previous, ...errors }));
+  }, [project, rerouteOwner]);
+
+  useEffect(() => {
+    setSpacingSaving(false);
     setCategorySaving(createInitialSavingState());
-  }, [project]);
+  }, [rerouteOwner]);
 
   const handleSpacingChange = useCallback((value: string) => {
     setSpacingInput(value);
@@ -416,18 +433,19 @@ export const useCableLayoutSettings = ({
     setMaxFreeSpaceError(null);
 
     try {
-      await updateProject(token, project.id, {
+      const result = await writeSettings({
         cableLayout: {
           cableSpacing: nextValue,
           minFreeSpacePercent: nextMin,
           maxFreeSpacePercent: nextMax
         }
       });
-      await reloadProject();
+      if (result !== 'saved') return result;
       showToast({
         intent: 'success',
         title: `${label} updated`
       });
+      return result;
     } catch (error) {
       console.error('Failed to update cable spacing', error);
       const message =
@@ -448,7 +466,7 @@ export const useCableLayoutSettings = ({
     maxFreeSpaceInput,
     minFreeSpaceInput,
     project,
-    reloadProject,
+    writeSettings,
     showToast,
     spacingInput,
     token
@@ -495,16 +513,17 @@ export const useCableLayoutSettings = ({
       setSpacingError(null);
 
       try {
-        await updateProject(token, project.id, {
+        const result = await writeSettings({
           cableLayout: {
             considerBundleSpacingAsFree: checked
           }
         });
-        await reloadProject();
+        if (result !== 'saved') return result;
         showToast({
           intent: 'success',
           title: `${label} updated`
         });
+        return result;
       } catch (error) {
         console.error('Failed to update bundle spacing preference', error);
         const message =
@@ -525,7 +544,7 @@ export const useCableLayoutSettings = ({
       considerBundleSpacingAsFree,
       isAdmin,
       project,
-      reloadProject,
+      writeSettings,
       showToast,
       token
     ]
@@ -556,12 +575,12 @@ export const useCableLayoutSettings = ({
     const current = () => pendingReroute.current === ticket && liveRerouteOwner.current === ticket.owner;
     setRerouteDraft({ owner: ticket.owner, checked, saving: true, error: null });
     try {
-      await updateProject(token, project.id, { cableLayout: { autoRerouteForFreeSpace: checked } });
+      const result = await writeSettings({ cableLayout: { autoRerouteForFreeSpace: checked } });
       if (!current()) return;
-      await reloadProject();
-      if (!current()) return;
+      if (!result) return;
       setRerouteDraft({ owner: ticket.owner, checked, saving: false, error: null });
-      showToast({ intent: 'success', title: 'Automatic rerouting updated' });
+      if (result === 'saved') showToast({ intent: 'success', title: 'Automatic rerouting updated' });
+      return result;
     } catch (error) {
       if (!current()) return;
       const message = error instanceof ApiError ? error.message : 'Failed to update automatic rerouting.';
@@ -570,7 +589,7 @@ export const useCableLayoutSettings = ({
     } finally {
       if (pendingReroute.current === ticket) pendingReroute.current = null;
     }
-  }, [autoRerouteForFreeSpace, isAdmin, project, reloadProject, rerouteOwner, showToast, token]);
+  }, [autoRerouteForFreeSpace, isAdmin, project, writeSettings, rerouteOwner, showToast, token]);
 
   const handleMaxRowsChange = useCallback((key: CategoryKey, value: string) => {
     setCategoryInputs((previous) => ({
@@ -799,16 +818,17 @@ export const useCableLayoutSettings = ({
       }
 
       try {
-        await updateProject(token, project.id, {
+        const result = await writeSettings({
           cableLayout: {
             [key]: payload
           }
         });
-        await reloadProject();
+        if (result !== 'saved') return result;
         showToast({
           intent: 'success',
           title: `${config.label} updated`
         });
+        return result;
       } catch (error) {
         console.error(`Failed to update ${config.label}`, error);
         const message =
@@ -831,7 +851,7 @@ export const useCableLayoutSettings = ({
         }));
       }
     },
-    [categoryInputs, isAdmin, project, reloadProject, showToast, token]
+    [categoryInputs, isAdmin, project, writeSettings, showToast, token]
   );
 
   const cableSpacingField = useMemo<CableSpacingController>(

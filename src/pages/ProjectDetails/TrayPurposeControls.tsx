@@ -1,3 +1,4 @@
+import { useSettingsDraft } from './SettingsControls';
 import { useState } from 'react';
 import { Button, Input } from '@fluentui/react-components';
 
@@ -12,6 +13,7 @@ export type TrayPurposeManagement = {
 
 export function AddTrayPurpose({ management, disabled }: { management: TrayPurposeManagement; disabled: boolean }) {
   const [name, setName] = useState('');
+  useSettingsDraft('New tray purpose', Boolean(name.trim()));
   return <div>
     <Input aria-label="New tray purpose" placeholder="New tray purpose" value={name} maxLength={200}
       disabled={disabled || management.busy} onChange={(_, data) => setName(data.value)} />
@@ -27,6 +29,7 @@ export function TrayPurposeNameEditor({ name, management, disabled }: {
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(name);
+  useSettingsDraft('Tray purpose · ' + name, editing && draft.trim() !== name);
   const count = management.counts[name] ?? 0;
   return <div>
     {editing ? <>
@@ -35,6 +38,7 @@ export function TrayPurposeNameEditor({ name, management, disabled }: {
       <Button disabled={disabled || management.busy || !draft.trim() || draft.trim() === name}
         onClick={() => { void management.rename(name, draft.trim().normalize('NFC')).then(saved => { if (saved) setEditing(false); }); }}>Save name</Button>
       <Button disabled={management.busy} onClick={() => { setDraft(name); setEditing(false); }}>Cancel</Button>
+      <p>Current name · {name}</p>
       <p>Renaming updates assigned trays and retains the template and permissions.</p>
     </> : <>
       <span>{name}</span>{' '}

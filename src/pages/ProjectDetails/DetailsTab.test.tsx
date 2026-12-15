@@ -1,3 +1,4 @@
+import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { useState, type ComponentProps } from 'react';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -154,7 +155,7 @@ describe('DetailsTab automatic free-space rerouting', () => {
     expect(checkbox).toHaveAccessibleDescription(/Set and save the minimum tray free space/);
     expect(toggle).not.toHaveBeenCalled();
   });
-  it('uses the actual project threshold and three percentage-point tolerance', () => {
+  it('uses the actual project threshold and three percentage-point tolerance', async () => {
     const toggle = vi.fn(async () => {});
     render(<CapacityDetails min={42} toggle={toggle} />);
     const checkbox = screen.getByRole('checkbox', { name: label });
@@ -162,14 +163,20 @@ describe('DetailsTab automatic free-space rerouting', () => {
     expect(checkbox).toHaveAccessibleDescription(/When enabled, uses the project's minimum free space/);
     expect(checkbox).toHaveAccessibleDescription(/minimum free space \(42%\).*3 percentage points \(39% accepted\)/);
     expect(checkbox).toHaveAccessibleDescription(/the affected cable remains unrouted and other cables continue calculating/);
-    fireEvent.click(checkbox); expect(toggle).toHaveBeenCalledExactlyOnceWith(true);
+    fireEvent.click(checkbox);
+    expect(toggle).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save change' })); });
+    expect(toggle).toHaveBeenCalledExactlyOnceWith(true);
   });
-  it('allows an existing enabled setting to be turned off even if its minimum was removed', () => {
+  it('allows an existing enabled setting to be turned off even if its minimum was removed', async () => {
     const toggle = vi.fn(async () => {});
     render(<CapacityDetails enabled toggle={toggle} />);
     const checkbox = screen.getByRole('checkbox', { name: label });
     expect(checkbox).toBeChecked(); expect(checkbox).toBeEnabled();
-    fireEvent.click(checkbox); expect(toggle).toHaveBeenCalledExactlyOnceWith(false);
+    fireEvent.click(checkbox);
+    expect(toggle).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save change' })); });
+    expect(toggle).toHaveBeenCalledExactlyOnceWith(false);
   });
   it.each([{ canEdit: false, saving: false }, { canEdit: true, saving: true }])('prevents edits with current permissions or while saving: %j', props => {
     render(<CapacityDetails min={42} toggle={vi.fn(async () => {})} {...props} />);
@@ -178,11 +185,11 @@ describe('DetailsTab automatic free-space rerouting', () => {
 });
 
 describe('DetailsTab tray report templates', () => {
-  it('renders a separate metre gap card with three-decimal input and existing read-only behavior', () => {
+  it('renders a separate metre gap card with three-decimal input and existing read-only behavior', async () => {
     const change = vi.fn(), save = vi.fn(async () => {}), numericFields: DetailsProps['numericFields'] = [{ field: 'connectionGap', label: 'Connection gap', unit: 'm', input: '1', decimals: 3, error: null, saving: false, onInputChange: change, onSave: save }];
     const { rerender } = render(<NumericDetails numericFields={numericFields} />), card = screen.getByText('Connection gap').parentElement!;
     expect(within(card).getByText('1 m')).toBeVisible(); const input = within(card).getByRole('spinbutton', { name: 'Update value [m]' }); expect(input).toHaveAttribute('step', '0.001'); expect(input).toHaveAttribute('min', '0.001'); expect(input).toHaveAttribute('max', '100');
-    fireEvent.change(input, { target: { value: '0.25' } }); expect(change).toHaveBeenCalledWith('0.25'); fireEvent.click(within(card).getByRole('button', { name: 'Save' })); expect(save).toHaveBeenCalledOnce();
+    fireEvent.change(input, { target: { value: '0.25' } }); expect(change).toHaveBeenCalledWith('0.25'); await act(async () => { fireEvent.click(within(card).getByRole('button', { name: 'Save' })); }); expect(save).toHaveBeenCalledOnce();
     rerender(<NumericDetails numericFields={numericFields} isAdmin={false} />); expect(screen.getByText('Connection gap')).toBeVisible(); expect(screen.queryByRole('spinbutton', { name: 'Update value [m]' })).toBeNull();
   });
   it('explains the checked Path Finder Auto field, exact allowance order and separate Design approval', () => {
@@ -199,7 +206,7 @@ describe('DetailsTab tray report templates', () => {
     expect(screen.getByRole('region', { name: '3D model' })).toBeInTheDocument();
   });
 
-  it('preserves numeric field draft and explicit save handlers independently of model selection', () => {
+  it('preserves numeric field draft and explicit save handlers independently of model selection', async () => {
     const change = vi.fn();
     const save = vi.fn(async () => {});
     const traySave = vi.fn(async () => {});
@@ -215,7 +222,7 @@ describe('DetailsTab tray report templates', () => {
     expect(change).toHaveBeenCalledExactlyOnceWith('15');
     const numericCard = screen.getByText('Additional bending').parentElement;
     expect(numericCard).not.toBeNull();
-    fireEvent.click(within(numericCard!).getByRole('button', { name: 'Save' }));
+    await act(async () => { fireEvent.click(within(numericCard!).getByRole('button', { name: 'Save' })); });
     expect(save).toHaveBeenCalledOnce();
     expect(traySave).not.toHaveBeenCalled();
   });
@@ -244,6 +251,9 @@ describe('DetailsTab tray report templates', () => {
 
     fireEvent.click(power);
     fireEvent.click(await screen.findByRole('option', { name: 'Tray report.docx' }));
+    expect(onSave).not.toHaveBeenCalled();
+    expect(screen.getByText(/New value .*Tray report.docx/)).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Save change' }));
     expect(onSave).toHaveBeenCalledExactlyOnceWith('power', 'template-1');
     expect(power).toBeDisabled();
     expect(control).toBeDisabled();
@@ -260,7 +270,7 @@ describe('DetailsTab tray report templates', () => {
     render(<StatefulDetails onSave={onSave} canEdit={false} />);
     expect(screen.queryByRole('combobox', { name: 'Tray report template for Power' })).not.toBeInTheDocument();
     expect(screen.queryByRole('combobox', { name: 'Tray report template for Control' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('option')).not.toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Tray report.docx' })).not.toBeInTheDocument();
     expect(onSave).not.toHaveBeenCalled();
     expect(screen.queryByText('Tray report templates')).not.toBeInTheDocument();
   });
@@ -282,5 +292,67 @@ describe('project purpose catalog management in Details', () => {
   it('blocks full-map template changes during an atomic purpose rename', () => {
     render(<CatalogDetails busy />);
     for (const select of screen.getAllByRole('combobox', { name: /Tray report template for/ })) expect(select).toBeDisabled();
+  });
+});
+
+describe('Project settings review', () => {
+  const numericFields: DetailsProps['numericFields'] = [
+    { field: 'connectionGap', label: 'Connection gap', input: '2', unit: 'm', decimals: 3, error: null,
+      saving: false, onInputChange: vi.fn(), onSave: async () => 'saved' },
+    { field: 'endConnectionLength', label: 'End reserve', input: '7', unit: 'm', decimals: 1, error: null,
+      saving: false, onInputChange: vi.fn(), onSave: async () => {} },
+  ];
+
+  it('keeps the comparison visible across sections and reports independent failures', async () => {
+    render(<NumericDetails numericFields={numericFields} />);
+    const section = screen.getByRole('combobox', { name: 'Settings section' });
+    expect(within(section).queryByRole('option', { name: 'Permissions' })).toBeNull();
+    fireEvent.change(section, { target: { value: 'Routing' } });
+    expect(screen.getByText('End reserve')).not.toBeVisible();
+    const review = screen.getByRole('table', { name: 'Review unsaved settings' });
+    expect(within(review).getByRole('row', { name: 'Connection gap [m] 1 2' })).toBeVisible();
+    expect(within(review).getByRole('row', { name: 'End reserve [m] 5 7' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Connection gap [m] · Saved')).toBeVisible();
+    fireEvent.change(section, { target: { value: 'Length calculation' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Some settings were not saved')).toBeVisible();
+    expect(screen.getByText('Connection gap [m] · Saved')).toBeVisible();
+    expect(screen.getByText('End reserve [m] · Not saved')).toBeVisible();
+  });
+
+  it('warns before reload, switching tabs or leaving the project and allows explicit discard', async () => {
+    const router = createMemoryRouter([
+      { path: '/projects/1', element: <NumericDetails numericFields={numericFields} /> },
+      { path: '/projects/2', element: <p>Next project</p> },
+    ], { initialEntries: ['/projects/1?tab=settings'] });
+    render(<RouterProvider router={router} />);
+    const event = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    await act(async () => { await router.navigate('/projects/1?tab=details'); });
+    fireEvent.click(await screen.findByRole('button', { name: 'Stay here' }));
+    expect(router.state.location.search).toBe('?tab=settings');
+    await act(async () => { await router.navigate('/projects/2'); });
+    fireEvent.click(await screen.findByRole('button', { name: 'Discard changes' }));
+    expect(await screen.findByText('Next project')).toBeVisible();
+    const clean = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(clean);
+    expect(clean.defaultPrevented).toBe(false);
+    router.dispose();
+  });
+
+  it('keeps model access on Overview without mounting settings or the change tracker', () => {
+    function Overview() {
+      const styles = useProjectDetailsStyles();
+      return <DetailsTab {...fixture} styles={styles} settings={false} overview={<p>Overview summary</p>}
+        numericFields={numericFields} onTrayTemplateChange={vi.fn()} />;
+    }
+    render(<Overview />);
+    expect(screen.getByText('Overview summary')).toBeVisible();
+    expect(screen.getByRole('region', { name: '3D model' })).toBeVisible();
+    expect(screen.queryByText('Change tracker')).toBeNull();
+    expect(screen.queryByText('Connection gap')).toBeNull();
+    expect(screen.queryByText('Unsaved changes')).toBeNull();
   });
 });

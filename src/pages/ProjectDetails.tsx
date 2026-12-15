@@ -2,7 +2,10 @@ import { useProjectTrayPurposes } from '@/hooks/useProjectTrayPurposes';
 import { ControlPanelPart, ControlPanelWindow } from '@/components/ControlPanelWindow';
 import { projectTrayPurposesRequest } from '@/api/projectTrayPurposes';
 import { canEditProject, canExportChangeLogs, canReadCatalogs } from '@/utils/permissions';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { recordProjectOpen } from './projectHistory';
+import { ProjectOverview } from './ProjectDetails/ProjectOverview';
+import { overviewFilter } from './ProjectDetails/engineeringView';
 
 import { Body1, Button, Spinner, Tab, TabList, TabValue, Title3 } from '@fluentui/react-components';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -78,6 +81,12 @@ const ADMIN_TABS: ProjectDetailsTab[] = [
 ];
 
 export const ProjectDetails = () => {
+  const { projectId } = useParams();
+  const { user, token } = useAuth();
+  return <ScopedProjectDetails key={JSON.stringify([projectId, user?.id, token])} />;
+};
+
+const ScopedProjectDetails = () => {
   const styles = useProjectDetailsStyles();
   const navigate = useNavigate();
   const location = useLocation();
@@ -86,18 +95,20 @@ export const ProjectDetails = () => {
   const obstacleRequest = parseObstacleNavigation(location.state, projectId);
   const { user, token } = useAuth();
   const { showToast } = useToast();
+  const requestedTab = searchParams.get('tab');
 
   const { project, projectLoading, projectError, formattedDates, reloadProject, saveSecondaryTriggerDistance } =
-    useProjectDetailsData({ projectId, token });
+    useProjectDetailsData({ projectId, token, compact: requestedTab !== 'settings' });
+  useEffect(() => {
+    if (user?.id && projectId && project?.id === projectId) recordProjectOpen(user.id, projectId);
+  }, [projectId, project?.id, user?.id]);
   const canEdit = canEditProject(user, project, projectId);
-  const trayPurposes = useProjectTrayPurposes(projectId, token);
   const [purposeBusy, setPurposeBusy] = useState(false);
   const [purposeError, setPurposeError] = useState<string | null>(null);
   const [purposeRevision, setPurposeRevision] = useState(0);
   const purposeScope = useRef(JSON.stringify([projectId, token]));
   purposeScope.current = JSON.stringify([projectId, token]);
   const canViewAll = canReadCatalogs(user);
-  const requestedTab = searchParams.get('tab');
   const [collapsed, setCollapsed] = useState(false);
   const canExport = Boolean(token && (canViewAll || user?.role === 'technician'));
   const canExportHistory = canExportChangeLogs(user, token);
@@ -123,7 +134,7 @@ export const ProjectDetails = () => {
     ? selectedTab : lastModelTab?.scope === controlScope ? lastModelTab.tab : null;
 
   const [trayTemplateSaving, setTrayTemplateSaving] = useState<Record<string, boolean>>({});
-  const trayTemplateSaveOperation = useRef<object | null>(null);
+  const trayTemplateSaveOperation = useRef<AbortController | null>(null);
   const [trayTemplateErrors, setTrayTemplateErrors] = useState<Record<string, string | null>>({});
   const [trayTemplateOverrides, setTrayTemplateOverrides] = useState<Record<
     string,
@@ -131,8 +142,10 @@ export const ProjectDetails = () => {
   > | null>(null);
 
   // Manual routing owns its fresh full tray read and does not load the cable tables.
-  const tableProjectId = isModelTab ? undefined : projectId;
-  const cableProjectId = selectedTab === 'locator' ? projectId : tableProjectId;
+  const trayPurposes = useProjectTrayPurposes(projectId, token, selectedTab === 'settings' || selectedTab === 'trays' || selectedTab === 'cables');
+  const tableProjectId = selectedTab === 'cables' || selectedTab === 'cable-list' ? projectId : undefined;
+  const cableProjectId = selectedTab === 'locator' || selectedTab === 'cable-report' ? projectId : tableProjectId;
+  const trayProjectId = selectedTab === 'trays' || selectedTab === 'settings' ? projectId : undefined;
 
   const {
     cables,
@@ -295,13 +308,21 @@ export const ProjectDetails = () => {
     accountId: user?.id,
     gridProjectId: projectId,
     targets: project?.cableLayout,
-    projectId: tableProjectId,
+    projectId: trayProjectId,
+    loadMetrics: selectedTab === 'trays',
     project,
-    token: canEdit && tableProjectId ? token : null,
+    token: canEdit && trayProjectId ? token : null,
     exportToken: canExport ? token : null,
     readToken: token,
     showToast,
   });
+
+  const metric = searchParams.get('metric');
+  const changeGrid = selectedTab === 'cable-list' ? cableGrid.change : trayGrid.change;
+  useLayoutEffect(() => {
+    const filter = overviewFilter(selectedTab, metric);
+    if (filter) changeGrid(filter);
+  }, [selectedTab, metric, location.key, changeGrid]);
 
   const {
     files: projectFiles,
@@ -328,7 +349,7 @@ export const ProjectDetails = () => {
     handleDeleteVersion: handleProjectFileVersionDelete,
   } = useProjectFilesSection({
     projectId,
-    token: canReadFiles ? token : null,
+    token: canReadFiles && (selectedTab === 'files' || selectedTab === 'settings') ? token : null,
     isAdmin: canEdit,
     showToast,
   });
@@ -392,7 +413,7 @@ export const ProjectDetails = () => {
   }, [effectiveTrayTemplates, project, trays, wordFileOptions, trayPurposes.purposes]);
 
   const connectionGapField = useProjectNumericField({
-    project,
+    project: selectedTab === 'settings' ? project : null,
     field: 'connectionGap',
     token,
     isAdmin: canEdit,
@@ -400,7 +421,7 @@ export const ProjectDetails = () => {
     reloadProject,
   });
   const secondaryTrayLengthField = useProjectNumericField({
-    project,
+    project: selectedTab === 'settings' ? project : null,
     field: 'secondaryTrayLength',
     token,
     isAdmin: canEdit,
@@ -408,7 +429,7 @@ export const ProjectDetails = () => {
     reloadProject,
   });
   const supportDistanceField = useProjectNumericField({
-    project,
+    project: selectedTab === 'settings' ? project : null,
     field: 'supportDistance',
     token,
     isAdmin: canEdit,
@@ -416,7 +437,7 @@ export const ProjectDetails = () => {
     reloadProject,
   });
   const supportWeightField = useProjectNumericField({
-    project,
+    project: selectedTab === 'settings' ? project : null,
     field: 'supportWeight',
     token,
     isAdmin: canEdit,
@@ -424,7 +445,7 @@ export const ProjectDetails = () => {
     reloadProject,
   });
   const trayLoadSafetyFactorField = useProjectNumericField({
-    project,
+    project: selectedTab === 'settings' ? project : null,
     field: 'trayLoadSafetyFactor',
     token,
     isAdmin: canEdit,
@@ -433,7 +454,7 @@ export const ProjectDetails = () => {
   });
 
   const additionalBendingPercentField = useProjectNumericField({
-    project,
+    project: selectedTab === 'settings' ? project : null,
     field: 'additionalBendingPercent',
     token,
     isAdmin: canEdit,
@@ -441,7 +462,7 @@ export const ProjectDetails = () => {
     reloadProject,
   });
   const endConnectionLengthField = useProjectNumericField({
-    project,
+    project: selectedTab === 'settings' ? project : null,
     field: 'endConnectionLength',
     token,
     isAdmin: canEdit,
@@ -511,13 +532,13 @@ export const ProjectDetails = () => {
   });
 
   const { supports, supportsLoading, supportsError } = useMaterialSupports({
-    isAdmin: canEdit && selectedTab !== 'routings-viewer',
-    projectId: tableProjectId,
+    isAdmin: canEdit && selectedTab === 'settings',
+    projectId: selectedTab === 'settings' ? projectId : undefined,
     showToast,
   });
 
   const supportDistanceOverrideFields = useSupportDistanceOverrides({
-    project,
+    project: selectedTab === 'settings' ? project : null,
     trayTypeDetails,
     supports,
     supportsLoading,
@@ -529,7 +550,7 @@ export const ProjectDetails = () => {
   });
 
   const { cableSpacingField, categoryCards: cableCategoryCards } = useCableLayoutSettings({
-    project,
+    project: selectedTab === 'settings' ? project : null,
     token,
     isAdmin: canEdit,
     showToast,
@@ -537,7 +558,7 @@ export const ProjectDetails = () => {
   });
 
   const customBundleRangesController = useCustomBundleRanges({
-    project,
+    project: selectedTab === 'settings' ? project : null,
     token,
     isAdmin: canEdit,
     showToast,
@@ -566,6 +587,7 @@ export const ProjectDetails = () => {
       const tab = ADMIN_TABS.includes(requested) && !canViewAll && !(requested === 'files' && canReadFiles) ? selectedTab : requested;
       setSearchParams((previous) => {
         const next = new URLSearchParams(previous);
+        next.delete('metric');
         if (tab === 'details') {
           next.delete('tab');
         } else {
@@ -634,6 +656,7 @@ export const ProjectDetails = () => {
     setTrayTemplateErrors({});
     setTrayTemplateOverrides(null);
     return () => {
+      trayTemplateSaveOperation.current?.abort();
       trayTemplateSaveOperation.current = null;
     };
   }, [projectId, token]);
@@ -646,13 +669,13 @@ export const ProjectDetails = () => {
 
   const handlePurposeMutation = useCallback(async (method: 'POST' | 'PATCH' | 'DELETE', name: string, nextName?: string) => {
     if (!projectId || !token || !canEdit || project?.id !== projectId || trayTemplateSaveOperation.current) return false;
-    const operation = {};
+    const operation = new AbortController();
     const requestedProject = JSON.stringify([projectId, token]);
     trayTemplateSaveOperation.current = operation;
     setPurposeBusy(true); setPurposeError(null);
     let saved = false;
     try {
-      await projectTrayPurposesRequest(projectId, token, method, { name, ...(nextName ? { nextName } : {}) });
+      await projectTrayPurposesRequest(projectId, token, method, { name, ...(nextName ? { nextName } : {}) }, operation.signal);
       saved = true;
       if (purposeScope.current !== requestedProject || trayTemplateSaveOperation.current !== operation) return false;
       setTrayTemplateOverrides(null);
@@ -700,7 +723,7 @@ export const ProjectDetails = () => {
       }
 
       // The API replaces the entire mapping, so only one save may be in flight.
-      const operation = {};
+      const operation = new AbortController();
       trayTemplateSaveOperation.current = operation;
       setTrayTemplateSaving((previous) => ({
         ...previous,
@@ -731,7 +754,7 @@ export const ProjectDetails = () => {
 
         const response = await updateProject(token, project.id, {
           trayPurposeTemplates: payload,
-        });
+        }, operation.signal);
         if (trayTemplateSaveOperation.current !== operation) return;
         setTrayTemplateOverrides(response.project.trayPurposeTemplates ?? {});
         showToast({
@@ -802,9 +825,10 @@ export const ProjectDetails = () => {
       <ControlPanelPart order={0} inlineOnly>
       <div className={styles.header}>
         <div className={styles.headerRow}>
-          <Title3 id="project-details-heading" className={styles.projectTitle}>
+          <Title3 as="h1" id="project-details-heading" className={styles.projectTitle}>
             {project.projectNumber} &mdash; {project.name}
           </Title3>
+          <Button size="small" onClick={() => navigate('/')}>Switch project</Button>
         </div>
         <Body1>Customer: {project.customer}</Body1>
         <Body1>{canEdit ? 'You can edit this project.' : 'Read-only project access.'}</Body1>
@@ -856,7 +880,8 @@ export const ProjectDetails = () => {
 
       <ControlPanelPart order={2}>
       {selectedTab === 'details' || selectedTab === 'settings' ? (
-        <DetailsTab settings={selectedTab === 'settings'} assistant={assistant}
+        <DetailsTab key={selectedTab} settings={selectedTab === 'settings'} assistant={assistant}
+          overview={selectedTab === 'details' && token ? <ProjectOverview projectId={project.id} token={token} /> : null}
           canExport={canExportHistory}
           styles={styles}
           project={project}

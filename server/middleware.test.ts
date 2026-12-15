@@ -90,6 +90,21 @@ describe('requireAdmin', () => {
   });
 });
 
+describe('overview read access', () => {
+  it.each([
+    ['basic', true, 'GET', true], ['technician', true, 'GET', true],
+    ['basic', false, 'GET', false], ['technician', false, 'GET', false],
+    ['engineer', false, 'GET', true], ['basic', true, 'POST', false],
+  ] as const)('checks %s assignment %s for %s', async (role, assigned, method, allowed) => {
+    mocks.query.mockResolvedValue({ rows: assigned ? [{ exists: 1 }] : [] });
+    const res = responseStub(), next = vi.fn();
+    const params = { projectId: '00000000-0000-4000-8000-000000000001' };
+    await requireProjectAccess({ userId: 'reader', role, params, method, path: '/overview' } as unknown as Request, res, next);
+    expect(next).toHaveBeenCalledTimes(allowed ? 1 : 0);
+    if (!allowed) expect(res.status).toHaveBeenCalledWith(403);
+  });
+});
+
 describe('tray Auto-length read access', () => {
   const projectId = '00000000-0000-4000-8000-000000000001';
   const trayId = '00000000-0000-4000-8000-000000000002';

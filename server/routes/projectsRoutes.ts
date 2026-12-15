@@ -1,4 +1,5 @@
 import { projectTrayPurposesRouter } from './projectTrayPurposesRoutes.js';
+import { projectOverview } from './projectOverview.js';
 import { serveGvlPilotReport } from './gvlPilotReport.js';
 import { randomUUID } from 'crypto';
 import type { Request, Response } from 'express';
@@ -35,6 +36,7 @@ import { cadDesignEnabled } from '../cadDesign/configuration.js';
 const projectsRouter = Router();
 projectsRouter.use(authenticate, loadCurrentUserRole, requireProjectReadOnly);
 projectsRouter.use('/:projectId', requireProjectAccess);
+projectsRouter.get('/:projectId/overview', projectOverview);
 projectsRouter.get('/:projectId/gvl-stage5/report', requireAdmin, serveGvlPilotReport);
 const INVALID_TRAY_TEMPLATE_FILE = 'INVALID_TRAY_TEMPLATE_FILE';
 
@@ -500,7 +502,10 @@ const normalizeCableLayout = (layout: CableLayoutInput): Record<string, unknown>
 
 projectsRouter.get('/', async (req: Request, res: Response): Promise<void> => {
   try {
-    const result = await pool.query<ProjectRow & { can_edit: boolean }>(
+    const result = await pool.query<ProjectRow & {
+      can_edit: boolean;
+      model_status: 'ready' | 'unavailable' | 'not-selected';
+    }>(
       `
           SELECT
             p.id,
@@ -536,11 +541,18 @@ projectsRouter.get('/', async (req: Request, res: Response): Promise<void> => {
             ) AS support_distances,
             p.created_at,
             p.updated_at,
+            CASE
+              WHEN selection.active_model_version_id IS NULL THEN 'not-selected'
+              WHEN model.state = 'ready' AND model.health = 'healthy' THEN 'ready'
+              ELSE 'unavailable'
+            END AS model_status,
             ($1::boolean OR ($3::boolean AND EXISTS (
               SELECT 1 FROM user_project_access access
               WHERE access.project_id = p.id AND access.user_id = $2
             ))) AS can_edit
           FROM projects p
+          LEFT JOIN project_model_selections selection ON selection.project_id = p.id
+          LEFT JOIN model_versions model ON model.project_id = p.id AND model.id = selection.active_model_version_id
           WHERE $1::boolean OR $3::boolean OR EXISTS (
             SELECT 1 FROM user_project_access access
             WHERE access.project_id = p.id AND access.user_id = $2
@@ -549,7 +561,12 @@ projectsRouter.get('/', async (req: Request, res: Response): Promise<void> => {
         `,
       [req.isAdmin === true, req.userId, req.role === 'engineer'],
     );
-    res.json({ projects: result.rows.map((row) => ({ ...mapProjectRow(row), canEdit: row.can_edit === true })) });
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({ projects: result.rows.map((row) => ({
+      ...mapProjectRow(row),
+      canEdit: row.can_edit === true,
+      modelStatus: row.model_status,
+    })) });
   } catch (error) {
     console.error('List projects error', error);
     res.status(500).json({ error: 'Failed to fetch projects' });
@@ -565,7 +582,9 @@ projectsRouter.get('/:projectId', async (req: Request, res: Response): Promise<v
   }
 
   try {
-    const project = await ensureProjectExists(projectId);
+    const project = req.query?.compact === '1'
+      ? await ensureProjectExists(projectId, pool, { compact: true })
+      : await ensureProjectExists(projectId);
 
     if (!project) {
       res.status(404).json({ error: 'Project not found' });

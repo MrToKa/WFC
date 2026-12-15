@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSettingsWrite, type ReloadSettings, type SaveResult } from './useSettingsWrite';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { ApiError, Project, updateProject } from '@/api/client';
+import { ApiError, Project } from '@/api/client';
 import type { CustomBundleRange, CableCategoryKey } from '@/api/types';
 import {
   validateBundleRanges,
@@ -99,7 +100,7 @@ export type CustomBundleRangesController = {
     field: 'min' | 'max',
     value: string
   ) => void;
-  onSave: () => Promise<void>;
+  onSave: () => Promise<SaveResult>;
   onReset: () => void;
 };
 
@@ -108,7 +109,7 @@ type UseCustomBundleRangesParams = {
   token: string | null;
   isAdmin: boolean;
   showToast: ShowToast;
-  reloadProject: () => Promise<void>;
+  reloadProject: ReloadSettings;
 };
 
 export const useCustomBundleRanges = ({
@@ -118,6 +119,7 @@ export const useCustomBundleRanges = ({
   showToast,
   reloadProject
 }: UseCustomBundleRangesParams): CustomBundleRangesController => {
+  const writeSettings = useSettingsWrite(project?.id, token, isAdmin, reloadProject, showToast);
   const [formState, setFormState] = useState<CustomBundleRangesFormState>(() =>
     buildFormStateFromProject(null)
   );
@@ -126,11 +128,15 @@ export const useCustomBundleRanges = ({
   );
   const [saving, setSaving] = useState(false);
 
-  // Sync form state when project changes
+  const baseline = useRef<string | null>(null);
   useEffect(() => {
+    const next = JSON.stringify([project?.id, token, isAdmin, project?.cableLayout?.customBundleRanges]);
+    if (baseline.current === next) return;
+    baseline.current = next;
+    setSaving(false);
     setFormState(buildFormStateFromProject(project));
     setErrors(createEmptyErrors());
-  }, [project]);
+  }, [project, token, isAdmin]);
 
   const handleAddRange = useCallback((category: CableCategoryKey) => {
     setFormState((prev) => ({
@@ -238,17 +244,18 @@ export const useCustomBundleRanges = ({
         (ranges) => ranges && ranges.length > 0
       );
 
-      await updateProject(token, project.id, {
+      const result = await writeSettings({
         cableLayout: {
           customBundleRanges: hasRanges ? parsedRanges : null
         }
       });
 
-      await reloadProject();
+      if (result !== 'saved') return result;
       showToast({
         intent: 'success',
         title: 'Custom bundle ranges updated'
       });
+      return result;
     } catch (error) {
       console.error('Failed to update custom bundle ranges', error);
       const message =
@@ -263,7 +270,7 @@ export const useCustomBundleRanges = ({
     } finally {
       setSaving(false);
     }
-  }, [formState, isAdmin, project, reloadProject, showToast, token]);
+  }, [formState, isAdmin, project, writeSettings, showToast, token]);
 
   const hasChanges = useMemo(() => {
     const currentRanges = project?.cableLayout?.customBundleRanges ?? {};

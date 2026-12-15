@@ -3,6 +3,24 @@ import { expect, it, vi } from 'vitest';
 import { useProjectDetailsData } from './useProjectDetailsData';
 import { fetchProject } from '@/api/client';
 vi.mock('@/api/client', () => ({ fetchProject: vi.fn(), ApiError: class extends Error {} }));
+it('aborts the old project read and ignores its late response', async () => {
+  const project = { id: 'b', createdAt: '2026-01-01', updatedAt: '2026-01-01' };
+  let finish!: (value: Awaited<ReturnType<typeof fetchProject>>) => void;
+  vi.mocked(fetchProject)
+    .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+    .mockResolvedValueOnce({ project } as never);
+  const { result, rerender } = renderHook(
+    (projectId: string) => useProjectDetailsData({ projectId, token: 'token', compact: true }),
+    { initialProps: 'a' },
+  );
+  const options = vi.mocked(fetchProject).mock.calls.at(-1)?.[2];
+  expect(options?.compact).toBe(true);
+  rerender('b');
+  expect(options?.signal?.aborted).toBe(true);
+  await waitFor(() => expect(result.current.project?.id).toBe('b'));
+  await act(async () => finish({ project: { ...project, id: 'a' } } as never));
+  expect(result.current.project?.id).toBe('b');
+});
 it('refreshes purpose template metadata without unloading an already visible project', async () => {
  const project = { id: 'p', createdAt: '2026-01-01', updatedAt: '2026-01-01' };
  let finish!: (value: unknown) => void;

@@ -43,6 +43,7 @@ export type TraySearchCriteria = 'all' | 'name' | 'type' | 'purpose' | 'width' |
 type ShowToast = (options: { title: string; body?: string; intent?: ToastIntent }) => void;
 
 type UseTraysSectionParams = {
+  loadMetrics?: boolean;
   targets?: { minFreeSpacePercent?: number | null; maxFreeSpacePercent?: number | null } | null;
   accountId?: string;
   gridProjectId?: string;
@@ -114,6 +115,7 @@ const defaultProjectSnapshot = (project: { id: string; projectNumber: string } |
   project ? { id: project.id, projectNumber: project.projectNumber } : null;
 
 export const useTraysSection = ({
+  loadMetrics = true,
   targets,
   accountId,
   gridProjectId,
@@ -126,6 +128,7 @@ export const useTraysSection = ({
 }: UseTraysSectionParams): UseTraysSectionResult => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const latestRequest = useRef(0);
+  const pendingRead = useRef<AbortController | null>(null);
   const projectSnapshot = defaultProjectSnapshot(project);
 
   const readScope = JSON.stringify([projectId, token, exportToken, readToken]);
@@ -279,7 +282,7 @@ export const useTraysSection = ({
 
   const refreshMetrics = useCallback(
     (request: number) => {
-      if (!projectId || latestReadScope.current !== readScope || request !== latestRequest.current)
+      if (!loadMetrics || !projectId || latestReadScope.current !== readScope || request !== latestRequest.current)
         return;
       const accessToken = readToken ?? exportToken ?? token ?? undefined;
       setTrayMetricsError(null);
@@ -291,7 +294,7 @@ export const useTraysSection = ({
       // Layout metrics enrich the list; their budget must not block opening trays.
       void (async () => {
         try {
-          const metrics = await fetchTrays(projectId, { drawingMetrics: true, token: accessToken });
+          const metrics = await fetchTrays(projectId, { drawingMetrics: true, token: accessToken, signal: pendingRead.current?.signal });
           if (request !== latestRequest.current || latestReadScope.current !== readScope) return;
           setMetricsScope(readScope);
           setMeasurements(metrics.measurements ?? {});
@@ -309,7 +312,7 @@ export const useTraysSection = ({
         }
       })();
     },
-    [projectId, readScope, readToken, exportToken, token],
+    [projectId, readScope, readToken, exportToken, token, loadMetrics],
   );
   const afterMutation = useCallback(() => {
     if (latestReadScope.current !== readScope) return;
@@ -320,6 +323,8 @@ export const useTraysSection = ({
   const reloadTrays = useCallback(
     async ({ showSpinner = true }: { showSpinner?: boolean } = {}) => {
       const request = ++latestRequest.current;
+      pendingRead.current?.abort();
+      pendingRead.current = new AbortController();
       setFreeSpaceByTrayId({});
       setMeasurements({});
       setRevision(undefined);
@@ -343,7 +348,7 @@ export const useTraysSection = ({
 
       try {
         const accessToken = readToken ?? exportToken ?? token ?? undefined;
-        const response = await fetchTrays(projectId, { token: accessToken });
+        const response = await fetchTrays(projectId, { token: accessToken, signal: pendingRead.current?.signal });
         if (request !== latestRequest.current || latestReadScope.current !== readScope) return;
         setTrays(sortTrays(response.trays));
         refreshMetrics(request);
@@ -378,6 +383,7 @@ export const useTraysSection = ({
     void reloadTrays({ showSpinner: true });
     return () => {
       latestRequest.current += 1;
+      pendingRead.current?.abort();
     };
   }, [projectId, reloadTrays]);
 

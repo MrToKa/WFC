@@ -1,5 +1,6 @@
+import { useSettingsWrite, type ReloadSettings, type SaveResult } from './useSettingsWrite';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ApiError, Project, updateProject } from '@/api/client';
+import { ApiError, Project } from '@/api/client';
 import {
   formatDecimalInputValue,
   limitDecimalInput,
@@ -50,7 +51,7 @@ type UseProjectNumericFieldParams = {
   token: string | null;
   isAdmin: boolean;
   showToast: ShowToast;
-  reloadProject: () => Promise<void>;
+  reloadProject: ReloadSettings;
 };
 
 export type NumericFieldController = {
@@ -59,7 +60,7 @@ export type NumericFieldController = {
   saving: boolean;
   decimals: number;
   onInputChange: (value: string) => void;
-  onSave: () => Promise<void>;
+  onSave: () => Promise<SaveResult>;
 };
 
 export const useProjectNumericField = ({
@@ -70,24 +71,18 @@ export const useProjectNumericField = ({
   showToast,
   reloadProject
 }: UseProjectNumericFieldParams): NumericFieldController => {
+  const writeSettings = useSettingsWrite(project?.id, token, isAdmin, reloadProject, showToast);
   const [input, setInput] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState<boolean>(false);
   const decimals = FIELD_DECIMAL_PLACES[field] ?? 1;
 
+  const persisted = project?.[field];
   useEffect(() => {
-    if (project) {
-      const currentValue = project[field];
-      setInput(
-        currentValue !== null && currentValue !== undefined
-          ? formatDecimalInputValue(currentValue, decimals)
-          : ''
-      );
-    } else {
-      setInput('');
-    }
+    setInput(persisted == null ? '' : formatDecimalInputValue(persisted, decimals));
     setError(null);
-  }, [project, field, decimals]);
+    setSaving(false);
+  }, [project?.id, token, isAdmin, field, decimals, persisted]);
 
   const onInputChange = useCallback(
     (value: string) => {
@@ -152,14 +147,15 @@ export const useProjectNumericField = ({
     setError(null);
 
     try {
-      await updateProject(token, project.id, {
+      const result = await writeSettings({
         [field]: nextValue
       });
-      await reloadProject();
+      if (result !== 'saved') return result;
       showToast({
         intent: 'success',
         title: `${label} updated`
       });
+      return result;
     } catch (error) {
       console.error(`Failed to update ${field}`, error);
       const message =
@@ -175,7 +171,7 @@ export const useProjectNumericField = ({
     } finally {
       setSaving(false);
     }
-  }, [decimals, field, input, isAdmin, project, reloadProject, showToast, token]);
+  }, [decimals, field, input, isAdmin, project, writeSettings, showToast, token]);
 
   return useMemo(
     () => ({

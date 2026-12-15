@@ -1,3 +1,4 @@
+import { useSettingsDraft } from './SettingsControls';
 import { useEffect, useId, useRef, useState } from 'react';
 import {
   Body1, Button, Caption1, Dropdown, Field, Option, Spinner, makeStyles, tokens,
@@ -26,7 +27,13 @@ const statusLabel = (version: ProjectModelVersion): string => version.health ===
 const optionLabel = (version: ProjectModelVersion): string =>
   `${version.label} — ${version.source.name} — ${dateLabel(version.importedAt ?? version.preparedAt)}`;
 
-type Props = { projectId: string | null; token: string | null; canEdit: boolean; className?: string };
+type Props = {
+  projectId: string | null;
+  token: string | null;
+  canEdit: boolean;
+  className?: string;
+  onSelectionChanged?: (revision: number) => void;
+};
 
 function ModelPackageDownload({ projectId, versionId, token }: { projectId: string; versionId: string; token: string }) {
   const [pending, setPending] = useState(false);
@@ -56,11 +63,18 @@ function ModelPackageDownload({ projectId, versionId, token }: { projectId: stri
   </div>;
 }
 
-export function ProjectModelSection({ projectId, token, canEdit, className }: Props) {
+export function ProjectModelSection({ projectId, token, canEdit, className, onSelectionChanged }: Props) {
   const styles = useStyles();
   const headingId = useId();
   const state = useProjectModelSelection({ projectId, token, canEdit });
   const snapshot = state.snapshot;
+  const revision = snapshot?.selection.selectionRevision;
+  const previous = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (previous.current !== undefined && revision !== undefined && previous.current !== revision)
+      onSelectionChanged?.(revision);
+    previous.current = revision;
+  }, [revision, onSelectionChanged]);
   const activeId = snapshot?.selection.activeModelVersionId;
   const active = snapshot?.versions.find(version => version.id === activeId);
   const draft = snapshot?.versions.find(version => version.id === state.draftId);
@@ -77,6 +91,8 @@ export function ProjectModelSection({ projectId, token, canEdit, className }: Pr
   };
   const draftLabel = state.draftId === undefined ? '' : state.draftId === null
     ? 'No model' : draft ? `${displayLabel(draft)}${draft.health === 'healthy' ? '' : ` (${statusLabel(draft)})`}` : 'Selection unavailable';
+  const dirty = Boolean(editable && snapshot && state.draftId !== undefined && state.draftId !== activeId);
+  useSettingsDraft('Model', dirty);
   const canKeepDraft = state.draftId === null || Boolean(draft && draft.state === 'ready' && draft.health === 'healthy');
 
   return <section className={className} aria-labelledby={headingId}>
@@ -96,6 +112,7 @@ export function ProjectModelSection({ projectId, token, canEdit, className }: Pr
         </> : <Body1 role="alert" className={styles.error}>The selected model is missing from the project model list. Refresh to check its availability.</Body1>}
         {snapshot.versions.length === 0 ? <Body1>No prepared models are available for this project.</Body1> : null}
       </div> : null}
+      {dirty && <Body1>Model selection · {active ? displayLabel(active) : 'No model'} {'\u2192'} {draftLabel}. Check the model used for project views after saving.</Body1>}
       {state.refreshing ? <Spinner size="tiny" label="Refreshing 3D model information..." /> : null}
       {state.saving ? <Body1 role="status">Saving model selection...</Body1> : null}
       {state.reconciling ? <Body1 role="status">Checking the current server selection...</Body1> : null}

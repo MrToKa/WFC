@@ -1,3 +1,5 @@
+import { resolveDrawingPurposeMode } from '../../shared/pathfinderDrawingPolicy';
+import { useSettingsDraft } from '@/pages/ProjectDetails/SettingsControls';
 import { Button, Checkbox, Spinner, tokens } from '@fluentui/react-components';
 import { useEffect, useRef } from 'react';
 import { useDrawingPurposePolicy } from '@/pages/ProjectDetails/hooks/useDrawingPurposePolicy';
@@ -5,6 +7,7 @@ import { routingPurposeDisplayLabels } from './RoutingPurposePolicyCard';
 type Props = { projectId: string | null; loadedProjectId: string | null; token: string | null; isAdmin: boolean; className?: string; onSaved?: () => void };
 export function CablePositioningCard(props: Props) {
   const state = useDrawingPurposePolicy(props);
+  useSettingsDraft('Cable positioning', state.dirty);
   const observed = useRef<{ context: string; revision: string } | null>(null);
   const revision = state.snapshot ? `${state.snapshot.catalog.catalogRevision}/${state.snapshot.policy.drawingPolicyRevision}/${state.snapshot.policy.cablePurposesSha256 ?? ''}` : null;
   const context = JSON.stringify([props.projectId, props.loadedProjectId, props.token, props.isAdmin]);
@@ -41,12 +44,15 @@ export function CablePositioningCard(props: Props) {
       <div style={{ overflowX: 'auto', maxHeight: 600 }}><table style={{ width: '100%', borderCollapse: 'collapse' }} aria-label="Cable positioning by tray purpose">
         <thead><tr><th scope="col">Tray purpose</th><th scope="col">Trays</th>{state.cablePurposes.map(category => <th scope="col" key={category} style={{ whiteSpace: 'pre-wrap' }}>{category}{cableVariants.get(category) ? <div>{cableVariants.get(category)!.variant} · {cableVariants.get(category)!.exactSpacing}</div> : null}</th>)}<th scope="col">Actions</th></tr></thead>
         <tbody>{state.rows.map(row => {
+          const before = row.dirty ? state.snapshot?.policy.rules.find(rule => rule.purposeKey === row.purposeKey) : undefined;
           const label = row.purposeKey ?? 'Missing purpose'; const variant = row.purposeKey === null ? undefined : variants.get(row.purposeKey); const accessible = variant?.label ?? label;
           return <tr key={row.purposeKey ?? 'missing-purpose'} style={{ borderTop: `1px solid ${tokens.colorNeutralStroke2}` }}>
             <th scope="row" style={{ textAlign: 'left', overflowWrap: 'anywhere', padding: 8 }}><span style={{ whiteSpace: 'pre-wrap' }}>{label}</span>
               {variant ? <div>{variant.variant} · Spaces shown as dots: {variant.exactSpacing}</div> : null}
               <div>{row.configured ? 'Custom positioning' : 'Use default layout'}{row.blocked ? ' · Purpose unavailable' : ''}{row.dirty ? ' · Unsaved' : ''}</div></th>
             <td>{row.trayCount}</td>{state.cablePurposes.map(category => <td key={category} style={{ minWidth: 160 }}>
+              {row.dirty && resolveDrawingPurposeMode(before, category) !== row.purposeModes[category] &&
+                <div>Previously · {resolveDrawingPurposeMode(before, category).replace('use-default', 'Default')}</div>}
               {(['left', 'right'] as const).map(mode => <Checkbox key={mode} label={mode === 'left' ? 'Left' : 'Right'} aria-label={`${cableVariants.get(category)?.label ?? category} ${mode === 'left' ? 'Left' : 'Right'} for ${accessible}`}
                 checked={row.purposeModes[category] === mode} disabled={!state.canEdit || row.blocked} onChange={(_, data) => { if (row.purposeKey !== null) state.setMode(row.purposeKey, category, data.checked === true ? mode : 'use-default'); }} />)}
               <Button size="small" aria-label={`Use default layout for ${cableVariants.get(category)?.label ?? category} in ${accessible}`} disabled={!state.canEdit || row.blocked || row.purposeModes[category] === 'use-default'}

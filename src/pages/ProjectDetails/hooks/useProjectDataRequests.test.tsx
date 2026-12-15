@@ -270,7 +270,7 @@ describe('project data loading', () => {
     });
     const hook = renderHook(({ readToken }) => useTraysSection({ projectId: 'project-1', project: project('project-1'), token: null, readToken, showToast: vi.fn() }), { initialProps: { readToken: 'one' } });
     await waitFor(() => expect(hook.result.current.freeSpaceByTrayId).toEqual({ metric: 42 }));
-    expect(mocks.trays).toHaveBeenCalledWith('project-1', { token: 'one' });
+    expect(mocks.trays).toHaveBeenCalledWith('project-1', { token: 'one', signal: expect.any(AbortSignal) });
     await act(() => hook.result.current.reloadTrays());
     expect(hook.result.current.freeSpaceByTrayId).toEqual({});
     hook.rerender({ readToken: 'two' });

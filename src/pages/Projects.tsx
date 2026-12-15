@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  Badge,
   Body1,
   Button,
   Caption1,
@@ -8,56 +9,67 @@ import {
   Subtitle2,
   Title3,
   makeStyles,
-  shorthands,
   tokens,
 } from '@fluentui/react-components';
-import { useNavigate } from 'react-router-dom';
-import { ApiError, Project, fetchProjects } from '@/api/client';
+import {
+  ArrowClockwise20Regular,
+  Search20Regular,
+  Star20Filled,
+  Star20Regular,
+} from '@fluentui/react-icons';
+import { Link } from 'react-router-dom';
+import { ApiError, type Project, type User, fetchProjects } from '@/api/client';
 import { useAuth } from '@/context/AuthContext';
+import { canEditProject } from '@/utils/permissions';
+import { projectHistoryKey, readProjectIds, saveProjectIds } from './projectHistory';
 
 const useStyles = makeStyles({
   root: {
     display: 'flex',
     flexDirection: 'column',
-    gap: '1.5rem',
-    width: '100%',
-    maxWidth: 'none',
-    ...shorthands.padding('0', '0', '2rem'),
-  },
-  header: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '0.5rem',
+    gap: tokens.spacingVerticalL,
+    minWidth: 0,
+    paddingBottom: '2rem',
   },
   controls: {
     display: 'flex',
     flexWrap: 'wrap',
-    gap: '0.75rem',
+    alignItems: 'center',
+    gap: tokens.spacingHorizontalS,
   },
+  filters: { display: 'flex', flexWrap: 'wrap', gap: tokens.spacingHorizontalXS },
   filterInput: {
-    width: '18rem',
-    maxWidth: '100%',
+    marginLeft: 'auto',
+    flexGrow: 1,
+    minWidth: 0,
+    maxWidth: '26rem',
+    '@media (max-width: 760px)': { maxWidth: '100%', flexBasis: '100%' },
   },
   tableWrapper: {
     width: '100%',
     overflowX: 'auto',
+    border: `1px solid ${tokens.colorNeutralStroke2}`,
+    borderRadius: tokens.borderRadiusMedium,
+    boxSizing: 'border-box',
   },
   table: {
     width: '100%',
     borderCollapse: 'collapse',
-    minWidth: '32rem',
-  },
-  tableHeadCell: {
-    textAlign: 'left',
-    padding: '0.75rem 1rem',
-    backgroundColor: tokens.colorNeutralBackground2,
-    borderBottom: `1px solid ${tokens.colorNeutralStroke1}`,
-    whiteSpace: 'nowrap',
+    fontSize: tokens.fontSizeBase300,
+    '& th, & td': {
+      textAlign: 'left',
+      padding: '0.5rem 0.75rem',
+      verticalAlign: 'middle',
+    },
+    '& th': { backgroundColor: tokens.colorNeutralBackground2, whiteSpace: 'nowrap' },
+    '& tbody tr': { borderTop: `1px solid ${tokens.colorNeutralStroke2}` },
+    '& tbody tr:hover, & tbody tr:focus-within': {
+      backgroundColor: tokens.colorNeutralBackground1Hover,
+    },
+    '& td:first-child': { width: '2rem', padding: tokens.spacingHorizontalXS },
+    '& time': { whiteSpace: 'nowrap' },
   },
   sortButton: {
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: '0.25rem',
     background: 'none',
     border: 'none',
     padding: 0,
@@ -65,270 +77,311 @@ const useStyles = makeStyles({
     color: tokens.colorNeutralForeground1,
     font: 'inherit',
   },
-  tableCell: {
-    padding: '0.75rem 1rem',
-    borderBottom: `1px solid ${tokens.colorNeutralStroke1}`,
-    verticalAlign: 'top',
-  },
-  actionsCell: {
-    display: 'flex',
-    gap: '0.5rem',
-    alignItems: 'flex-start',
+  projectLink: {
+    color: tokens.colorBrandForegroundLink,
+    fontWeight: tokens.fontWeightSemibold,
+    textUnderlineOffset: '3px',
   },
   projectInfo: {
     display: 'flex',
     flexDirection: 'column',
+    minWidth: '10rem',
+    overflowWrap: 'anywhere',
   },
+  favorite: { color: tokens.colorBrandForeground1 },
   emptyState: {
+    display: 'grid',
+    gap: tokens.spacingVerticalS,
+    justifyItems: 'start',
     padding: '1rem',
     borderRadius: tokens.borderRadiusMedium,
     border: `1px solid ${tokens.colorNeutralStroke1}`,
     backgroundColor: tokens.colorNeutralBackground2,
   },
-  errorText: {
-    color: tokens.colorStatusDangerForeground1,
-  },
+  errorText: { color: tokens.colorStatusDangerForeground1 },
 });
 
-export const Projects = () => {
+const fields = [
+  ['projectNumber', 'Project #', 'project number'],
+  ['name', 'Name', 'name'],
+  ['customer', 'Customer', 'customer'],
+  ['manager', 'Project manager', 'project manager'],
+  ['createdAt', 'Created', 'created date'],
+] as const;
+type SortField = (typeof fields)[number][0] | 'recent';
+type View = 'All' | 'Recent' | 'Favorites';
+const modelLabel = { ready: 'Ready', unavailable: 'Unavailable', 'not-selected': 'Not selected' };
+const pageSize = 50;
+const createdDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+
+export function Projects() {
+  const { user, token } = useAuth();
+  return user && token ? (
+    <ProjectDirectory key={JSON.stringify([user.id, user.role, user.isAdmin])} user={user} />
+  ) : null;
+}
+
+function ProjectDirectory({ user }: { user: User }) {
   const styles = useStyles();
-  const navigate = useNavigate();
-  const { user } = useAuth();
+  const recentKey = projectHistoryKey(user.id, 'recent');
+  const favoritesKey = projectHistoryKey(user.id, 'favorites');
+  const [recent, setRecent] = useState(() => readProjectIds(recentKey));
+  const [favorites, setFavorites] = useState(() => readProjectIds(favoritesKey));
+  const [storageError, setStorageError] = useState(false);
   const [projects, setProjects] = useState<Project[]>([]);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
-  const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+  const [refresh, setRefresh] = useState(0);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [search, setSearch] = useState<string>('');
-  const [sortField, setSortField] = useState<
-    'projectNumber' | 'name' | 'customer' | 'manager' | 'createdAt'
-  >('createdAt');
-  const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
-
-  const loadProjects = async (showSpinner: boolean) => {
-    if (showSpinner) {
-      setIsLoading(true);
-    } else {
-      setIsRefreshing(true);
-    }
-    setError(null);
-
-    try {
-      const response = await fetchProjects();
-      setProjects(response.projects);
-    } catch (err) {
-      console.error('Failed to load projects', err);
-      const message = err instanceof ApiError ? err.message : 'Failed to load projects.';
-      setError(message);
-    } finally {
-      setIsLoading(false);
-      setIsRefreshing(false);
-    }
-  };
+  const [search, setSearch] = useState('');
+  const [view, setView] = useState<View>('All');
+  const [limit, setLimit] = useState(pageSize);
+  const [sortField, setSortField] = useState<SortField>('createdAt');
+  const [ascending, setAscending] = useState(false);
 
   useEffect(() => {
-    void loadProjects(true);
-  }, []);
+    const sync = (event: StorageEvent) => {
+      if (!event.key || event.key === recentKey) setRecent(readProjectIds(recentKey));
+      if (!event.key || event.key === favoritesKey) setFavorites(readProjectIds(favoritesKey));
+    };
+    window.addEventListener('storage', sync);
+    return () => window.removeEventListener('storage', sync);
+  }, [recentKey, favoritesKey]);
 
-  const filteredProjects = projects
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    setLoading(true);
+    setError(null);
+    fetchProjects(signal)
+      .then((response) => {
+        if (!signal.aborted) setProjects(response.projects);
+      })
+      .catch((err) => {
+        if (signal.aborted) return;
+        setProjects([]);
+        setError(err instanceof ApiError ? err.message : 'Failed to load projects.');
+      })
+      .finally(() => {
+        if (!signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [refresh]);
+
+  const favoriteIds = new Set(favorites);
+  const recentOrder = new Map(recent.map((id, index) => [id, index]));
+  const term = search.trim().toLowerCase();
+  const filtered = projects
     .filter((project) => {
-      if (!search.trim()) {
-        return true;
-      }
-      const term = search.trim().toLowerCase();
+      if (view === 'Favorites' && !favoriteIds.has(project.id)) return false;
+      if (view === 'Recent' && !recentOrder.has(project.id)) return false;
       return (
-        project.projectNumber.toLowerCase().includes(term) ||
-        project.name.toLowerCase().includes(term) ||
-        project.customer.toLowerCase().includes(term) ||
-        (project.manager ? project.manager.toLowerCase().includes(term) : false)
+        !term ||
+        [project.projectNumber, project.name, project.customer, project.manager].some((value) =>
+          value?.toLowerCase().includes(term),
+        )
       );
     })
     .sort((a, b) => {
-      const direction = sortDirection === 'asc' ? 1 : -1;
-      switch (sortField) {
-        case 'projectNumber':
-          return a.projectNumber.localeCompare(b.projectNumber) * direction;
-        case 'name':
-          return a.name.localeCompare(b.name) * direction;
-        case 'customer':
-          return a.customer.localeCompare(b.customer) * direction;
-        case 'manager': {
-          const managerA = a.manager ?? '';
-          const managerB = b.manager ?? '';
-          return managerA.localeCompare(managerB) * direction;
-        }
-        case 'createdAt':
-        default:
-          return (new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()) * direction;
-      }
+      if (sortField === 'recent')
+        return (recentOrder.get(a.id) ?? Infinity) - (recentOrder.get(b.id) ?? Infinity);
+      const order =
+        sortField === 'createdAt'
+          ? Date.parse(a.createdAt) - Date.parse(b.createdAt)
+          : collator.compare(a[sortField] ?? '', b[sortField] ?? '');
+      return (ascending ? order : -order) || collator.compare(a.projectNumber, b.projectNumber);
     });
 
-  const toggleSort = (field: typeof sortField) => {
-    if (sortField === field) {
-      setSortDirection((prev) => (prev === 'asc' ? 'desc' : 'asc'));
-      return;
-    }
-    setSortField(field);
-    setSortDirection('asc');
-  };
-
-  const sortIndicator = (field: typeof sortField): string =>
-    sortField === field ? (sortDirection === 'asc' ? ' ↑' : ' ↓') : '';
-
-  if (isLoading) {
-    return (
-      <section className={styles.root}>
-        <Spinner label="Loading projects..." />
-      </section>
-    );
+  function selectView(next: View) {
+    setView(next);
+    setSortField(next === 'Recent' ? 'recent' : 'createdAt');
+    setAscending(false);
+    setLimit(pageSize);
   }
+
+  function toggleFavorite(id: string) {
+    const ids = favoriteIds.has(id) ? favorites.filter((item) => item !== id) : [...favorites, id];
+    setFavorites(ids);
+    setStorageError(!saveProjectIds(favoritesKey, ids));
+  }
+
+  if (loading && !refresh) return <Spinner label="Loading projects..." />;
 
   return (
     <section className={styles.root} aria-labelledby="projects-heading">
-      <div className={styles.header}>
-        <Title3 id="projects-heading">Projects</Title3>
-        <Body1>
-          Browse the list of current projects. Select a project to view its customer details and
-          description.
-        </Body1>
-      </div>
-
       <div className={styles.controls}>
-        <Button onClick={() => void loadProjects(false)} disabled={isRefreshing}>
-          {isRefreshing ? 'Refreshing...' : 'Refresh'}
-        </Button>
+        <Title3 as="h1" id="projects-heading" style={{ margin: 0 }}>
+          Projects
+        </Title3>
+        <Caption1 role="status">
+          {!error && !loading && `${filtered.length} of ${projects.length}`}
+        </Caption1>
         <Input
           className={styles.filterInput}
-          placeholder="Filter projects..."
+          contentBefore={<Search20Regular />}
+          type="search"
+          placeholder="Search number, name, customer or manager"
           aria-label="Filter projects"
           value={search}
-          onChange={(_, data) => setSearch(data.value)}
+          onChange={(_, data) => {
+            setSearch(data.value);
+            setLimit(pageSize);
+          }}
         />
+        <Button
+          icon={<ArrowClockwise20Regular />}
+          onClick={() => setRefresh((value) => value + 1)}
+          disabled={loading}
+        >
+          {loading ? 'Refreshing…' : 'Refresh'}
+        </Button>
       </div>
-
-      {error ? <Body1 className={styles.errorText}>{error}</Body1> : null}
-
-      {filteredProjects.length === 0 ? (
+      <div className={styles.filters} role="group" aria-label="Project views">
+        {(['All', 'Recent', 'Favorites'] as const).map((item) => (
+          <Button
+            key={item}
+            appearance={item === view ? 'primary' : 'subtle'}
+            aria-pressed={item === view}
+            onClick={() => selectView(item)}
+          >
+            {item}
+          </Button>
+        ))}
+      </div>
+      {storageError && <Body1 role="alert">Favorites could not be saved in this browser.</Body1>}
+      {error ? (
+        <Body1 role="alert" className={styles.errorText}>
+          {error}
+        </Body1>
+      ) : filtered.length === 0 ? (
         <div className={styles.emptyState}>
           <Subtitle2>No projects found</Subtitle2>
-          {!user?.isAdmin && projects.length === 0 && !error ? (
-            <Body1>Contact an administrator to receive access to projects.</Body1>
-          ) : null}
-          <Body1>Projects will appear here when they are created.</Body1>
+          {projects.length === 0 ? (
+            <Body1>
+              {user.isAdmin
+                ? 'Projects will appear here when they are created.'
+                : 'Contact an administrator to receive access to projects.'}
+            </Body1>
+          ) : (
+            <>
+              <Body1>
+                {term
+                  ? 'Try another number, name, customer or manager.'
+                  : view === 'Recent'
+                    ? 'Open a project to see it here.'
+                    : 'Use the star beside a project to add a favorite.'}
+              </Body1>
+              <Button
+                onClick={() => {
+                  setSearch('');
+                  selectView('All');
+                }}
+              >
+                Show all projects
+              </Button>
+            </>
+          )}
         </div>
       ) : (
         <div className={styles.tableWrapper}>
-          <table className={styles.table}>
+          <table className={styles.table} aria-label="Projects">
             <thead>
               <tr>
-                <th className={styles.tableHeadCell}>
-                  <button
-                    type="button"
-                    className={styles.sortButton}
-                    onClick={() => toggleSort('projectNumber')}
-                    aria-label={`Sort by project number ${
-                      sortField === 'projectNumber' && sortDirection === 'asc'
-                        ? 'descending'
-                        : 'ascending'
-                    }`}
-                  >
-                    Project #{sortIndicator('projectNumber')}
-                  </button>
+                <th scope="col" aria-label="Favorite">
+                  <Star20Regular aria-hidden />
                 </th>
-                <th className={styles.tableHeadCell}>
-                  <button
-                    type="button"
-                    className={styles.sortButton}
-                    onClick={() => toggleSort('name')}
-                    aria-label={`Sort by name ${
-                      sortField === 'name' && sortDirection === 'asc' ? 'descending' : 'ascending'
-                    }`}
+                {fields.map(([field, title, label]) => (
+                  <th
+                    scope="col"
+                    key={field}
+                    aria-sort={
+                      sortField === field ? (ascending ? 'ascending' : 'descending') : undefined
+                    }
                   >
-                    Name
-                    {sortIndicator('name')}
-                  </button>
-                </th>
-                <th className={styles.tableHeadCell}>
-                  <button
-                    type="button"
-                    className={styles.sortButton}
-                    onClick={() => toggleSort('customer')}
-                    aria-label={`Sort by customer ${
-                      sortField === 'customer' && sortDirection === 'asc'
-                        ? 'descending'
-                        : 'ascending'
-                    }`}
-                  >
-                    Customer
-                    {sortIndicator('customer')}
-                  </button>
-                </th>
-                <th className={styles.tableHeadCell}>
-                  <button
-                    type="button"
-                    className={styles.sortButton}
-                    onClick={() => toggleSort('manager')}
-                    aria-label={`Sort by project manager ${
-                      sortField === 'manager' && sortDirection === 'asc'
-                        ? 'descending'
-                        : 'ascending'
-                    }`}
-                  >
-                    Project manager
-                    {sortIndicator('manager')}
-                  </button>
-                </th>
-                <th className={styles.tableHeadCell}>
-                  <button
-                    type="button"
-                    className={styles.sortButton}
-                    onClick={() => toggleSort('createdAt')}
-                    aria-label={`Sort by created date ${
-                      sortField === 'createdAt' && sortDirection === 'asc'
-                        ? 'descending'
-                        : 'ascending'
-                    }`}
-                  >
-                    Created
-                    {sortIndicator('createdAt')}
-                  </button>
-                </th>
-                <th className={styles.tableHeadCell}>Actions</th>
+                    <button
+                      type="button"
+                      className={styles.sortButton}
+                      aria-label={`Sort by ${label} ${sortField === field && ascending ? 'descending' : 'ascending'}`}
+                      onClick={() => {
+                        setAscending(sortField === field ? !ascending : true);
+                        setSortField(field);
+                        setLimit(pageSize);
+                      }}
+                    >
+                      {title}
+                      {sortField === field ? (ascending ? ' ↑' : ' ↓') : ''}
+                    </button>
+                  </th>
+                ))}
+                <th scope="col">Access</th>
+                <th scope="col">3D model</th>
               </tr>
             </thead>
             <tbody>
-              {filteredProjects.map((project) => (
-                <tr key={project.id}>
-                  <td className={styles.tableCell}>{project.projectNumber}</td>
-                  <td className={styles.tableCell}>
-                    <div className={styles.projectInfo}>
-                      <Subtitle2>{project.name}</Subtitle2>
-                      {project.description ? <Caption1>{project.description}</Caption1> : null}
-                    </div>
-                  </td>
-                  <td className={styles.tableCell}>{project.customer}</td>
-                  <td className={styles.tableCell}>{project.manager ?? 'N/A'}</td>
-                  <td className={styles.tableCell}>
-                    {new Intl.DateTimeFormat(undefined, {
-                      dateStyle: 'medium',
-                    }).format(new Date(project.createdAt))}
-                  </td>
-                  <td className={styles.tableCell}>
-                    <div className={styles.actionsCell}>
+              {filtered.slice(0, limit).map((project) => {
+                const starred = favoriteIds.has(project.id);
+                return (
+                  <tr key={project.id}>
+                    <td>
                       <Button
+                        appearance="subtle"
                         size="small"
-                        appearance="primary"
-                        onClick={() => navigate(`/projects/${project.id}`)}
+                        aria-pressed={starred}
+                        title={starred ? 'Remove from favorites' : 'Add to favorites'}
+                        aria-label={`Favorite ${project.projectNumber}`}
+                        icon={
+                          starred ? <Star20Filled className={styles.favorite} /> : <Star20Regular />
+                        }
+                        onClick={() => toggleFavorite(project.id)}
+                      />
+                    </td>
+                    <td>
+                      <Link
+                        className={styles.projectLink}
+                        to={`/projects/${project.id}`}
+                        aria-label={`Open ${project.projectNumber} · ${project.name}`}
                       >
-                        Details
-                      </Button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
+                        {project.projectNumber}
+                      </Link>
+                    </td>
+                    <td>
+                      <div className={styles.projectInfo}>
+                        <Subtitle2>{project.name}</Subtitle2>
+                        {project.description && <Caption1>{project.description}</Caption1>}
+                      </div>
+                    </td>
+                    <td>{project.customer}</td>
+                    <td>{project.manager ?? 'N/A'}</td>
+                    <td>
+                      <time dateTime={project.createdAt}>
+                        {createdDate.format(new Date(project.createdAt))}
+                      </time>
+                    </td>
+                    <td>{canEditProject(user, project) ? 'Can edit' : 'Read only'}</td>
+                    <td>
+                      <Badge
+                        appearance="tint"
+                        color={
+                          project.modelStatus === 'ready'
+                            ? 'success'
+                            : project.modelStatus === 'unavailable'
+                              ? 'warning'
+                              : 'informative'
+                        }
+                      >
+                        {project.modelStatus ? modelLabel[project.modelStatus] : 'Unknown'}
+                      </Badge>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
       )}
+      {!error && limit < filtered.length && (
+        <Button onClick={() => setLimit((value) => value + pageSize)}>Show more projects</Button>
+      )}
     </section>
   );
-};
+}

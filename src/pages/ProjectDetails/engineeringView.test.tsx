@@ -1,6 +1,6 @@
 import { afterEach, describe, it, expect } from 'vitest';
 import { act, renderHook, render, screen, fireEvent, cleanup } from '@testing-library/react';
-import { capacity, matchesCable, orderBy, pageOf, useEngineeringView } from './engineeringView';
+import { capacity, matchesCable, orderBy, pageOf, useEngineeringView, overviewFilter } from './engineeringView';
 import { EngineeringGrid, useGridLayout } from './EngineeringGrid';
 import type { Cable, Tray } from '@/api/client';
 
@@ -10,6 +10,17 @@ afterEach(() => {
   localStorage.clear();
 });
 describe('Saved table views', () => {
+  it('uses the overview filters independently and rejects metrics from other lists', () => {
+    const cable = { routing: 'T', fromLocation: 'A', toLocation: null } as Cable;
+    for (const key of ['routed', 'review', 'missing', 'protected', 'all']) {
+      expect(matchesCable(cable, overviewFilter('cable-list', key)!.quick!)).toBe(true);
+    }
+    expect(matchesCable({ ...cable, routing: ' - ' }, 'Unrouted')).toBe(true);
+    expect(overviewFilter('trays', 'below')).toMatchObject({ quick: 'Below reserve', selection: null });
+    expect(overviewFilter('trays', 'over')).toMatchObject({ quick: 'Over capacity' });
+    expect(overviewFilter('trays', 'review')).toBeNull();
+    expect(overviewFilter('cable-list', '__proto__')).toBeNull();
+  });
   it('restores by user and project, including the selected stable ID', () => {
     const { result, rerender, unmount } = renderHook(
       ({ account, project }) => useEngineeringView(account, project, 'cables', 20),

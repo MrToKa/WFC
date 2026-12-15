@@ -24,8 +24,9 @@ import type {
   CableSortDirection,
 } from './types';
 
-export async function fetchCableTypes(projectId: string): Promise<{ cableTypes: CableType[] }> {
+export async function fetchCableTypes(projectId: string, signal?: AbortSignal): Promise<{ cableTypes: CableType[] }> {
   return request<{ cableTypes: CableType[] }>(`/api/projects/${projectId}/cable-types`, {
+    signal,
     method: 'GET',
   });
 }
@@ -237,17 +238,17 @@ export async function exportCableTypeDefaultMaterials(
   return response.blob();
 }
 
-export async function fetchCables(projectId: string): Promise<{ cables: Cable[] }> {
-  return request<{ cables: Cable[] }>(`/api/projects/${projectId}/cables`);
+export async function fetchCables(projectId: string, signal?: AbortSignal): Promise<{ cables: Cable[] }> {
+  return request<{ cables: Cable[] }>(`/api/projects/${projectId}/cables`, { signal });
 }
 
 /** Read actual business values for a visible page, never a calculated proposal. */
-export async function fetchCableRows(projectId: string, ids: readonly string[]): Promise<{ cables: Cable[] }> {
+export async function fetchCableRows(projectId: string, ids: readonly string[], signal?: AbortSignal): Promise<{ cables: Cable[] }> {
   const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
   const normalized = ids.map(id => id.toLowerCase());
   if (!uuid.test(projectId) || ids.length < 1 || ids.length > 100 || normalized.some(id => !uuid.test(id)) || new Set(normalized).size !== ids.length)
     throw new ApiError(400, 'Choose between 1 and 100 distinct cable records.');
-  return request<{ cables: Cable[] }>(`/api/projects/${projectId}/cables?${new URLSearchParams({ ids: normalized.join(',') })}`);
+  return request<{ cables: Cable[] }>(`/api/projects/${projectId}/cables?${new URLSearchParams({ ids: normalized.join(',') })}`, { signal });
 }
 
 export async function fetchCableReportSummary(

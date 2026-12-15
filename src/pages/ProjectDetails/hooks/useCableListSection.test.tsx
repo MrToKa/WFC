@@ -234,7 +234,8 @@ describe('live automatic business-row refresh', () => {
     await tick(20000); const reads = api.fetchRecalculationContext.mock.calls.length;
     await tick(20000); expect(api.fetchRecalculationContext).toHaveBeenCalledTimes(reads);
     expect(api.fetchCables).toHaveBeenCalledTimes(1);
-    expect(api.fetchCableRows.mock.calls.every(call => JSON.stringify(call) === JSON.stringify(['project', ['cable']]))).toBe(true);
+    for (const call of api.fetchCableRows.mock.calls)
+      expect(call).toEqual(['project', ['cable'], expect.any(AbortSignal)]);
     expect(api.updateCable).not.toHaveBeenCalled(); expect(api.importCables).not.toHaveBeenCalled();
   });
   it('still displays a completed route when a live job has waited more than 30 minutes', async () => {
@@ -264,7 +265,7 @@ describe('live automatic business-row refresh', () => {
     expect(result.current.cables.find(row => row.id === 'row-11')?.routing).toBeNull();
     act(() => result.current.setFilterText('Target')); await flush();
     expect(result.current.filterText).toBe('Target'); expect(result.current.pagedCables[0]).toMatchObject({ id: 'row-11', routing: saved.routing, designLength: 122 });
-    expect(api.fetchCableRows.mock.calls.at(-1)).toEqual(['project', ['row-11']]); expect(api.fetchCables).toHaveBeenCalledTimes(1);
+    expect(api.fetchCableRows.mock.calls.at(-1)).toEqual(['project', ['row-11'], expect.any(AbortSignal)]); expect(api.fetchCables).toHaveBeenCalledTimes(1);
   });
   it('discards an automatic row response from the previous project', async () => {
     let finish!: (value: { cables: Cable[] }) => void;
@@ -484,7 +485,9 @@ describe('visible manual calculation read refresh', () => {
     );
     await act(async () => read.resolve({ cables: [completed()] }));
     expect(result.current.cables).toEqual([other]);
-    expect(api.fetchCables.mock.calls.at(-1)).toEqual(['other']);
+    expect(api.fetchCableRows.mock.calls[0][2].aborted).toBe(true);
+    expect(api.fetchCables.mock.calls[0][1].aborted).toBe(true);
+    expect(api.fetchCables.mock.calls.at(-1)).toEqual(['other', expect.any(AbortSignal)]);
   });
 
   it('discards a previous login read and starts a separate read for the new login', async () => {

@@ -35,6 +35,21 @@ const view = (canEdit = true) => <FluentProvider theme={webLightTheme}>
 const region = () => screen.getByRole('region', { name: '3D model' });
 
 describe('project model section', () => {
+  it('only refreshes the overview after the active selection revision changes', () => {
+    const changed = vi.fn();
+    const model = () => <FluentProvider theme={webLightTheme}>
+      <ProjectModelSection projectId={projectId} token="current-login" canEdit onSelectionChanged={changed} />
+    </FluentProvider>;
+    const { rerender } = render(model());
+    current.draftId = firstId;
+    rerender(model());
+    expect(changed).not.toHaveBeenCalled();
+    current.snapshot!.selection.activeModelVersionId = firstId;
+    current.snapshot!.selection.selectionRevision = 1;
+    rerender(model());
+    expect(changed).toHaveBeenCalledExactlyOnceWith(1);
+    expect(current.save).not.toHaveBeenCalled();
+  });
   it('downloads the explicitly active model ZIP without changing the model selection', async () => {
     current.snapshot!.selection.activeModelVersionId = firstId;
     vi.mocked(downloadProjectModelPackage).mockResolvedValue({ blob: new Blob(['PK bytes']), filename: 'model.zip' });

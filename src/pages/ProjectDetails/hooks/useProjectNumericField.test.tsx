@@ -14,7 +14,7 @@ describe('Project connection gap field', () => {
     const { result, rerender } = renderHook(({ value }) => useProjectNumericField({ project: value, field: 'connectionGap', token: 'local-token', isAdmin: true, reloadProject, showToast }), { initialProps: { value: project } });
     expect(result.current.input).toBe('1'); expect(result.current.decimals).toBe(3);
     act(() => result.current.onInputChange('0.25')); await act(() => result.current.onSave());
-    expect(updateProject).toHaveBeenCalledExactlyOnceWith('local-token', project.id, { connectionGap: 0.25 }); expect(reloadProject).toHaveBeenCalledOnce();
+    expect(updateProject).toHaveBeenCalledExactlyOnceWith('local-token', project.id, { connectionGap: 0.25 }, expect.any(AbortSignal)); expect(reloadProject).toHaveBeenCalledOnce();
     rerender({ value: { ...project, connectionGap: 0.25 } }); expect(result.current.input).toBe('0.25');
     expect(project.secondaryTrayLength).toBe(4); expect(project.endConnectionLength).toBe(6); expect(project.additionalBendingPercent).toBe(10);
   });
@@ -30,6 +30,40 @@ describe('Project connection gap field', () => {
   it('preserves existing SECONDARY precision and nullable semantics', async () => {
     const { result } = renderHook(() => useProjectNumericField({ project, field: 'secondaryTrayLength', token: 'local-token', isAdmin: true, reloadProject, showToast }));
     expect(result.current.decimals).toBe(1); act(() => result.current.onInputChange('')); await act(() => result.current.onSave());
-    expect(updateProject).toHaveBeenCalledExactlyOnceWith('local-token', project.id, { secondaryTrayLength: null });
+    expect(updateProject).toHaveBeenCalledExactlyOnceWith('local-token', project.id, { secondaryTrayLength: null }, expect.any(AbortSignal));
   });
+});
+
+it('retains a draft when another field is saved, resets on project change and cancels pending writes', async () => {
+  const { result, rerender } = renderHook(({ value }) => useProjectNumericField({
+    project: value, field: 'connectionGap', token: 'token', isAdmin: true, reloadProject, showToast,
+  }), { initialProps: { value: project } });
+  act(() => result.current.onInputChange('0.5'));
+  rerender({ value: { ...project, supportWeight: 3 } });
+  expect(result.current.input).toBe('0.5');
+  let done!: () => void;
+  vi.mocked(updateProject).mockReturnValueOnce(new Promise(resolve => {
+    done = () => resolve({ project });
+  }));
+  let pending!: ReturnType<typeof result.current.onSave>;
+  act(() => { pending = result.current.onSave(); });
+  const signal = vi.mocked(updateProject).mock.calls[0][3];
+  rerender({ value: { ...project, id: 'different' } });
+  expect(signal?.aborted).toBe(true);
+  expect(result.current.input).toBe('1');
+  await act(async () => { done(); await pending; });
+  expect(reloadProject).not.toHaveBeenCalled();
+  expect(showToast).not.toHaveBeenCalled();
+});
+
+it('distinguishes a confirmed save followed by a failed refresh from a failed write', async () => {
+  reloadProject.mockRejectedValueOnce(new Error('Offline'));
+  const { result } = renderHook(() => useProjectNumericField({
+    project, field: 'connectionGap', token: 'token', isAdmin: true, reloadProject, showToast,
+  }));
+  act(() => result.current.onInputChange('0.5'));
+  await act(async () => { expect(await result.current.onSave()).toBe('refresh-needed'); });
+  expect(reloadProject).toHaveBeenCalledWith({ showSpinner: false });
+  expect(showToast).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ intent: 'warning' }));
+  expect(result.current.error).toBeNull();
 });

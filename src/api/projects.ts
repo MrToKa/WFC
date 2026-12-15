@@ -9,22 +9,25 @@ import type {
   ProjectTrayPurposeTemplateSelection
 } from './types';
 
-export function fetchProjectTrayData(projectId: string) {
+export function fetchProjectTrayData(projectId: string, signal?: AbortSignal) {
   return request<{ trays: MaterialTray[]; supports: MaterialSupport[]; loadCurves: MaterialLoadCurve[] }>(
     `/api/projects/${projectId}/tray-data`,
+    { signal },
   );
 }
 
-export async function fetchProjects(): Promise<{ projects: Project[] }> {
-  return request<{ projects: Project[] }>('/api/projects', { method: 'GET' });
+export async function fetchProjects(signal?: AbortSignal): Promise<{ projects: Project[] }> {
+  return request<{ projects: Project[] }>('/api/projects', { method: 'GET', signal });
 }
 
 export async function fetchProject(
   projectId: string,
-  token?: string
+  token?: string,
+  options: { signal?: AbortSignal; compact?: boolean } = {},
 ): Promise<{ project: Project }> {
-  return request<{ project: Project }>(`/api/projects/${projectId}`, {
+  return request<{ project: Project }>(`/api/projects/${projectId}${options.compact ? '?compact=1' : ''}`, {
     method: 'GET',
+    signal: options.signal,
     token
   });
 }
@@ -76,10 +79,12 @@ export async function updateProject(
     supportDistances?: Record<string, ProjectSupportOverridePayload>;
     trayPurposeTemplates?: Record<string, ProjectTrayPurposeTemplateSelection>;
     cableLayout?: ProjectCableLayoutInput;
-  }
+  },
+  signal?: AbortSignal,
 ): Promise<{ project: Project }> {
   return request<{ project: Project }>(`/api/projects/${projectId}`, {
     method: 'PATCH',
+    signal,
     token,
     body: data
   });
