@@ -1,7 +1,7 @@
 import { FullscreenButton, RoutingLegend, RoutingStatus, useWorkbenchStyles } from './RoutingWorkbench';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ControlPanelOpenButton, ControlPanelPart, useControlPanelDetached } from '@/components/ControlPanelWindow';
-import { Body1, Button, Caption1, Checkbox, Field, Input, Spinner, Tab, TabList, makeStyles, tokens } from '@fluentui/react-components';
+import { Badge, Body1, Button, Caption1, Checkbox, Field, Input, Spinner, Tab, TabList, makeStyles, tokens } from '@fluentui/react-components';
 import type { PathFinderCable, PathFinderLocation, PathFinderPreferences } from '@/api/pathfinder';
 import { getBarrierRegistry } from '@/api/pathfinderBarriers';
 import { usePathFinder } from './hooks/usePathFinder';
@@ -38,6 +38,20 @@ const useStyles = makeStyles({
   row: { display: 'flex', flexDirection: 'column', gap: '0.25rem', width: '100%', textAlign: 'left' },
   candidate: { padding: '0.5rem', border: `1px solid ${tokens.colorNeutralStroke2}`, borderRadius: tokens.borderRadiusMedium },
   panel: { flexDirection: 'column', gap: '0.75rem', minWidth: 0 },
+  barrierCard: {
+    backgroundColor: tokens.colorNeutralBackground2,
+    border: `1px solid ${tokens.colorBrandStroke1}`,
+    borderRadius: tokens.borderRadiusMedium,
+    padding: '0.25rem 0.75rem',
+  },
+  barrierSummary: {
+    cursor: 'pointer',
+    paddingBlock: '0.625rem',
+    fontSize: tokens.fontSizeBase500,
+    lineHeight: tokens.lineHeightBase500,
+    fontWeight: tokens.fontWeightBold,
+    color: tokens.colorNeutralForeground1,
+  },
 });
 type Props = { focus?:{cableId?:string;trayId?:string;name?:string};projectId: string | null; loadedProjectId: string | null; token: string | null; isAdmin: boolean; accountId?: string | null; controlsVisible?: boolean; obstacleRequest?: PathfinderObstacleRequest | null;
   secondaryTriggerDistance?: number; onSaveSecondaryTriggerDistance?: (distance: number) => Promise<void>; onRefreshProject?: () => Promise<void> };
@@ -146,6 +160,12 @@ function AdminPathFinderTab({ focus,projectId, loadedProjectId, token, isAdmin, 
   const preferences: PathFinderPreferences | null = validSecondary && barrierRouting && !barrierAuthoring.dirty && !barrierAuthoring.pending
     ? { secondaryDistanceMeters: secondaryValue, preferVerticalApproach: preferVertical, barrierRouting } : null;
   const backgroundBarrierRouting = createBarrierAdmissionIntent(currentBarrierRegistry, false);
+  const barrierAttention = barrierAuthoring.pending || barrierAuthoring.dirty || drillThroughWalls || !backgroundBarrierRouting;
+  const barrierStatus = barrierAuthoring.pending ? 'Confirm saved outcome'
+    : barrierAuthoring.dirty ? 'Unsaved changes'
+      : drillThroughWalls ? 'Checks bypassed'
+        : !backgroundBarrierRouting ? 'Configuration required'
+          : currentBarrierRegistry?.snapshot?.mode === 'explicit-empty' ? 'No barriers declared' : 'Barrier set saved';
   const backgroundPreferences = preferences && backgroundBarrierRouting ? { ...preferences, barrierRouting: backgroundBarrierRouting } : null;
   const prepareAutomaticCalculation = useCallback(async (signal: AbortSignal): Promise<PathFinderPreferences> => {
     if (!projectId || !token || !validSecondary || !calculationNetwork.current || !calculationMatch.current
@@ -385,6 +405,14 @@ function AdminPathFinderTab({ focus,projectId, loadedProjectId, token, isAdmin, 
           calculationNetworkRef={calculationNetwork} />
         </div>
         <div id={`${panelId}-path-panel`} role="tabpanel" aria-labelledby={`${panelId}-path-tab`} className={extra.panel} style={{ display: mode === 'path' ? 'flex' : 'none' }}>
+        <details ref={barrierSection} className={extra.barrierCard}>
+          <summary className={extra.barrierSummary}>
+            Barriers <Badge appearance="tint" color={barrierAttention ? 'warning' : 'success'}>{barrierStatus}</Badge>
+          </summary>
+          <div ref={barrierConfiguration} style={{ scrollMarginTop: '11rem' }} tabIndex={-1} role="region" aria-label="Routing barrier configuration">
+            <PathFinderBarriersPanel claimViewer={() => claimViewer('barrier')} projectId={projectId} loadedProjectId={loadedProjectId} token={token} isAdmin={isAdmin} pf={pf} onStateChange={barrierStateChanged} refreshKey={barrierReadKey} focusedBarrier={barrierRequestId ? obstacleRequest ?? undefined : undefined} />
+          </div>
+        </details>
         <PathFinderRecalculateAll projectId={projectId} accountId={accountId ?? null} token={token}
           modelKey={JSON.stringify(data?.activeModel)} preferences={backgroundPreferences}
           blocker={calculationBlocker ?? (!data?.artifacts.length ? 'Prepare the tray network in Network before recalculating all cables.' : null)}
@@ -431,12 +459,6 @@ function AdminPathFinderTab({ focus,projectId, loadedProjectId, token, isAdmin, 
           onChange={(_, value) => setDrillDraft({ owner: barrierOwner, checked: value.checked === true })} />
         <Caption1>For this calculation only, ignore all registered obstacles, including walls, partitions, floors, ceilings, pipes and tanks. Existing results keep their original setting.</Caption1>
         {!barrierRouting ? <Caption1>Configure the registered barriers before calculating, or explicitly enable drilling for this calculation.</Caption1> : null}
-        <details ref={barrierSection}>
-          <summary>Barriers</summary>
-          <div ref={barrierConfiguration} style={{ scrollMarginTop: '11rem' }} tabIndex={-1} role="region" aria-label="Routing barrier configuration">
-            <PathFinderBarriersPanel claimViewer={() => claimViewer('barrier')} projectId={projectId} loadedProjectId={loadedProjectId} token={token} isAdmin={isAdmin} pf={pf} onStateChange={barrierStateChanged} refreshKey={barrierReadKey} focusedBarrier={barrierRequestId ? obstacleRequest ?? undefined : undefined} />
-          </div>
-        </details>
         <h3 className={workbench.group}>Background calculation</h3>
         {/* Keep command recovery active across viewer tool changes; its busy state stays local. */}
         <PathFinderRecalculationPanel projectId={projectId} loadedProjectId={loadedProjectId} accountId={accountId ?? null} token={token} isAdmin={isAdmin}

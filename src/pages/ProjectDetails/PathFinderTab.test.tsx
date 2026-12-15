@@ -404,6 +404,9 @@ describe('admin PathFinder interface', { timeout: 60_000 }, () => {
     const focusWindow = vi.spyOn(window, 'focus').mockImplementation(() => undefined);
     render(<PathFinderTab projectId={projectId} loadedProjectId={projectId} token="isolated-test-token" accountId={accountId} isAdmin />);
     const configuration = screen.getByLabelText('Routing barrier configuration');
+    const routing = screen.getByRole('tabpanel', { name: 'Cable routing' });
+    expect(routing.firstElementChild).toBe(configuration.closest('details'));
+    expect(screen.getByText('Configuration required')).toBeVisible();
     expect(configuration.closest('details')).not.toHaveAttribute('open');
     const scroll = vi.fn(); Object.defineProperty(configuration, 'scrollIntoView', { configurable: true, value: scroll });
     await waitFor(() => expect((workspaceCapture.render.mock.calls.at(-1)?.[0] as PathFinderCableWorkspaceProps).preferences).toBeNull());
