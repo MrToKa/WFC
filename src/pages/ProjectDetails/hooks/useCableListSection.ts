@@ -113,7 +113,7 @@ type UseCableListSectionResult = {
   cablesExporting: boolean;
   cablesGettingTemplate: boolean;
   pendingCableId: string | null;
-  grid: GridView;
+  grid: GridView<Cable>;
   pagedCables: Cable[];
   totalCablePages: number;
   cablesPage: number;
@@ -266,7 +266,7 @@ export const useCableListSection = ({
   const [isExporting, setIsExporting] = useState<boolean>(false);
   const [isGettingTemplate, setIsGettingTemplate] = useState<boolean>(false);
   const [pendingCableId, setPendingCableId] = useState<string | null>(null);
-  const { view, change, setPage } = useEngineeringView(
+  const { view, change, setPage, restoreView } = useEngineeringView(
     accountId,
     gridProjectId ?? projectId,
     'cables',
@@ -382,7 +382,9 @@ export const useCableListSection = ({
       ),
     [searchedCables, view.quick, view.sort],
   );
-  const grid: GridView = {
+  const grid: GridView<Cable> = {
+    allRows: filteredCables,
+    restoreView,
     ...view,
     change,
     count: filteredCables.length,

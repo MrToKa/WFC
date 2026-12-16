@@ -27,7 +27,7 @@ import {
   tokens
 } from '@fluentui/react-components';
 import type { CheckboxOnChangeData } from '@fluentui/react-components';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ApiError,
   deleteTray,
@@ -750,6 +750,9 @@ export const TrayDetails = () => {
 
   const navigate = useNavigate();
   const [params] = useSearchParams();
+  const navigation = useLocation();
+  const cablesSection = useRef<HTMLDivElement>(null);
+  const crossSection = useRef<HTMLDivElement>(null);
   const reportButton = useRef<HTMLButtonElement>(null);
   const reportTarget = useRef<string | undefined>(undefined);
   const previewId = params.get('previewVariable');
@@ -2532,6 +2535,14 @@ export const TrayDetails = () => {
       reportButton.current.focus();
     }
   }, [params, trayId, tray, drawingResponse]);
+  const section = params.get('section');
+  useEffect(() => {
+    if (!trayId || tray?.id !== trayId || tray.projectId !== projectId) return;
+    const target = section === 'cables' ? cablesSection.current
+      : section === 'cross-section' ? crossSection.current : null;
+    target?.scrollIntoView?.({ block: 'center' });
+    target?.focus({ preventScroll: true });
+  }, [navigation.key, section, projectId, trayId, tray?.id, tray?.projectId]);
   const canGenerateReport = Boolean(canEdit && token && trayReportBaseContext && drawingResponse && drawingResponse.snapshot.state !== 'blocked' && !localDrawingDraft && !isEditing && !drawingSaveUnknown && !drawingSaveError && !drawingExportUnknown && !bundleSaving && !groundingPreferenceSaving && !trefoilClampSettingsSaving && !isGeneratingReport && JSON.stringify(formValues) === JSON.stringify({ ...toTrayFormState(tray!), weightKgPerM: formatWeightValue(selectedMaterialTray?.weightKgPerM) }) && includeGroundingCable === tray?.includeGroundingCable && selectedGroundingCableTypeId === tray?.groundingCableTypeId);
 
   const handleGenerateReport = useCallback(async () => {
@@ -3206,6 +3217,7 @@ export const TrayDetails = () => {
       </fieldset>
       {/* Cables Section */}
       <CablesTableSection
+        sectionRef={cablesSection}
         trayCables={sortedTrayCables}
         cablesError={cablesError}
         styles={styles}
@@ -3389,8 +3401,9 @@ export const TrayDetails = () => {
       </div>
 
       {/* Tray Canvas Section */}
-      <div className={`${styles.section} ${styles.fullWidthSection} ${styles.canvasSection}`}>
-        <Caption1>Tray laying concept visualization</Caption1>
+      <div ref={crossSection} tabIndex={-1} aria-label="Tray cross-section" className={`${styles.section} ${styles.fullWidthSection} ${styles.canvasSection}`}>
+        <Caption1>Cross-section · Tray laying concept visualization</Caption1>
+        {drawingResponse?.snapshot.state === 'blocked' && <Body1>Cross-section unavailable. Resolve the shared drawing diagnostics first.</Body1>}
         <div className={styles.canvasScroll}>
           <canvas ref={trayCanvasRef} className={styles.trayCanvas} />
         </div>

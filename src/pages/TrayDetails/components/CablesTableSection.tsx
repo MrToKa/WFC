@@ -3,6 +3,7 @@ import { Caption1, Body1 } from '@fluentui/react-components';
 import { Cable } from '../../../api/client';
 
 interface CablesTableSectionProps {
+  sectionRef?: React.Ref<HTMLDivElement>;
   trayCables: Cable[];
   cablesError: string | null;
   styles: Record<string, string>;
@@ -10,13 +11,14 @@ interface CablesTableSectionProps {
 }
 
 export const CablesTableSection: React.FC<CablesTableSectionProps> = ({
+  sectionRef,
   trayCables,
   cablesError,
   styles,
   numberFormatter
 }) => {
   return (
-    <div className={`${styles.section} ${styles.fullWidthSection} ${styles.tableSection}`}>
+    <div ref={sectionRef} tabIndex={-1} aria-label="Cables on tray" className={`${styles.section} ${styles.fullWidthSection} ${styles.tableSection}`}>
       <Caption1>Cables laying on the tray</Caption1>
       {cablesError ? (
         <Body1 className={styles.errorText}>{cablesError}</Body1>

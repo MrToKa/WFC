@@ -15,6 +15,24 @@ function review(admin:boolean,writable:boolean) {
     cables={[]} cableError={null} cablesLoading={false}/></MemoryRouter>);
 }
 describe('local project location review',()=>{
+  it('opens the current project location from search even without a saved analysis', async () => {
+    vi.mocked(request).mockResolvedValue({...workspace,jobs:[]});
+    const cables = [
+      { projectId: 'aalborg', fromLocation: tag, toLocation: 'Elsewhere', tag: 'Cable A' },
+      { projectId: 'other', fromLocation: tag, tag: 'Cable B' },
+    ] as import('@/api/types').Cable[];
+    render(<MemoryRouter initialEntries={['/?tab=locator&location=' + encodeURIComponent(tag)]}>
+      <ProjectLocationReview projectId="aalborg" token="session" admin={false} writable={false}
+        cables={cables} cableError={null} cablesLoading={false}/>
+    </MemoryRouter>);
+    await screen.findByRole('link');
+    expect(screen.getByText(tag).closest('details')).toHaveAttribute('open');
+    expect(screen.getByText(/Cable A/)).toBeVisible();
+    expect(screen.queryByText(/Cable B/)).toBeNull();
+    expect(screen.queryByText('Elsewhere')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Show all locations' }));
+    expect(screen.getByText('Elsewhere')).toBeVisible();
+  });
   it('filters by object without authorizing a partial match and preserves source text', async()=>{
     const suggestion = {
       ...proposal, file:'План.pdf', evidence:'Оригинален цитат', candidates:['Pump 17'],

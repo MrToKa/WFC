@@ -2,7 +2,8 @@ import { EngineeringGrid, GridTools, useGridLayout } from './EngineeringGrid';
 import { type GridView, cableFilters } from './engineeringView';
 import { cableRoutingPresentation } from '@/components/pathfinder/CableRoutingValue';
 import type { ChangeEvent, ReactNode, RefObject } from 'react';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
+import { SavedGridViews } from './SavedGridViews';
 
 import {
   Body1,
@@ -47,7 +48,7 @@ import type { ProjectDetailsStyles } from '../ProjectDetails.styles';
 import { CABLE_LIST_PAGE_SIZE_OPTIONS, type CableFormState } from '../ProjectDetails.forms';
 
 type CableListTabProps = {
-  grid?: GridView;
+  grid?: GridView<Cable>;
   onPathFinder?: (cable: Cable) => void;
   onShowTray?: (name: string) => void;
   changeLog?: ReactNode;
@@ -174,7 +175,9 @@ export const CableListTab = ({
 }: CableListTabProps) => {
   const { token, user } = useAuth();
   const columnPreferences = useCableListColumns(token);
-  const visibleColumns = new Set(columnPreferences.columns);
+  const [viewColumns, setViewColumns] = useState<CableListColumnId[] | null>(null);
+  const columns = viewColumns ?? columnPreferences.columns;
+  const visibleColumns = new Set(columns);
   const selectedCriteria = useMemo<string[]>(() => [filterCriteria], [filterCriteria]);
   const canShowActions = Boolean(onDetails) || canManageCables;
   const showActions = canShowActions && visibleColumns.has('actions');
@@ -189,7 +192,18 @@ export const CableListTab = ({
   return (
     <div className={styles.tabPanel} role="tabpanel" aria-label="Cable list">
       <div className={styles.actionsRow}>
-        <CableListColumnsDialog preferences={columnPreferences} showActions={canShowActions} />
+        <CableListColumnsDialog
+          preferences={{
+            ...columnPreferences,
+            columns,
+            save: async (next) => {
+              const saved = await columnPreferences.save(next);
+              if (saved) setViewColumns(null);
+              return saved;
+            },
+          }}
+          showActions={canShowActions}
+        />
         <Button onClick={onRefresh} disabled={isRefreshing}>
           {isRefreshing ? 'Refreshing...' : 'Refresh'}
         </Button>
@@ -282,7 +296,19 @@ export const CableListTab = ({
       <GridTools
         view={isLoading ? undefined : grid}
         filters={cableFilters}
-        tools={layout.tools}
+        tools={
+          <>
+            {layout.tools}
+            {grid && columnPreferences.ready && !isLoading && (
+              <SavedGridViews
+                key={grid.scope}
+                grid={grid}
+                layout={layout}
+                cable={{ columns, apply: setViewColumns }}
+              />
+            )}
+          </>
+        }
         reset={() => {
           grid?.change({ page: 1, quick: 'All cables', sort: [], selection: null });
           onFilterTextChange('');
@@ -325,6 +351,9 @@ export const CableListTab = ({
           view={grid}
           layout={layout}
           rows={items}
+          allRows={grid?.allRows ?? items}
+          canCopy={canExport}
+          readValue={(row, id) => row[id as keyof Cable]}
           cells={(cable) => {
             const isBusy = pendingId === cable.id;
             const draft = drafts[cable.id];

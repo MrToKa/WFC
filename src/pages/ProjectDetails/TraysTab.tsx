@@ -4,6 +4,7 @@ import { TrayInspector, CapacityStatus } from './TrayInspector';
 import { useAuth } from '@/context/AuthContext';
 import type { ChangeEvent, ReactNode, RefObject } from 'react';
 import { useMemo } from 'react';
+import { SavedGridViews } from './SavedGridViews';
 
 import {
   Body1,
@@ -37,7 +38,7 @@ const trayColumns = Object.entries({
 }).map(([id, label]) => ({ id, label }));
 
 type TraysTabProps = {
-  grid: GridView;
+  grid: GridView<Tray>;
   all: Tray[];
   capacities: Record<string, TrayCapacity>;
   revision?: string;
@@ -212,7 +213,12 @@ export const TraysTab = ({
       <GridTools
         view={isLoading ? undefined : grid}
         filters={trayFilters}
-        tools={layout.tools}
+        tools={
+          <>
+            {layout.tools}
+            {!isLoading && <SavedGridViews key={grid.scope} grid={grid} layout={layout} />}
+          </>
+        }
         reset={() => {
           grid.change({ selection: null, page: 1, quick: 'All trays', sort: [] });
           onSearchTextChange('');
@@ -253,6 +259,13 @@ export const TraysTab = ({
             view={grid}
             label="Trays"
             rows={items}
+            allRows={grid.allRows ?? items}
+            canCopy={canExport}
+            readValue={(row, id) => {
+              if (id === 'occupied' || id === 'free' || id === 'percent' || id === 'status')
+                return metricsLoading ? null : capacities[row.id][id];
+              return row[id as keyof Tray];
+            }}
             layout={layout}
             cells={(tray) => {
               const v = capacities[tray.id],

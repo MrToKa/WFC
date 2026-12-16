@@ -1,3 +1,4 @@
+import { useGridSelection, type SelectionProps } from './gridSelection';
 import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Button,
@@ -14,13 +15,13 @@ import { readStored, saveStored, type GridView } from './engineeringView';
 import './EngineeringGrid.css';
 
 type Column = { id: string; label: string };
-const schema = z.object({
+export const layoutSchema = z.object({
   order: z.array(z.string()),
   hidden: z.array(z.string()),
   widths: z.record(z.string(), z.number().min(80).max(900)),
   density: z.enum(['Compact', 'Standard', 'Comfortable']),
 });
-type Preferences = z.infer<typeof schema>;
+type Preferences = z.infer<typeof layoutSchema>;
 const defaults: Preferences = { order: [], hidden: [], widths: {}, density: 'Standard' };
 const defaultWidth = (id: string) =>
   (
@@ -41,7 +42,9 @@ export function useGridLayout<T extends Column>(
   columns: readonly T[],
   allowHide = false,
 ) {
-  const [settings, set] = useState(() => readStored<Preferences>(key, schema, defaults, true));
+  const [settings, set] = useState(() =>
+    readStored<Preferences>(key, layoutSchema, defaults, true),
+  );
   const [open, setOpen] = useState(false);
   const save = (patch: Partial<Preferences>) => {
     const next = { ...settings, ...patch };
@@ -153,7 +156,7 @@ export function useGridLayout<T extends Column>(
       </Dialog>
     </>
   );
-  return { visible, width, density: settings.density, tools };
+  return { visible, width, density: settings.density, tools, settings, restore: set };
 }
 
 export function GridTools({
@@ -219,7 +222,8 @@ export function EngineeringGrid<T extends Identified>({
   cells,
   panel,
   label,
-}: {
+  ...selectionProps
+}: SelectionProps<T> & {
   layout: ReturnType<typeof useGridLayout>;
   view?: GridView;
   rows: T[];
@@ -264,119 +268,150 @@ export function EngineeringGrid<T extends Identified>({
     view?.change({ sort: next, page: 1, selection: null });
   }
   const toggle = (row: T) => view?.change({ selection: selection === row.id ? null : row.id });
+  const columns = layout.visible.map((c) => c.id);
+  const multi = useGridSelection({
+    ...selectionProps,
+    rows,
+    columns,
+    inspect: toggle,
+    count: view?.count ?? rows.length,
+    scope: JSON.stringify([
+      view?.scope,
+      view?.query,
+      view?.criteria,
+      view?.quick,
+      view?.sort,
+      view?.selectionEpoch,
+      columns,
+      selectionProps.canCopy,
+    ]),
+  });
   const close = () => {
     view?.change({ selection: null });
     ref.current?.querySelector<HTMLElement>('tr[aria-selected=true]')?.focus();
   };
   return (
-    <div
-      className="eg-frame"
-      onKeyDown={(e) => {
-        if (
-          e.key === 'Escape' &&
-          selected &&
-          !e.defaultPrevented &&
-          e.currentTarget.contains(e.target as Node)
-        ) {
-          e.stopPropagation();
-          close();
-        }
-      }}
-    >
+    <>
+      {view && multi.toolbar}
       <div
-        ref={ref}
-        className="eg-scroll"
-        style={{
-          scrollPaddingLeft: layout.visible.length ? layout.width(layout.visible[0].id) : 0,
+        className="eg-frame"
+        onKeyDown={(e) => {
+          if (
+            e.key === 'Escape' &&
+            selected &&
+            !e.defaultPrevented &&
+            e.currentTarget.contains(e.target as Node)
+          ) {
+            e.stopPropagation();
+            close();
+          }
         }}
       >
-        <table
-          aria-label={label}
-          className={'eg-table eg-' + layout.density}
-          style={{ width: layout.visible.reduce((sum, c) => sum + layout.width(c.id), 0) }}
+        <div
+          ref={ref}
+          className="eg-scroll"
+          style={{
+            scrollPaddingLeft: layout.visible.length ? layout.width(layout.visible[0].id) : 0,
+          }}
         >
-          <colgroup>
-            {layout.visible.map((c) => (
-              <col key={c.id} style={{ width: layout.width(c.id) }} />
-            ))}
-          </colgroup>
-          <thead>
-            <tr>
-              {layout.visible.map(({ id, label }) => {
-                const index = sort.findIndex((c) => c.id === id);
+          <table
+            aria-label={label}
+            className={'eg-table eg-' + layout.density}
+            style={{ width: layout.visible.reduce((sum, c) => sum + layout.width(c.id), 0) }}
+          >
+            <colgroup>
+              {layout.visible.map((c) => (
+                <col key={c.id} style={{ width: layout.width(c.id) }} />
+              ))}
+            </colgroup>
+            <thead>
+              <tr>
+                {layout.visible.map(({ id, label }) => {
+                  const index = sort.findIndex((c) => c.id === id);
+                  return (
+                    <th
+                      key={id}
+                      scope="col"
+                      aria-sort={
+                        index < 0 ? undefined : sort[index].desc ? 'descending' : 'ascending'
+                      }
+                    >
+                      {id === 'actions' || !view ? (
+                        label
+                      ) : (
+                        <button
+                          type="button"
+                          title="Sort. Shift-click to add a column."
+                          onClick={(e) => changeSort(id, e.shiftKey)}
+                        >
+                          {label}
+                          {index >= 0 && (
+                            <span>
+                              {sort[index].desc ? ' ↓' : ' ↑'}
+                              {index + 1}
+                            </span>
+                          )}
+                        </button>
+                      )}
+                    </th>
+                  );
+                })}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row, rowIndex) => {
+                const content = cells(row);
                 return (
-                  <th
-                    key={id}
-                    scope="col"
-                    aria-sort={
-                      index < 0 ? undefined : sort[index].desc ? 'descending' : 'ascending'
-                    }
+                  <tr
+                    key={row.id}
+                    tabIndex={view ? 0 : undefined}
+                    aria-selected={selection === row.id}
+                    onKeyDown={(e) => {
+                      if (view) multi.keyDown(e, row);
+                    }}
+                    onClick={(e) => {
+                      if (
+                        !(e.target as Element).closest(
+                          'button,input,textarea,select,a,[role=combobox],[role=button],label',
+                        ) &&
+                        !window.getSelection()?.toString()
+                      )
+                        toggle(row);
+                    }}
                   >
-                    {id === 'actions' || !view ? (
-                      label
-                    ) : (
-                      <button
-                        type="button"
-                        title="Sort. Shift-click to add a column."
-                        onClick={(e) => changeSort(id, e.shiftKey)}
-                      >
-                        {label}
-                        {index >= 0 && (
-                          <span>
-                            {sort[index].desc ? ' ↓' : ' ↑'}
-                            {index + 1}
-                          </span>
-                        )}
-                      </button>
+                    {layout.visible.map(({ id }, i) =>
+                      view ? (
+                        multi.cell(
+                          row,
+                          id,
+                          content[id],
+                          i,
+                          (view.page - 1) * view.size + rowIndex + 1,
+                        )
+                      ) : (
+                        <Fragment key={id}>{content[id]}</Fragment>
+                      ),
                     )}
-                  </th>
+                  </tr>
                 );
               })}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row) => {
-              const content = cells(row);
-              return (
-                <tr
-                  key={row.id}
-                  tabIndex={view ? 0 : undefined}
-                  aria-selected={selection === row.id}
-                  onKeyDown={(e) => {
-                    if (e.target === e.currentTarget && e.key === 'Enter') toggle(row);
-                  }}
-                  onClick={(e) => {
-                    if (
-                      !(e.target as Element).closest(
-                        'button,input,textarea,select,a,[role=combobox],[role=button],label',
-                      ) &&
-                      !window.getSelection()?.toString()
-                    )
-                      toggle(row);
-                  }}
-                >
-                  {layout.visible.map(({ id }) => (
-                    <Fragment key={id}>{content[id]}</Fragment>
-                  ))}
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+            </tbody>
+          </table>
+        </div>
+        {selected && (
+          <aside
+            key={selected.id}
+            aria-label={label + ' preview'}
+            className="eg-panel"
+            style={{ borderColor: tokens.colorNeutralStroke1 }}
+          >
+            <Button size="small" style={{ float: 'right' }} onClick={close}>
+              Close
+            </Button>
+            {panel(selected)}
+          </aside>
+        )}
       </div>
-      {selected && (
-        <aside
-          key={selected.id}
-          aria-label={label + ' preview'}
-          className="eg-panel"
-          style={{ borderColor: tokens.colorNeutralStroke1 }}
-        >
-          <Button size="small" style={{ float: 'right' }} onClick={close}>
-            Close
-          </Button>
-          {panel(selected)}
-        </aside>
-      )}
-    </div>
+    </>
   );
 }

@@ -304,7 +304,7 @@ function AdminPathFinderTab({ focus,projectId, loadedProjectId, token, isAdmin, 
   useEffect(() => {
     if (!focus || handledFocus.current === focus || !controlsVisible || projectId !== loadedProjectId)
       return;
-    if (focus.name) {
+    if (focus.trayId || focus.name) {
       setInspection(undefined);
       changeMode('routes');
       handledFocus.current = focus;
@@ -401,7 +401,7 @@ function AdminPathFinderTab({ focus,projectId, loadedProjectId, token, isAdmin, 
         {displayOwner === 'obstacle' && obstacleDisplay.shown ? <Button disabled={obstacleDisplay.working || pf.busy} onClick={() => void obstacleDisplay.hide()}>Hide obstacle</Button> : null}
         <div id={`${panelId}-routes-panel`} role="tabpanel" aria-labelledby={`${panelId}-routes-tab`} className={extra.panel} style={{ display: mode === 'routes' ? 'flex' : 'none' }}>
         {inspected && <Button onClick={() => changeMode('path')}>Back to cable routing</Button>}
-        <PathFinderRoutes onStatus={networkChanged} focus={inspected ?? (focus?.name?focus:undefined)} pf={{ ...pf, busy: pf.busy || locationCheckBusy }} active={mode === 'routes'} onBusyChange={setNetworkCheckBusy} onNetworkReady={setBarrierRefreshKey}
+        <PathFinderRoutes onStatus={networkChanged} focus={inspected ?? (focus?.trayId || focus?.name ? focus : undefined)} pf={{ ...pf, busy: pf.busy || locationCheckBusy }} active={mode === 'routes'} onBusyChange={setNetworkCheckBusy} onNetworkReady={setBarrierRefreshKey}
           calculationNetworkRef={calculationNetwork} />
         </div>
         <div id={`${panelId}-path-panel`} role="tabpanel" aria-labelledby={`${panelId}-path-tab`} className={extra.panel} style={{ display: mode === 'path' ? 'flex' : 'none' }}>

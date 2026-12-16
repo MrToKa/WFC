@@ -1,3 +1,4 @@
+import { GlobalSearch } from './GlobalSearchDialog';
 import { applicationName } from './identity';
 import { AssistantPanel } from '@/pages/AssistantPanel';
 import { Suspense } from 'react';
@@ -220,6 +221,7 @@ const ShellContent = () => {
             ))}
           </nav>
           <div className={styles.headerActions}>
+            <GlobalSearch />
             <OperationsButton />
             <ThemeToggle />
             {user ? (

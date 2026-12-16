@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useLocation, useSearchParams } from 'react-router-dom';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Input, Spinner, Tab, TabList } from '@fluentui/react-components';
 import { Copy20Regular } from '@fluentui/react-icons';
 import { useAuth } from '@/context/AuthContext';
@@ -64,6 +65,22 @@ export function ReportsVariables() {
     };
   }, [tab, token, refresh]);
   const fields = useMemo(() => definitions(catalog?.changes), [catalog]);
+  const [params] = useSearchParams();
+  const navigation = useLocation();
+  const requested = params.get('variable');
+  const handled = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!catalog || !requested || handled.current === navigation.key) return;
+    handled.current = navigation.key;
+    const field = fields.find(row => row.id === requested);
+    setTab('Catalog');
+    setSource('');
+    setUsage('');
+    setKind('');
+    setSearch(requested);
+    // Keep an open draft intact when navigating from the search dialog.
+    if (!editing) setSelected(field);
+  }, [catalog, fields, requested, navigation.key, editing]);
   if (!token || !catalog)
     return error ? <p role="alert">{error}</p> : <Spinner label="Loading report variables…" />;
   const filtered = fields.filter(

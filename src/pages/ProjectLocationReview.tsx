@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Checkbox, Field, Input, Select, Spinner } from '@fluentui/react-components';
-import { Link } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { request } from '@/api/http';
 import type { Cable } from '@/api/types';
 import type { WorkspaceState, AssistantProposal } from '../../shared/projectAssistant';
@@ -60,6 +60,22 @@ export function ProjectLocationReview({ projectId, token, writable, admin, cable
     }
     return groups;
   }, [cables, projectId]);
+  const [params] = useSearchParams();
+  const navigation = useLocation();
+  const requested = params.get('location');
+  const target = requested ? inventory.get(normalize(requested))?.name : undefined;
+  const inventoryPanel = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    if (!target || !inventoryPanel.current) return;
+    setTag(target);
+    setPage(0);
+    setResult(null);
+    setReplaceConflicting(false);
+    setProviderReview(false);
+    inventoryPanel.current.open = true;
+    inventoryPanel.current.scrollIntoView?.({ block: 'center' });
+    inventoryPanel.current.focus({ preventScroll: true });
+  }, [target, navigation.key]);
   const query = normalize(tag);
   const proposals = job?.proposals ?? [];
   const selected = query ? proposals.filter(p => normalize(p.tag) === query) : proposals;
@@ -96,10 +112,11 @@ export function ProjectLocationReview({ projectId, token, writable, admin, cable
   return <section aria-label="Location review" style={{ display: 'grid', gap: 12, paddingBlock: 16, maxWidth: 1100, gridTemplateColumns: 'minmax(0, 1fr)', overflowWrap: 'anywhere' }}>
     <h2>Location review</h2>
     {error && <p role="alert">{error}</p>}
-    <details>
+    <details ref={inventoryPanel} tabIndex={-1}>
       <summary>From/To locations in the cable list ({inventory.size})</summary>
       {cablesLoading && <Spinner size="small" label="Loading cables" />}
       {cableError && <p role="alert">{cableError}</p>}
+      {!job && tag && <Button onClick={() => setTag('')}>Show all locations</Button>}
       <ul>{[...inventory.values()].filter(v => !query || normalize(v.name).includes(query)).map(v =>
         <li key={v.name}><b>{v.name}</b> · {[...v.cables].join(', ')}</li>)}</ul>
     </details>

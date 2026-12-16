@@ -193,16 +193,16 @@ export function ProjectPreparationPanel({ onStatus,focus,pf, active, onBusyChang
   };
   const requested = useRef<Props['focus']>(undefined);
   useEffect(() => {
-    if (!state.enabled || !active || !focus?.name || requested.current === focus) return;
+    if (!state.enabled || !active || (!focus?.trayId && !focus?.name) || requested.current === focus) return;
     if (!context || disabled || working || !modelCurrent || state.loading || displayPending) return;
-    const name = searchText(focus.name);
+    const name = searchText(focus.name ?? '');
     const matches = context.trays.filter((t) =>
       focus.trayId
         ? t.projectTrayId === focus.trayId
         : [t.rawName, t.routeName].some((n) => searchText(n) === name),
     );
     requested.current = focus;
-    setQuery(focus.name);
+    setQuery(matches[0]?.rawName ?? focus.name ?? '');
     if (matches.length === 1) void show(matches[0].projectTrayId);
     else showToast({ intent: 'warning', title: 'Select a unique project tray to display.' });
   });

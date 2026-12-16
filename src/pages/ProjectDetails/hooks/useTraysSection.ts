@@ -85,7 +85,7 @@ type UseTraysSectionResult = {
   traysExporting: boolean;
   traysGettingTemplate: boolean;
   pendingTrayId: string | null;
-  grid: GridView;
+  grid: GridView<Tray>;
   capacities: Record<string, TrayCapacity>;
   drawingRevision?: string;
   inputHashes: Record<string, string>;
@@ -146,7 +146,7 @@ export const useTraysSection = ({
   const [isExporting, setIsExporting] = useState<boolean>(false);
   const [isGettingTemplate, setIsGettingTemplate] = useState<boolean>(false);
   const [pendingTrayId, setPendingTrayId] = useState<string | null>(null);
-  const { view, change, setPage } = useEngineeringView(
+  const { view, change, setPage, restoreView } = useEngineeringView(
     accountId,
     gridProjectId ?? projectId,
     'trays',
@@ -253,7 +253,9 @@ export const useTraysSection = ({
       ),
     [searchedTrays, view.quick, view.sort, capacities],
   );
-  const grid: GridView = {
+  const grid: GridView<Tray> = {
+    allRows: filteredTrays,
+    restoreView,
     ...view,
     change,
     count: filteredTrays.length,

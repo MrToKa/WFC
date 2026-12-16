@@ -145,6 +145,7 @@ const ScopedProjectDetails = () => {
   const trayPurposes = useProjectTrayPurposes(projectId, token, selectedTab === 'settings' || selectedTab === 'trays' || selectedTab === 'cables');
   const tableProjectId = selectedTab === 'cables' || selectedTab === 'cable-list' ? projectId : undefined;
   const cableProjectId = selectedTab === 'locator' || selectedTab === 'cable-report' ? projectId : tableProjectId;
+  const focusTrayId = selectedTab === 'pathfinder' && user?.isAdmin ? searchParams.get('focusTray') : null;
   const trayProjectId = selectedTab === 'trays' || selectedTab === 'settings' ? projectId : undefined;
 
   const {
@@ -571,6 +572,9 @@ const ScopedProjectDetails = () => {
     trayId?: string;
     name?: string;
   }>();
+  const searchFocus = useMemo(() => focusTrayId
+    ? { trayId: focusTrayId, key: location.key }
+    : undefined, [focusTrayId, location.key]);
   const openModel = (target: { cableId?: string; trayId?: string; name?: string }) => {
     if (!user?.isAdmin) return;
     setFocus({ scope: controlScope, ...target });
@@ -588,6 +592,8 @@ const ScopedProjectDetails = () => {
       setSearchParams((previous) => {
         const next = new URLSearchParams(previous);
         next.delete('metric');
+        next.delete('focusTray');
+        next.delete('location');
         if (tab === 'details') {
           next.delete('tab');
         } else {
@@ -871,7 +877,7 @@ const ScopedProjectDetails = () => {
             cables={cables} cableError={cablesError} cablesLoading={cablesLoading} /> : undefined} projectId={projectId ?? null} loadedProjectId={project.id} token={token} canDrawTrays={canEdit} onTraysChanged={() => reloadTrays({ showSpinner: false })} />
       ) : null}
       {modelTab === 'pathfinder' && user?.isAdmin ? (
-        <PathFinderTab focus={selectedTab === "pathfinder" && focus?.scope === controlScope ? focus : undefined}
+        <PathFinderTab focus={focusTrayId ? searchFocus : selectedTab === "pathfinder" && focus?.scope === controlScope ? focus : undefined}
           obstacleRequest={obstacleRequest} controlsVisible={selectedTab === 'pathfinder'} key={projectId}
           projectId={projectId ?? null} loadedProjectId={project.id} token={token} isAdmin={Boolean(user.isAdmin)} accountId={user.id}
           secondaryTriggerDistance={project.secondaryTriggerDistance} onSaveSecondaryTriggerDistance={saveSecondaryTriggerDistance}

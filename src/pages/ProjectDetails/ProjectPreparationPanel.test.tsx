@@ -693,6 +693,14 @@ describe('project tray inspection', () => {
     expect(show).toBeDisabled(); expect(within(card).getByText(/No model objects for this tray/)).toBeVisible();
     fireEvent.click(show); expect(showTray).not.toHaveBeenCalled(); expect(state.assignTray).not.toHaveBeenCalled();
   });
+  it('resolves global search IDs only within the current model, without writing assignments', async () => {
+    const { state, pf, tray, showTray } = setup();
+    const view = render(<ProjectPreparationPanel pf={pf} active focus={{ trayId: 'foreign-tray', name: tray.rawName }} />);
+    expect(showTray).not.toHaveBeenCalled();
+    view.rerender(<ProjectPreparationPanel pf={pf} active focus={{ trayId: tray.projectTrayId }} />);
+    await waitFor(() => expect(showTray).toHaveBeenCalledExactlyOnceWith(state.context.scope, [1], true));
+    expect(state.assignTray).not.toHaveBeenCalled();
+  });
   it('displays the tray selected in the grid once without changing assignments', async () => {
     const { state, pf, tray, showTray } = setup();
     const focus = { trayId: tray.projectTrayId, name: tray.rawName };

@@ -31,7 +31,7 @@ export const trayFilters = [
   'No data',
   'Not verified',
 ] as const;
-const stateSchema = z.object({
+export const stateSchema = z.object({
   page: z.number().int().positive(),
   size: z.number().int().min(1).max(500),
   query: z.string(),
@@ -48,7 +48,10 @@ export function overviewFilter(tab: string, metric: string | null): Partial<Stat
   return { quick: labels[metric], query: '', criteria: 'all', page: 1, selection: null };
 }
 type Sort = State['sort'];
-export type GridView = State & {
+export type GridView<T = unknown> = State & {
+  allRows?: T[];
+  selectionEpoch?: number;
+  restoreView?: (patch: Partial<State>) => void;
   scope: string;
   count: number;
   selectedPage: number;
@@ -93,7 +96,12 @@ export function useEngineeringView(
       selection: null,
       sort: [],
     });
-    return { ...state, scope, quick: filters.includes(state.quick) ? state.quick : filters[0] };
+    return {
+      ...state,
+      scope,
+      selectionEpoch: 0,
+      quick: filters.includes(state.quick) ? state.quick : filters[0],
+    };
   };
   const [view, setView] = useState(initial);
   if (scope !== view.scope) setView(initial());
@@ -107,7 +115,16 @@ export function useEngineeringView(
       setView((old) => ({ ...old, page: typeof value === 'function' ? value(old.page) : value })),
     [],
   );
-  return { view, change, setPage };
+  const restoreView = useCallback((patch: Partial<State>) => {
+    setView((old) => ({
+      ...old,
+      ...patch,
+      page: 1,
+      selection: null,
+      selectionEpoch: old.selectionEpoch + 1,
+    }));
+  }, []);
+  return { view, change, setPage, restoreView };
 }
 
 export function orderBy<T extends { id: string }>(
