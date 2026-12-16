@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fetchTrayDrawingSnapshot, verifyTrayDrawingResponse, saveTrayDrawingSettings } from './trayDrawing';
+import { fetchTrayComparison, fetchTrayDrawingSnapshot, verifyTrayDrawingResponse, saveTrayDrawingSettings } from './trayDrawing';
 import { canonicalPurposeJson } from '../../shared/pathfinderPurposePolicy';
 import { DEFAULT_DRAWING_MODES } from '../../shared/pathfinderDrawingPolicy';
 import { drawingInputHashInput, drawingSettingsHashInput, drawingContentHashInput } from '../../shared/trayDrawingSnapshot';
@@ -19,6 +19,15 @@ function fixture() {
 }
 afterEach(()=>vi.unstubAllGlobals());
 describe('shared drawing snapshot boundary',()=>{
+  it('uses a GET-only comparison endpoint and verifies the returned drawing', async () => {
+    const body = { drawing: fixture(), controls: {}, routingRevision:'1', allowedPurposes:['Power'] };
+    const fetch = vi.fn().mockImplementation(async()=>Response.json(body));
+    vi.stubGlobal('fetch',fetch);
+    expect((await fetchTrayComparison(projectId,trayId,'reader')).allowedPurposes).toEqual(['Power']);
+    expect(fetch).toHaveBeenCalledWith(expect.stringMatching(/\/drawing-comparison$/),expect.objectContaining({method:'GET'}));
+    body.drawing.data.tray.widthMm = 333;
+    await expect(fetchTrayComparison(projectId,trayId,'reader')).rejects.toThrow();
+  });
   it('binds per-purpose positioning to the verified drawing settings',async()=>{
     const value=fixture();
     const snapshot={...value.snapshot,purposeModes:{'Plastic tubing':'right' as const}};

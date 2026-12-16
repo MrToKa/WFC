@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({ access: vi.fn(), read: vi.fn(), save: vi.fn(),
 vi.mock('../auth.js', () => ({ verifyAccessToken: mocks.verify }));
 vi.mock('./drawingAccess.js', () => ({ drawingAccessTransaction: mocks.access }));
 vi.mock('./drawingSnapshots.js', () => ({ readTrayDrawingSnapshot: mocks.read, saveTrayDrawingSettings: mocks.save }));
+vi.mock('./trayComparison.js', () => ({ readTrayComparison: async () => ({ preview: true }) }));
 vi.mock('./drawingExports.js', () => ({ exportTrayDrawing: mocks.export }));
 vi.mock('./policySchema.js', () => ({ readPurposePolicyState: mocks.state }));
 const projectId = '99999999-9999-4999-8999-000000000001', trayId = '99999999-9999-4999-8999-000000000002', userId = '99999999-9999-4999-8999-000000000003', loginId = '99999999-9999-4999-8999-000000000004';
@@ -28,6 +29,20 @@ function request({ path = '/drawing-snapshot', method = 'GET', authorization = '
   return { req, res, run };
 }
 describe('ordinary drawing router authority and bounded transport without a listener', () => {
+  it('serves comparison only via authenticated read with rollback and no persistent snapshot', async () => {
+    const x = request({ path: '/drawing-comparison' });
+    await x.run();
+    expect(x.res.json).toHaveBeenCalledWith({ preview: true });
+    expect(mocks.access.mock.calls[1][4]).toEqual({ rollback: true });
+    expect(mocks.read).not.toHaveBeenCalled();
+    const denied = request({path:'/drawing-comparison', authorization:null});
+    await denied.run();
+    expect(denied.res.statusCode).toBe(401);
+    const write = request({path:'/drawing-comparison', method:'POST'});
+    await write.run();
+    expect(write.res.statusCode).toBe(405);
+    expect(mocks.save).not.toHaveBeenCalled();
+  });
   it('current authorized reader gets the same server service through a second commit fence', async () => { const x = request(); await x.run(); expect(x.res.statusCode).toBe(200); expect(mocks.access).toHaveBeenCalledTimes(2); expect(mocks.access.mock.calls.every(call => call[1] === projectId && call[2].userId === userId)).toBe(true); expect(mocks.read).toHaveBeenCalledWith({}, projectId, trayId, authority); expect(x.res.setHeader).toHaveBeenCalledWith('Cache-Control', 'private, no-store'); });
   it('unauthenticated oversize export is denied before account lookup or body listeners', async () => { const x = request({ path: '/drawing-export', method: 'POST', authorization: null, length: String(DRAWING_EXPORT_BODY_BYTES + 1) }); await x.run(); expect(x.res.statusCode).toBe(401); expect(x.res.json.mock.calls[0][0].currentRevisions).toBe(null); expect(mocks.access).not.toHaveBeenCalled(); expect(x.req.on).not.toHaveBeenCalled(); });
   it('current assignment denial precedes oversized declared export and reveals no revision', async () => { mocks.access.mockRejectedValue(new PathFinderError('DRAWING_ACCESS_REQUIRED', 403)); const x = request({ path: '/drawing-export', method: 'POST', length: String(DRAWING_EXPORT_BODY_BYTES + 1) }); await x.run(); expect(x.res.statusCode).toBe(403); expect(x.res.json.mock.calls[0][0].currentRevisions).toBe(null); expect(x.req.on).not.toHaveBeenCalled(); expect(mocks.export).not.toHaveBeenCalled(); });

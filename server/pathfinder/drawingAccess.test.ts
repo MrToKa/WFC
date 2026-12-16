@@ -11,6 +11,13 @@ function db({ role = 'basic', admin = false, assigned = true, project = true, ac
   return { who, calls, pool, release };
 }
 describe('ordinary project drawing authority through commit', () => {
+  it('rolls back a successful comparison and returns the computed result', async () => {
+    const x = db();
+    expect(await drawingAccessTransaction(x.pool,projectId,x.who,async () => 'preview',{rollback:true})).toBe('preview');
+    expect(x.calls.at(-1)).toBe('ROLLBACK');
+    expect(x.calls).not.toContain('COMMIT');
+    expect(x.release).toHaveBeenCalledOnce();
+  });
   it.each(['basic', 'technician', 'engineer'])('allows an assigned %s reader and fences its assignment', async role => { const x = db({ role }), operation = vi.fn(async (_client, authority) => authority); const authority = await drawingAccessTransaction(x.pool, projectId, x.who, operation); expect(authority).toEqual({ role, isAdmin: false, canEdit: role === 'engineer' }); expect(x.calls.some(sql => sql.includes('user_project_access') && sql.endsWith('FOR SHARE'))).toBe(true); expect(x.calls.at(-1)).toBe('COMMIT'); expect(x.release).toHaveBeenCalledOnce(); });
   it('allows an unassigned Engineer read but denies its edit', async () => { const x = db({ role: 'engineer', assigned: false }); expect(await drawingAccessTransaction(x.pool, projectId, x.who, async (_c, authority) => authority.canEdit)).toBe(false); await expect(drawingAccessTransaction(x.pool, projectId, x.who, async () => true, { edit: true })).rejects.toMatchObject({ code: 'DRAWING_ACCESS_REQUIRED', status: 403 }); });
   it('allows true administrator edits without assignment and preserves project-first order', async () => { const x = db({ admin: true, assigned: false }); expect(await drawingAccessTransaction(x.pool, projectId, x.who, async (_c, authority) => authority, { edit: true })).toEqual({ role: 'admin', isAdmin: true, canEdit: true }); expect(x.calls[0]).toBe('BEGIN'); expect(x.calls[1]).toContain('FROM projects'); expect(x.calls[2]).toContain('FROM users'); expect(x.calls.some(sql => sql.includes('user_project_access'))).toBe(false); });

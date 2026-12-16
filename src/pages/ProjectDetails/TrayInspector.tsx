@@ -201,6 +201,7 @@ type Props = {
   revision?: string;
   inputHash?: string;
   token: string | null;
+  onCompare?: (second: string) => void;
   onDetails: () => void;
   onEdit?: () => void;
   onShow?: () => void;
@@ -215,6 +216,7 @@ export function TrayInspector({
   revision,
   inputHash,
   token,
+  onCompare,
   onDetails,
   onEdit,
   onShow,
@@ -302,6 +304,9 @@ export function TrayInspector({
           </select>
         </label>
       </p>
+      {onCompare && (
+        <Button onClick={() => onCompare(comparison)}>Open comparison and simulation</Button>
+      )}
       {mismatch || error ? (
         <p role="alert">
           {error ? 'Drawing unavailable.' : 'The drawing and list revisions do not match.'}{' '}

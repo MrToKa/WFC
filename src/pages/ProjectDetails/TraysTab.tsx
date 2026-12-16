@@ -3,7 +3,8 @@ import { type GridView, type TrayCapacity, trayFilters } from './engineeringView
 import { TrayInspector, CapacityStatus } from './TrayInspector';
 import { useAuth } from '@/context/AuthContext';
 import type { ChangeEvent, ReactNode, RefObject } from 'react';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
+import { CompareTrays } from './CompareTrays';
 import { SavedGridViews } from './SavedGridViews';
 
 import {
@@ -129,6 +130,9 @@ export const TraysTab = ({
   onPageSelect,
 }: TraysTabProps) => {
   const { user, token } = useAuth();
+  const [comparison, setComparison] = useState<{ first: string; second?: string }>();
+  const compareEnabled =
+    import.meta.env.VITE_COMPARE_TRAYS !== 'false' && !!token && all.length >= 2;
   const layout = useGridLayout(user?.id ? '2jcp.layout.trays.' + user.id : '', trayColumns, true);
   const selectedCriteria = useMemo<string[]>(() => [searchCriteria], [searchCriteria]);
 
@@ -147,6 +151,17 @@ export const TraysTab = ({
         <Button onClick={onRefresh} disabled={isRefreshing}>
           {isRefreshing ? 'Refreshing...' : 'Refresh'}
         </Button>
+        {compareEnabled && (
+          <Button
+            onClick={() =>
+              setComparison({
+                first: all.find((t) => t.id === grid.selection)?.id ?? items[0]?.id ?? all[0].id,
+              })
+            }
+          >
+            Compare trays
+          </Button>
+        )}
         {isAdmin ? (
           <>
             <Button appearance="primary" onClick={onCreate}>
@@ -328,6 +343,9 @@ export const TraysTab = ({
             panel={(tray) => (
               <TrayInspector
                 tray={tray}
+                onCompare={
+                  compareEnabled ? (second) => setComparison({ first: tray.id, second }) : undefined
+                }
                 all={all}
                 capacities={capacities}
                 revision={revision}
@@ -354,6 +372,19 @@ export const TraysTab = ({
             />
           ) : null}
         </>
+      )}
+      {compareEnabled && comparison && token && (
+        <CompareTrays
+          all={all}
+          token={token}
+          key={grid.scope}
+          capacities={capacities}
+          revision={revision}
+          inputHashes={inputHashes}
+          initial={comparison.first}
+          second={comparison.second}
+          close={() => setComparison(undefined)}
+        />
       )}
       {changeLog}
     </div>

@@ -28,7 +28,7 @@ export function sendDrawingError(res: Response, error: unknown): void {
 /** Mount before generic JSON parsing; existing view/edit rights are rechecked through commit. */
 export function createDrawingSnapshotRouter(pool: Pool): Router {
   const router = Router({ mergeParams: true });
-  const endpoint = /^\/(drawing-snapshot|drawing-settings|drawing-export)\/?$/;
+  const endpoint = /^\/(drawing-snapshot|drawing-comparison|drawing-settings|drawing-export)\/?$/;
   router.use((req, _res, next) => endpoint.test(req.path) ? next() : next('router'));
   router.use((req, res, next) => {
     const bearer = /^Bearer\s+(\S+)$/i.exec((req.header('authorization') ?? '').trim())?.[1];
@@ -44,7 +44,7 @@ export function createDrawingSnapshotRouter(pool: Pool): Router {
     try {
       const { projectId } = identifiers(req);
       z.object({}).strict().parse(req.query);
-      if (!(['GET', 'HEAD'].includes(req.method) && /^\/drawing-snapshot\/?$/.test(req.path) || req.method === 'PUT' && /^\/drawing-settings\/?$/.test(req.path) || req.method === 'POST' && /^\/drawing-export\/?$/.test(req.path))) throw new PathFinderError('DRAWING_METHOD_UNSUPPORTED', 405, 'This drawing operation is unavailable.');
+      if (!(['GET', 'HEAD'].includes(req.method) && /^\/drawing-(snapshot|comparison)\/?$/.test(req.path) || req.method === 'PUT' && /^\/drawing-settings\/?$/.test(req.path) || req.method === 'POST' && /^\/drawing-export\/?$/.test(req.path))) throw new PathFinderError('DRAWING_METHOD_UNSUPPORTED', 405, 'This drawing operation is unavailable.');
       const edit = !['GET', 'HEAD'].includes(req.method);
       await drawingAccessTransaction(pool, projectId, requestPrincipal(req), async c => {
         const state = await readPurposePolicyState(c, projectId);
@@ -57,6 +57,14 @@ export function createDrawingSnapshotRouter(pool: Pool): Router {
         if (!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(req.header('content-type') ?? '')) throw new PathFinderError('DRAWING_CONTENT_TYPE_REQUIRED', 415, 'Use UTF-8 application/json.');
       }
       res.setHeader('Cache-Control', 'private, no-store'); next();
+    } catch (error) { sendDrawingError(res, error); }
+  });
+  router.get('/drawing-comparison', async (req, res) => {
+    try {
+      const { projectId, trayId } = identifiers(req);
+      const { readTrayComparison } = await import('./trayComparison.js');
+      res.json(await drawingAccessTransaction(pool, projectId, requestPrincipal(req),
+        (c, auth) => readTrayComparison(c, projectId, trayId, auth), { rollback: true }));
     } catch (error) { sendDrawingError(res, error); }
   });
   router.get('/drawing-snapshot', async (req, res) => {

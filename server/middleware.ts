@@ -114,7 +114,7 @@ const basicProjectReadPaths = [
   /^\/cables\/[0-9a-f-]+\/(details|versions|obstacle-links)\/?$/i,
   /^\/trays\/[0-9a-f-]+\/?$/i,
   /^\/trays\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/auto-length\/?$/i,
-  /^\/trays\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/drawing-snapshot\/?$/i,
+  /^\/trays\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/(drawing-snapshot|drawing-comparison)\/?$/i,
   /^\/roxtec\/\d+\/?$/i,
 ];
 

@@ -1,3 +1,4 @@
+import { comparisonEnvelope } from '../../shared/trayComparison';
 import { digestSha256 } from '../utils/sha256';
 import { getApiBaseUrl } from './http';
 import { canonicalPurposeJson, parsePurposeJson, policyUuidSchema, policyErrorSchema } from '../../shared/pathfinderPurposePolicy';
@@ -11,9 +12,9 @@ export type { DrawingSettingsWrite, DrawingExportWrite };
 export class TrayDrawingApiError extends Error {
   constructor(public readonly code: string, public readonly status: number | null, message = 'The shared tray drawing could not be loaded. Refresh to try again.', public readonly confirmedRejection = false) { super(message); }
 }
-async function request(projectId: string, trayId: string, token: string, kind: 'snapshot' | 'settings' | 'export', body?: DrawingSettingsWrite | DrawingExportWrite, signal?: AbortSignal): Promise<unknown> {
+async function request(projectId: string, trayId: string, token: string, kind: 'snapshot' | 'comparison' | 'settings' | 'export', body?: DrawingSettingsWrite | DrawingExportWrite, signal?: AbortSignal): Promise<unknown> {
   if (!policyUuidSchema.safeParse(projectId).success || !policyUuidSchema.safeParse(trayId).success || !token || token.length > 16384) throw new TrayDrawingApiError('INVALID_REQUEST', 400, undefined, true);
-  const method = kind === 'snapshot' ? 'GET' : kind === 'settings' ? 'PUT' : 'POST';
+  const method = kind === 'snapshot' || kind === 'comparison' ? 'GET' : kind === 'settings' ? 'PUT' : 'POST';
   const response = await fetch(`${getApiBaseUrl()}/api/projects/${projectId}/trays/${trayId}/drawing-${kind}`, { method, signal, cache: 'no-store', redirect: 'error', credentials: 'same-origin',
     headers: { Authorization: `Bearer ${token}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
   const reader = response.body?.getReader(); if (!reader) throw new TrayDrawingApiError('INVALID_RESPONSE', response.status);
@@ -44,6 +45,12 @@ export async function verifyTrayDrawingResponse(value: unknown, projectId: strin
     throw new TrayDrawingApiError('DRAWING_SNAPSHOT_MISMATCH', 409, 'The drawing inputs do not match their shared snapshot. Refresh the drawing.');
   return result as TrayDrawingResponse;
 }
+export async function fetchTrayComparison(projectId: string, trayId: string, token: string, signal?: AbortSignal) {
+  const value = comparisonEnvelope.parse(await request(projectId, trayId, token, 'comparison', undefined, signal));
+  const drawing = await verifyTrayDrawingResponse(value.drawing, projectId, trayId);
+  return { ...value, drawing };
+}
+export type TrayComparison = Awaited<ReturnType<typeof fetchTrayComparison>>;
 export async function fetchTrayDrawingSnapshot(projectId: string, trayId: string, token: string, signal?: AbortSignal): Promise<TrayDrawingResponse> {
   return verifyTrayDrawingResponse(await request(projectId, trayId, token, 'snapshot', undefined, signal), projectId, trayId);
 }

@@ -102,7 +102,7 @@ async function collectDrawingSources(c: PoolClient, projectId: string, trayId: s
 }
 
 /** Caller owns drawingAccessTransaction and the project/state lock. Never opens a pool read. */
-export async function readTrayDrawingSnapshot(c: PoolClient, projectId: string, trayId: string, authority: DrawingAuthority): Promise<TrayDrawingResponse> {
+export async function readTrayDrawingSnapshot(c: PoolClient, projectId: string, trayId: string, authority: DrawingAuthority, mode: 'persist' | 'comparison' = 'persist'): Promise<TrayDrawingResponse> {
   if (!policyUuidSchema.safeParse(trayId).success) return fail('INVALID_DRAWING_TRAY', 400);
   const state = await readPurposePolicyState(c, projectId, { lock: true });
   const { data, sources } = await collectDrawingSources(c, projectId, trayId);
@@ -125,14 +125,14 @@ export async function readTrayDrawingSnapshot(c: PoolClient, projectId: string, 
     layoutAlgorithmVersion: TRAY_DRAWING_ALGORITHM, purposeKey, categoryModes, ...(purposeModes === undefined ? {} : { purposeModes }), legacySidePolicyVersion: 'wfc-tray-sides-v1' as const, settingsSha256, inputSha256,
     orderedCableIds: validated.trayCables.map(v => v.id), state: blocked ? 'blocked' as const : diagnostics.length ? 'diagnostic' as const : 'ready' as const, diagnostics };
   const contentSha256 = drawingDigest(drawingContentHashInput(partial, layout));
-  const existing = (await c.query<{ id: string; payload: unknown; source_facts: unknown }>('SELECT id,payload,source_facts FROM pf_tray_drawing_snapshots WHERE project_id=$1 AND tray_id=$2 AND content_sha256=$3', [projectId, trayId, contentSha256])).rows[0];
+  const existing = mode === 'comparison' ? undefined : (await c.query<{ id: string; payload: unknown; source_facts: unknown }>('SELECT id,payload,source_facts FROM pf_tray_drawing_snapshots WHERE project_id=$1 AND tray_id=$2 AND content_sha256=$3', [projectId, trayId, contentSha256])).rows[0];
   const snapshotId = existing?.id ?? randomUUID();
   const snapshot = trayDrawingSnapshotSchema.parse({ ...partial, snapshotId, contentSha256 });
   const immutable = { schemaVersion: 'pathfinder.tray-drawing-response.v1' as const, snapshot, data: validated, override: settings, sourceSha256, layout };
   if (Buffer.byteLength(canonicalPurposeJson(immutable)) > MAX_BYTES) return fail('DRAWING_RESPONSE_LIMIT', 413);
   if (existing) {
     if (drawingDigest(existing.payload) !== drawingDigest(immutable) || drawingDigest(existing.source_facts) !== drawingDigest(sources)) return fail('DRAWING_SNAPSHOT_INTEGRITY');
-  } else {
+  } else if (mode === 'persist') {
     const count = Number((await c.query<{ count: string }>('SELECT count(*)::text FROM pf_tray_drawing_snapshots WHERE project_id=$1 AND tray_id=$2', [projectId, trayId])).rows[0].count);
     if (count >= 4096) return fail('DRAWING_RETENTION_LIMIT', 413, 'Archive old drawing snapshots before preparing more.');
     await c.query('INSERT INTO pf_tray_drawing_snapshots(id,project_id,tray_id,content_sha256,payload,source_facts) VALUES($1,$2,$3,$4,$5,$6)', [snapshotId, projectId, trayId, contentSha256, immutable, sources]);

@@ -1,0 +1,84 @@
+.tc-body {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.tc-fields,
+.tc-cards,
+.tc-pair {
+  display: grid;
+  gap: 12px;
+}
+.tc-fields {
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+  align-items: end;
+  margin-block: 12px;
+}
+.tc-fields :is(.fui-Field, .fui-Input, .fui-Select, input, select) {
+  min-width: 0;
+  max-width: 100%;
+}
+.tc-cards {
+  grid-template-columns: repeat(auto-fit, minmax(min(310px, 100%), 1fr));
+}
+.tc-cards article,
+.tc-history {
+  padding: 12px;
+  border: 1px solid var(--colorNeutralStroke2);
+  border-radius: 8px;
+  min-width: 0;
+}
+.tc-cards article {
+  background: var(--colorNeutralBackground2);
+}
+.tc-body h3 {
+  font-size: 16px;
+  margin: 6px 0;
+}
+.tc-pair {
+  grid-template-columns: repeat(auto-fit, minmax(min(128px, 100%), 1fr));
+  margin-block: 10px;
+}
+.tc-metric {
+  font-size: 13px;
+}
+.tc-metric dl {
+  margin-block: 6px;
+}
+.tc-metric dl div {
+  display: flex;
+  justify-content: space-between;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.tc-metric dd {
+  margin: 0;
+  font-weight: 600;
+}
+.tc-metric:nth-child(2) > strong:first-child {
+  color: var(--colorBrandForeground1);
+}
+.tc-body summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding-block: 4px;
+}
+.tc-body canvas {
+  width: 100%;
+  height: auto;
+  background: white;
+}
+.tc-history {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-block: 12px;
+  background: var(--colorBrandBackground2);
+}
+.tc-warning {
+  color: var(--colorStatusWarningForeground1);
+}
+.tc-danger {
+  color: var(--colorStatusDangerForeground1);
+}

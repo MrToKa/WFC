@@ -7,7 +7,7 @@ import type { JobPrincipal } from './jobContracts.js';
 
 export type DrawingAuthority = { role: UserRole; isAdmin: boolean; canEdit: boolean };
 /** Existing project drawing rights, fenced until commit; this grants no PF/model authority. */
-export async function drawingAccessTransaction<T>(pool: Pool, projectId: string, who: JobPrincipal, operation: (client: PoolClient, authority: DrawingAuthority) => Promise<T>, { edit = false }: { edit?: boolean } = {}): Promise<T> {
+export async function drawingAccessTransaction<T>(pool: Pool, projectId: string, who: JobPrincipal, operation: (client: PoolClient, authority: DrawingAuthority) => Promise<T>, { edit = false, rollback = false }: { edit?: boolean; rollback?: boolean } = {}): Promise<T> {
   if (!policyUuidSchema.safeParse(projectId).success) throw new PathFinderError('INVALID_DRAWING_PROJECT', 400, 'Use a valid project identifier.');
   if (!policyUuidSchema.safeParse(who.userId).success || !policyUuidSchema.safeParse(who.loginId).success) throw new PathFinderError('LOGIN_REFRESH_REQUIRED', 401, 'Sign in again.');
   assertLoginNotExpired(who);
@@ -29,7 +29,7 @@ export async function drawingAccessTransaction<T>(pool: Pool, projectId: string,
     if (!exists) throw new PathFinderError('PROJECT_NOT_FOUND', 404, 'The project is unavailable.');
     const result = await operation(client, { role, isAdmin, canEdit });
     assertLoginNotExpired(who);
-    await client.query('COMMIT'); began = false; return result;
+    await client.query(rollback ? 'ROLLBACK' : 'COMMIT'); began = false; return result;
   } catch (error) {
     if (began) await client.query('ROLLBACK').catch(() => undefined);
     throw error;

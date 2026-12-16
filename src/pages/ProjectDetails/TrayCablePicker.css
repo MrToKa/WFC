@@ -1,0 +1,64 @@
+.tcp-picker {
+  min-width: 0;
+  display: grid;
+  gap: 10px;
+}
+.tcp-picker .tcp-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 8px;
+}
+.tcp-filters :is(.fui-Field, .fui-Select, .fui-Input, select, input) {
+  min-width: 0;
+  max-width: 100%;
+}
+.tcp-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.tcp-actions [role='status'] {
+  margin-inline-start: auto;
+}
+.tcp-scroll {
+  max-height: clamp(170px, 30vh, 360px);
+  overflow: auto;
+  border: 1px solid var(--colorNeutralStroke2);
+  border-radius: 6px;
+}
+.tcp-scroll table {
+  border-spacing: 0;
+  width: 100%;
+  min-width: 640px;
+  table-layout: fixed;
+  font-size: 13px;
+}
+.tcp-scroll :is(td, th) {
+  text-align: left;
+  padding: 6px 8px;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--colorNeutralStroke2);
+}
+.tcp-scroll th {
+  position: sticky;
+  top: 0;
+  background: var(--colorNeutralBackground3);
+}
+.tcp-scroll :is(th, td):first-child {
+  width: 22%;
+}
+.tcp-scroll tr[data-picked='true'] {
+  background: var(--colorBrandBackground2);
+}
+.tcp-scroll td div {
+  color: var(--colorNeutralForeground2);
+  font-size: 12px;
+}
+.tcp-scroll strong {
+  color: var(--colorPaletteDarkOrangeForeground1);
+}
+.tcp-picker input[type='checkbox'] {
+  vertical-align: middle;
+  accent-color: var(--colorBrandBackground);
+}
