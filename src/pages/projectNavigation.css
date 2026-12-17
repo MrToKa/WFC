@@ -42,6 +42,15 @@
   text-transform: uppercase;
   letter-spacing: 1px;
 }
+@media (width > 860px) {
+  .projectLayout[data-collapsed='true'] .railGroup ~ .railGroup {
+    display: block;
+    margin: 6px 8px;
+    height: 0;
+    overflow: hidden;
+    border-block-start: 1px solid var(--colorNeutralStroke2);
+  }
+}
 @media (max-width: 860px) {
   .projectLayout {
     padding: 0;
