@@ -220,3 +220,7 @@
 .eg-selection {
   font-size: 12px;
 }
+.eg-panel a,
+.eg-table a {
+  color: var(--colorBrandForegroundLink);
+}

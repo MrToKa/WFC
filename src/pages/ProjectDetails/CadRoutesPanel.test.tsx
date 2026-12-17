@@ -467,7 +467,7 @@ describe('complete CAD routes', () => {
         .getAllByRole('option')
         .map((option) => option.textContent),
     ).toEqual(['Choose purpose', draft.purpose, 'Project-specific purpose']);
-    expect(purposesRequest).toHaveBeenCalledWith(id(50), 'cad-token');
+    expect(purposesRequest).toHaveBeenCalledWith(id(50), 'cad-token', 'GET', undefined, expect.any(AbortSignal));
     fireEvent.change(select, { target: { value: 'Project-specific purpose' } });
     expect(select).toHaveValue('Project-specific purpose');
   });

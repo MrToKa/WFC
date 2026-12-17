@@ -16,6 +16,7 @@ Object.assign(process.env, {
   MINIO_ACCESS_KEY: 'test',
   MINIO_SECRET_KEY: randomUUID(),
 });
+const { resolverRevision } = await import('../shared/reportVariables.ts');
 const { pool } = await import('../server/db.ts');
 const { initializeReportCatalog } = await import('../server/services/reportCatalog.ts');
 const { reportVariablesRouter } = await import('../server/routes/reportVariables.ts');
@@ -36,9 +37,14 @@ try {
   await initializeReportCatalog(pool);
   await initializeReportCatalog(pool);
   const users = {};
-  for (const role of ['admin', 'engineer', 'basic']) {
+  for (const role of ['admin', 'secondAdmin', 'engineer', 'basic', 'technician']) {
     const id = randomUUID();
-    await pool.query('INSERT INTO users VALUES($1,$2,$3,$4)', [id, role, role === 'admin', role]);
+    await pool.query('INSERT INTO users VALUES($1,$2,$3,$4)', [
+      id,
+      role,
+      role === 'admin' || role === 'secondAdmin',
+      role,
+    ]);
     users[role] = signAccessToken(id, role, true).token;
   }
   const call = async (path = '', body, role = 'admin', method = body ? 'POST' : 'GET') => {
@@ -51,6 +57,8 @@ try {
   };
   const initial = await call('', undefined, 'engineer');
   assert.equal(initial.version, 1);
+  assert.equal(initial.resolverRevision, resolverRevision);
+  assert.equal((await call('', undefined, 'technician')).status, 403);
   assert.equal((await call('', undefined, 'basic')).status, 403);
   assert.equal((await call('/drafts', {}, 'engineer')).status, 403);
   const changes = [
@@ -61,6 +69,17 @@ try {
     },
   ];
   const body = { base: 1, changes };
+  // Repeated import previews cannot create a draft or replace the published catalog.
+  const preview = (input) => call('/import/preview', { changes: input });
+  assert.deepEqual((await preview(changes)).changes, changes);
+  assert.deepEqual((await preview(changes)).changes, changes);
+  assert.equal((await preview([changes[0], changes[0]])).status, 422);
+  assert.equal((await preview([{ id: 'broken' }])).status, 400);
+  assert.deepEqual(await call('', undefined, 'engineer'), initial);
+  assert.equal(
+    (await pool.query('SELECT count(*)::int AS n FROM variable_catalog_versions')).rows[0].n,
+    1,
+  );
   assert.equal(
     (
       await call('/drafts', {
@@ -71,15 +90,19 @@ try {
     422,
   );
   const a = await call('/drafts', body),
-    b = await call('/drafts', body);
+    b = await call('/drafts', body, 'secondAdmin');
   assert.equal(a.status, 200);
   assert.equal(
     (await call('/drafts/' + a.version, { ...body, revision: 7 }, 'admin', 'PATCH')).status,
     409,
   );
-  const publish = (d) =>
-    call('/drafts/' + d.version + '/publish', { base: 1, revision: 1, reason: 'Test release' });
-  const results = await Promise.all([publish(a), publish(b)]);
+  const publish = (d, role) =>
+    call(
+      '/drafts/' + d.version + '/publish',
+      { base: 1, revision: 1, reason: 'Test release' },
+      role,
+    );
+  const results = await Promise.all([publish(a, 'admin'), publish(b, 'secondAdmin')]);
   assert.deepEqual(results.map((r) => r.status).sort(), [200, 409]);
   const saved = await call('', undefined, 'engineer');
   assert.deepEqual(saved.changes, changes);
@@ -127,7 +150,15 @@ try {
     ).status,
     200,
   );
-  assert.equal((await call('/versions')).status, 200);
+  const history = await call('/versions');
+  assert.equal(history.status, 200);
+  assert.equal(history[0].version, restored.version);
+  assert.equal(history[0].reason, 'Rollback');
+  assert.equal(Object.values(history).filter((item) => item.active).length, 1);
+  assert.equal(
+    Object.values(history).find((item) => item.version === saved.version).reason,
+    'Test release',
+  );
   assert.equal((await call('')).version, restored.version);
   assert.equal(
     (await pool.query('SELECT count(*)::int AS n FROM variable_tokens WHERE version_id=1')).rows[0]
@@ -141,7 +172,7 @@ try {
   );
   await initializeReportCatalog(pool);
   const upgraded = await call('');
-  assert.equal(upgraded.resolverRevision, 2);
+  assert.equal(upgraded.resolverRevision, resolverRevision);
   assert.equal(upgraded.base, restored.version);
   assert.deepEqual(upgraded.changes, changes);
   await initializeReportCatalog(pool);

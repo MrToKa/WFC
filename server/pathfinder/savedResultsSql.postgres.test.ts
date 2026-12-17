@@ -87,9 +87,10 @@ CREATE TABLE pf_barrier_heads(project_id uuid PRIMARY KEY,revision bigint,snapsh
 CREATE TABLE pf_revision_comparison_targets(project_id uuid,target_aggregate_id uuid,target_model_version_id uuid,current_comparison_id uuid,
  comparison_revision bigint,decision_set_sha256 text);
 CREATE TABLE cables(project_id uuid,id uuid PRIMARY KEY,cable_type_id uuid,cable_write_revision bigint DEFAULT 0,
- tag text,from_location text,to_location text,routing text,mto text,design_length numeric,install_length numeric);
+ tag text,from_location text,to_location text,routing text,mto text,design_length numeric,install_length numeric,
+ pull_date date,connected_from date,connected_to date,tested date);
 CREATE TABLE cable_types(project_id uuid,id uuid,name text,purpose text);
-CREATE TABLE pf_cable_routing_controls(project_id uuid,cable_id uuid,manual_protected boolean,manual_routing text,
+CREATE TABLE pf_cable_routing_controls(project_id uuid,cable_id uuid,manual_protected boolean,manual_routing text,execution_locked boolean DEFAULT false,
  PRIMARY KEY(project_id,cable_id));
 CREATE TABLE pf_revision_admissions(project_id uuid,id uuid PRIMARY KEY,job_id uuid,created_at timestamptz DEFAULT clock_timestamp());
 CREATE TABLE pf_revision_baselines(project_id uuid,admission_id uuid,cable_id uuid,status text);
@@ -122,7 +123,13 @@ describe.skipIf(!adminUrl)('saved result readers against an owned disposable Pos
       connectionTimeoutMillis: 5000, query_timeout: 5000 });
     workflowPool = new Pool({ connectionString: url.toString(), options: `-c search_path=${workflowSchema},pg_catalog`, max: 2,
       connectionTimeoutMillis: 5000, query_timeout: 5000 });
-    await summaryPool.query(`CREATE TABLE pf_endpoint_binding_commands(project_id uuid NOT NULL,actor_id uuid NOT NULL,
+    await summaryPool.query(`
+      CREATE TABLE pf_location_aliases(project_id uuid,normalized_alias text,location_id uuid);
+      CREATE TABLE pf_locations(project_id uuid,id uuid,revision bigint);
+      CREATE TABLE pf_location_bindings(project_id uuid,location_id uuid,model_version_id uuid);
+      CREATE TABLE pf_endpoint_binding_heads(project_id uuid,location_id uuid,binding_id uuid);
+      CREATE TABLE pf_endpoint_binding_revisions(project_id uuid,location_id uuid,id uuid,record_sha256 text,record jsonb);
+      CREATE TABLE pf_endpoint_binding_commands(project_id uuid NOT NULL,actor_id uuid NOT NULL,
       idempotency_key uuid NOT NULL,kind text NOT NULL,request_sha256 text NOT NULL,request jsonb NOT NULL,
       receipt jsonb NOT NULL,created_at timestamptz NOT NULL,PRIMARY KEY(project_id,actor_id,idempotency_key))`);
     await workflowPool.query(workflowDdl);
@@ -148,19 +155,40 @@ describe.skipIf(!adminUrl)('saved result readers against an owned disposable Pos
     // Same microsecond: the higher actor wins even when its key sorts lower.
     await insertCommand(command(['SECOND'], id(303)), [missing('SECOND')], '2026-11-13T12:00:00.000003Z', id(4));
     await insertCommand(command(['SECOND'], id(302)), [assigned('SECOND', 8)], '2026-11-13T12:00:00.000003Z', id(5));
-    const oldScope = command(['FIRST'], id(304)); oldScope.current = { ...current, selectionRevision: '2' };
+    const oldScope = command(['FIRST'], id(304)); oldScope.current = { ...current, modelVersionId: id(99) };
     await insertCommand(oldScope, [assigned('FIRST', 9)], '2026-11-13T12:00:00.000004Z');
-    const oldNames = command(['THIRD'], id(305)); oldNames.namesSha256 = 'f'.repeat(64);
-    await insertCommand(oldNames, [missing('THIRD')], '2026-11-13T12:00:00.000005Z');
+    const oldModel = command(['THIRD'], id(305)); oldModel.current = { ...current, contentFingerprint: 'f'.repeat(64) };
+    await insertCommand(oldModel, [missing('THIRD')], '2026-11-13T12:00:00.000005Z');
+    // Only current, hash-verified heads can confirm a saved assignment.
+    for (const [name, n] of [['SECOND', 8], ['THIRD', 3]] as const) {
+      const { contentSha256: _old, ...body } = { ...endpointBindingFixture(), projectId: context.projectId,
+        locationId: id(100 + n), id: id(200 + n), modelVersionId: current.modelVersionId };
+      const record = { ...body, contentSha256: hash(body) };
+      await summaryPool!.query('INSERT INTO pf_location_aliases VALUES($1,$2,$3)', [context.projectId, name, body.locationId]);
+      await summaryPool!.query('INSERT INTO pf_locations VALUES($1,$2,1)', [context.projectId, body.locationId]);
+      await summaryPool!.query('INSERT INTO pf_endpoint_binding_heads VALUES($1,$2,$3)', [context.projectId, body.locationId, body.id]);
+      await summaryPool!.query('INSERT INTO pf_endpoint_binding_revisions VALUES($1,$2,$3,$4,$5)',
+        [context.projectId, body.locationId, body.id, record.contentSha256, record]);
+    }
     const result = await summary();
     expect(result.value).toMatchObject({ complete: true, counts: { searched: 3, found: 2, assigned: 2, manualAttention: 1 },
       results: [{ name: 'FIRST', status: 'missing' }, { name: 'SECOND', candidateObjectIds: [8] }, { name: 'THIRD', candidateObjectIds: [3] }] });
     expect(result.queries.filter(sql => sql.includes('summary-command'))).toHaveLength(3);
-    expect(result.queries.every(sql => /^\/\* model-location-match:summary-(?:index|command) \*\/ SELECT/.test(sql))).toBe(true);
+    expect(result.queries.filter(sql => sql.includes('summary-heads'))).toHaveLength(1);
+    expect(result.queries.every(sql => /^\/\* model-location-match:summary-(?:index|command|heads) \*\/ SELECT/.test(sql))).toBe(true);
+    // Reselecting the same physical model and changing the requested name set
+    // preserve negative matches. Positive matches still require a live head.
+    const refreshed = command(['FIRST'], id(306));
+    refreshed.current = { ...current, selectionRevision: '2' };
+    refreshed.namesSha256 = hash(['FIRST']);
+    await insertCommand(refreshed, [missing('FIRST')], '2026-11-13T12:00:00.000006Z');
+    await summaryPool!.query('DELETE FROM pf_endpoint_binding_heads WHERE binding_id=$1', [id(208)]);
+    expect((await summary()).value).toMatchObject({ complete: false,
+      results: [{ name: 'FIRST', status: 'missing' }, { name: 'THIRD', status: 'assigned' }] });
   });
 
   it('accepts real JSONB separator overhead while retaining the canonical request limit', async () => {
-    await summaryPool!.query('TRUNCATE pf_endpoint_binding_commands');
+    await summaryPool!.query('TRUNCATE pf_endpoint_binding_commands,pf_locations,pf_location_aliases,pf_endpoint_binding_heads,pf_endpoint_binding_revisions');
     const value = command(['FIRST'], id(310)), first = value.scan.candidates[0];
     value.scan.indexedObjectCount = 4096;
     value.scan.propertyScan = { attemptedObjectCount: 4096, returnedObjectCount: 4096, omittedObjectCount: 0, complete: true };

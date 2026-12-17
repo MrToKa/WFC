@@ -636,9 +636,17 @@ describe('Word export', () => {
       ).toBeDefined();
     }
   });
-  it.each(['LV', 'MV', 'Space'])(
-    'generates the shipped %s template through Reports Variables, including images and cable table',
-    async (voltage) => {
+  const pilot = process.env.P14_TEMPLATE_DIR;
+  const variants = ['LV', 'MV', 'Space'].map((voltage) => ({
+    voltage,
+    directory: 'Template files',
+    legacy: false,
+  }));
+  if (pilot)
+    for (const voltage of ['LV', 'MV']) variants.push({ voltage, directory: pilot, legacy: true });
+  it.each(variants)(
+    'generates the $directory $voltage template through Reports Variables, including images and cable table',
+    async ({ voltage, directory, legacy }) => {
       const context = createContext();
       const bundle = buildTrayPlaceholderValues(context);
       const replacements: Record<string, string> = {},
@@ -673,13 +681,15 @@ describe('Word export', () => {
         else replacements[token] = bundle.values[rowId];
       }
       const templateBytes = Uint8Array.from(
-        readFileSync(`Template files/ReportMacroTemplate_${voltage}.docx`),
+        readFileSync(`${directory}/ReportMacroTemplate_${voltage}.docx`),
       );
       const check = await checkReportTemplate(templateBytes, definitions());
       expect(check.errors).toEqual([]);
-      expect(new Set(check.occurrences.map((hit) => hit.token)).size).toBe(
-        voltage === 'Space' ? 31 : voltage === 'MV' ? 60 : 59,
-      );
+      if (legacy) expect(check.occurrences).toHaveLength(voltage === 'MV' ? 42 : 45);
+      else
+        expect(new Set(check.occurrences.map((hit) => hit.token)).size).toBe(
+          voltage === 'Space' ? 31 : voltage === 'MV' ? 60 : 59,
+        );
       for (const field of definitions())
         for (const alias of field.aliases) {
           if (tables[field.token]) tables[alias] = tables[field.token];
@@ -688,18 +698,23 @@ describe('Word export', () => {
             replacements[alias] =
               field.source === 'Document' ? 'DOC-001' : replacements[field.token];
         }
+      if (legacy)
+        for (const field of definitions()) {
+          if (field.source === 'Document') replacements[field.token] = 'DOC-001';
+        }
       const template = new Blob([templateBytes]);
       const output = await replaceDocxPlaceholders(template, replacements, { tables, images });
       const bytes = await blobBytes(output);
       const zip = await JSZip.loadAsync(bytes);
       const xml = await zip.file('word/document.xml')!.async('string');
       expect(xml).not.toMatch(/\{\{[A-Z]+\}\}/);
-      if (voltage !== 'Space') expect(xml).toContain('PASS - Design load');
+      if (!legacy && voltage !== 'Space') expect(xml).toContain('PASS - Design load');
       expect(xml).toContain('LV-C001');
       expect(xml).toContain('w:tblHeader');
-      if (voltage !== 'Space')
+      if (legacy) expect((xml.match(/<w:drawing>/g) ?? []).length).toBeGreaterThanOrEqual(3);
+      else if (voltage !== 'Space')
         expect(xml.match(/<w:drawing>/g)).toHaveLength(voltage === 'MV' ? 5 : 3);
-      if (voltage === 'MV') {
+      if (!legacy && voltage === 'MV') {
         expect(xml).toContain(
           'The minimum distance of cable bundle/trefoil is 2x outer cable diameter (2d).',
         );
@@ -718,7 +733,7 @@ describe('Word export', () => {
       for (const name of Object.keys(zip.files).filter((name) => /^word\/.*\.xml$/.test(name))) {
         const part = await zip.file(name)!.async('string');
         expect(part).not.toMatch(/\{\{[A-Z]+\}\}/);
-        if (voltage === 'Space')
+        if (legacy || voltage === 'Space')
           for (const hit of check.occurrences) expect(part).not.toContain(hit.token);
         const doc = new DOMParser().parseFromString(part, 'application/xml');
         for (const node of Array.from(
@@ -733,7 +748,11 @@ describe('Word export', () => {
       expect(await zip.file('[Content_Types].xml')!.async('string')).toContain('image/png');
       if (process.env.REPORT_QA) {
         mkdirSync('.data/report-qa', { recursive: true });
-        const exampleName = voltage === 'LV' ? 'filled-example' : 'filled-example-' + voltage;
+        const exampleName = legacy
+          ? 'pilot-' + voltage
+          : voltage === 'LV'
+            ? 'filled-example'
+            : 'filled-example-' + voltage;
         writeFileSync(`.data/report-qa/${exampleName}.docx`, Buffer.from(bytes));
       }
     },

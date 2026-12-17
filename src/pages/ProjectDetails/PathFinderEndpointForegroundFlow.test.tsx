@@ -159,9 +159,19 @@ function PopupForegroundFlow({ f, popup, hide = false, requestId = 1, changed }:
     }} onEndpointForegroundContexts={receive} /> : null}
   </>;
 }
+// The popup reads the saved proposal separately for its obstacle report.
+const obstaclePath = `/api/projects/${ids.project}/pathfinder/proposals/${key(3)}`;
+function expectPopupReads(calls: [RequestInfo | URL, RequestInit?][], endpoints: number) {
+  const proposal = calls.filter(([input]) => String(input).endsWith(obstaclePath));
+  expect(proposal).toHaveLength(1);
+  expect(proposal[0][1]?.method).toBe('GET');
+  expect(calls.filter(([input]) => /\/cable-endpoints\/[^/]+\/(from|to)$/.test(String(input)))).toHaveLength(endpoints);
+  expect(calls).toHaveLength(endpoints + 1);
+}
 function exhaustedThenPopupTransport(f: Fixture, popupStatus = 200) {
   const counts = { from: 0, to: 0 }, gate = deferred<void>(); let popup = false;
   const fetchMock = vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+    if (String(input).endsWith(obstaclePath) && options?.method === 'GET') return json(f.proposal);
     const match = String(input).match(/\/cable-endpoints\/[^/]+\/(from|to)$/);
     if (!match || options?.method !== 'GET') throw new Error(`Unexpected transport: ${String(input)}`);
     const end = match[1] as 'from' | 'to'; counts[end]++;
@@ -188,7 +198,7 @@ describe('post-Save endpoint foreground over verified HTTP contexts', () => {
     await waitFor(() => expect(wire.counts).toEqual({ from: 4, to: 4 }));
     wire.release();
     await waitFor(() => expect(f.pf.showPath).toHaveBeenLastCalledWith({ pathId: key(3), points: f.proposal.route!.points, routeNames: f.proposal.route!.routeCodes, objectIds: [23, 88, 99] }));
-    expect(f.pf.showPath).toHaveBeenCalledTimes(2); expect(wire.fetchMock).toHaveBeenCalledTimes(8);
+    expect(f.pf.showPath).toHaveBeenCalledTimes(2); expectPopupReads(wire.fetchMock.mock.calls, 8);
     expect((screen.getByLabelText('From assigned model object') as HTMLTextAreaElement).value).toContain('/Synthetic from');
     expect(fetchPathFinderCableWorkflowDetail).toHaveBeenCalledOnce(); expect(f.pf.readProposal).toHaveBeenCalledOnce(); expect(f.pf.readJob).toHaveBeenCalledOnce();
     expect(f.pf.calculate).not.toHaveBeenCalled(); expect(f.pf.action).not.toHaveBeenCalled(); expect(f.pf.refresh).not.toHaveBeenCalled();
@@ -220,13 +230,14 @@ describe('post-Save endpoint foreground over verified HTTP contexts', () => {
     expect(f.pf.showPath).not.toHaveBeenCalled(); await act(async () => proof.resolve(f.live));
     await waitFor(() => expect(f.pf.showPath).toHaveBeenCalledExactlyOnceWith({ pathId: key(3), points: f.proposal.route!.points, routeNames: f.proposal.route!.routeCodes, objectIds: [23, 88, 99] }));
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 350)); });
-    expect(wire.fetchMock).toHaveBeenCalledTimes(4); expect(fetchPathFinderCableWorkflowDetail).toHaveBeenCalledOnce();
+    expectPopupReads(wire.fetchMock.mock.calls, 4); expect(fetchPathFinderCableWorkflowDetail).toHaveBeenCalledOnce();
     expect(f.pf.calculate).not.toHaveBeenCalled(); expect(f.pf.action).not.toHaveBeenCalled(); expect(f.pf.refresh).not.toHaveBeenCalled();
   });
   it('never strips popup foreground when an older successful HTTP lookup later returns no display objects', async () => {
     const f = fixture(), changed = vi.fn<(value: PathFinderWorkflowDisplay) => void>(), oldLookup = deferred<void>();
     let popup = false;
     const fetchMock = vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+      if (String(input).endsWith(obstaclePath) && options?.method === 'GET') return json(f.proposal);
       const match = String(input).match(/\/cable-endpoints\/[^/]+\/(from|to)$/);
       if (!match || options?.method !== 'GET') throw new Error('Unexpected transport');
       const end = match[1] as 'from' | 'to', context = structuredClone(f.contexts[end]);
@@ -239,7 +250,7 @@ describe('post-Save endpoint foreground over verified HTTP contexts', () => {
     popup = true; view.rerender(<PopupForegroundFlow f={f} popup changed={changed} />);
     await waitFor(() => expect(f.pf.showPath).toHaveBeenLastCalledWith({ pathId: key(3), points: f.proposal.route!.points, routeNames: f.proposal.route!.routeCodes, objectIds: [23, 88, 99] }));
     await act(async () => oldLookup.resolve());
-    expect(f.pf.showPath).toHaveBeenCalledTimes(2); expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(f.pf.showPath).toHaveBeenCalledTimes(2); expectPopupReads(fetchMock.mock.calls, 4);
     expect(fetchPathFinderCableWorkflowDetail).toHaveBeenCalledOnce(); expect(f.pf.refresh).not.toHaveBeenCalled();
   });
   it.each([401, 403])('does not revive foreground when the real popup context reader reports lost authority (%i)', async status => {

@@ -85,3 +85,7 @@
   color: var(--colorNeutralForeground2);
   font-weight: 600;
 }
+.catalog-heading a,
+.fui-DrawerBody a[href^='/reports-variables'] {
+  color: var(--colorBrandForegroundLink);
+}
