@@ -241,7 +241,7 @@ const ScopedProjectDetails = () => {
     cableTypesExporting,
     cableTypesGettingTemplate,
     pendingCableTypeId,
-    pagedCableTypes,
+    filteredCableTypes,
     totalCableTypePages,
     cableTypePage,
     showCableTypePagination,
@@ -954,7 +954,8 @@ const ScopedProjectDetails = () => {
           onSearchCriteriaChange={setCableTypesSearchCriteria}
           error={cableTypesError}
           isLoading={cableTypesLoading}
-          items={pagedCableTypes}
+          items={filteredCableTypes}
+          gridScope={user?.id ? '2jcp.layout.cable-types.' + JSON.stringify([user.id, project.id]) : ''}
           pendingId={pendingCableTypeId}
           onDetails={openCableTypeDetails}
           onEdit={openEditCableTypeDialog}

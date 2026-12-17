@@ -1,6 +1,6 @@
 import { StrictMode } from 'react';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
@@ -197,6 +197,27 @@ describe('Materials category navigation', () => {
 });
 
 describe('Materials catalog filtering and pagination', () => {
+  it('uses the common grid, sorts across pages and opens the cable type inspector', async () => {
+    apiMocks.cableTypes.mockResolvedValue({ cableTypes: catalogItems });
+    render(
+      <FluentProvider theme={webLightTheme}>
+        <MemoryRouter initialEntries={['/materials?tab=cableTypes']}>
+          <Materials />
+        </MemoryRouter>
+      </FluentProvider>,
+    );
+
+    const table = await screen.findByRole('table', { name: 'Cable types' });
+    expect(screen.getByRole('button', { name: 'Table layout' })).toBeVisible();
+    const typeHeader = within(table).getByRole('button', { name: /^Type/ });
+    fireEvent.click(typeHeader);
+    fireEvent.click(typeHeader);
+    fireEvent.click(within(table).getByRole('cell', { name: 'Catalog item 24' }));
+    const preview = screen.getByRole('complementary', { name: 'Cable types preview' });
+    expect(within(preview).getByRole('heading', { name: 'Catalog item 24' })).toBeVisible();
+    expect(within(preview).getByRole('button', { name: 'Open details' })).toBeVisible();
+  });
+
   it.each(catalogs)(
     'filters and pages the full $label catalog',
     async (catalog) => {

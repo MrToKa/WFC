@@ -82,6 +82,7 @@ type UseCableTypesSectionResult = {
   cableTypesExporting: boolean;
   cableTypesGettingTemplate: boolean;
   pendingCableTypeId: string | null;
+  filteredCableTypes: CableType[];
   pagedCableTypes: CableType[];
   totalCableTypePages: number;
   cableTypePage: number;
@@ -785,6 +786,7 @@ export const useCableTypesSection = ({
     cableTypesExporting: isExporting,
     cableTypesGettingTemplate: isGettingTemplate,
     pendingCableTypeId,
+    filteredCableTypes,
     pagedCableTypes,
     totalCableTypePages: totalPages,
     cableTypePage: page,
