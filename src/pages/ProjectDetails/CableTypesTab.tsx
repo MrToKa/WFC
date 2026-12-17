@@ -9,6 +9,7 @@ import {
   Input,
   Option,
   Spinner,
+  mergeClasses,
 } from '@fluentui/react-components';
 
 import type { CableType } from '@/api/client';
@@ -64,7 +65,7 @@ type CableTypesTabProps<T extends CableTypesTabItem> = {
   items: T[];
   pendingId: string | null;
   gridScope?: string;
-  showOrderFields?: boolean;
+  renderPreview?: (cableType: T) => ReactNode;
   onDetails?: (cableType: T) => void;
   onEdit: (cableType: T) => void;
   onDelete: (cableType: T) => void;
@@ -113,7 +114,7 @@ export const CableTypesTab = <T extends CableTypesTabItem>({
   items,
   pendingId,
   gridScope = '',
-  showOrderFields = false,
+  renderPreview,
   onDetails,
   onEdit,
   onDelete,
@@ -134,6 +135,11 @@ export const CableTypesTab = <T extends CableTypesTabItem>({
   disableGetTemplateAction = false,
 }: CableTypesTabProps<T>) => {
   const selectedCriteria = useMemo<string[]>(() => [searchCriteria], [searchCriteria]);
+  const showOrderFields =
+    Boolean(renderPreview) &&
+    items.some(
+      (item) => item.minimumOrderQuantity !== undefined && item.orderMeasurement !== undefined,
+    );
   const showActions = Boolean(onDetails) || isAdmin;
   const columns = [
     { id: 'name', label: 'Type' },
@@ -315,89 +321,179 @@ export const CableTypesTab = <T extends CableTypesTabItem>({
         </div>
       ) : (
         <>
-          <div className="eg-tools">
-            {layout.tools}
-            <span role="status">
-              {items.length} {items.length === 1 ? 'result' : 'results'}
-            </span>
-          </div>
-          <EngineeringGrid
-            label="Cable types"
-            layout={layout}
-            view={view}
-            rows={rows}
-            allRows={ordered}
-            canCopy={canExport}
-            readValue={(item, column) =>
-              column === 'minimumOrderQuantity'
-                ? displayValues(item)[column]
-                : item[column as keyof T]
-            }
-            cells={(cableType) => ({
-              ...Object.fromEntries(
-                Object.entries(displayValues(cableType)).map(([id, value]) => [
-                  id,
-                  <td
-                    key={id}
-                    className={
-                      ['diameterMm', 'weightKgPerM', 'unitPrice'].includes(id)
-                        ? styles.numericCell
-                        : undefined
-                    }
-                  >
-                    {value}
-                  </td>,
-                ]),
-              ),
-              actions: showActions && (
-                <td>
-                  <div className={styles.actionsCell}>
-                    {onDetails ? (
-                      <Button size="small" onClick={() => onDetails(cableType)}>
-                        Details
-                      </Button>
-                    ) : null}
-                    {isAdmin ? (
+          {renderPreview ? (
+            <div className={mergeClasses(styles.tableContainer, 'catalog-table')}>
+              <table className={styles.table}>
+                <thead>
+                  <tr>
+                    <th className={styles.tableHeadCell}>Type</th>
+                    <th className={styles.tableHeadCell}>Purpose</th>
+                    <th className={mergeClasses(styles.tableHeadCell, styles.numericCell)}>
+                      Diameter [mm]
+                    </th>
+                    <th className={mergeClasses(styles.tableHeadCell, styles.numericCell)}>
+                      Weight [kg/m]
+                    </th>
+                    {showOrderFields ? (
                       <>
-                        <Button
-                          size="small"
-                          onClick={() => onEdit(cableType)}
-                          disabled={pendingId === cableType.id}
-                        >
-                          Edit
-                        </Button>
-                        <Button
-                          size="small"
-                          appearance="secondary"
-                          onClick={() => onDelete(cableType)}
-                          disabled={pendingId === cableType.id}
-                        >
-                          {deleteActionLabel}
-                        </Button>
+                        <th className={styles.tableHeadCell}>Minimum order</th>
+                        <th className={styles.tableHeadCell}>Packaging</th>
+                        <th className={mergeClasses(styles.tableHeadCell, styles.numericCell)}>
+                          Price
+                        </th>
                       </>
                     ) : null}
-                  </div>
-                </td>
-              ),
-            })}
-            panel={(item) => {
-              const values = displayValues(item);
-              return (
-                <>
-                  <h3>{item.name}</h3>
-                  <dl>
-                    {columns.slice(1).map(({ id, label }) => (
-                      <div key={id} style={{ display: 'contents' }}>
-                        <dt>{label}</dt>
-                        <dd>{values[id]}</dd>
+                    {showActions ? <th className={styles.tableHeadCell}>Actions</th> : null}
+                  </tr>
+                </thead>
+                <tbody>
+                  {items.map((cableType) => {
+                    const isBusy = pendingId === cableType.id;
+                    return (
+                      <tr key={cableType.id}>
+                        <td className={styles.tableCell}>{cableType.name}</td>
+                        <td className={styles.tableCell}>{cableType.purpose ?? '-'}</td>
+                        <td className={mergeClasses(styles.tableCell, styles.numericCell)}>
+                          {formatNumeric(cableType.diameterMm)}
+                        </td>
+                        <td className={mergeClasses(styles.tableCell, styles.numericCell)}>
+                          {formatNumeric(cableType.weightKgPerM)}
+                        </td>
+                        {showOrderFields ? (
+                          <>
+                            <td className={styles.tableCell}>
+                              {cableType.minimumOrderQuantity} {cableType.orderMeasurement}
+                            </td>
+                            <td className={styles.tableCell}>{cableType.packaging ?? '—'}</td>
+                            <td className={mergeClasses(styles.tableCell, styles.numericCell)}>
+                              {formatNumeric(cableType.unitPrice ?? null)}
+                            </td>
+                          </>
+                        ) : null}
+                        {showActions ? (
+                          <td className={styles.tableCell}>
+                            <div className={styles.actionsCell}>
+                              {renderPreview?.(cableType)}
+                              {onDetails ? (
+                                <Button size="small" onClick={() => onDetails(cableType)}>
+                                  Details
+                                </Button>
+                              ) : null}
+                              {isAdmin ? (
+                                <>
+                                  <Button
+                                    size="small"
+                                    onClick={() => onEdit(cableType)}
+                                    disabled={isBusy}
+                                  >
+                                    Edit
+                                  </Button>
+                                  <Button
+                                    size="small"
+                                    appearance="secondary"
+                                    onClick={() => onDelete(cableType)}
+                                    disabled={isBusy}
+                                  >
+                                    {deleteActionLabel}
+                                  </Button>
+                                </>
+                              ) : null}
+                            </div>
+                          </td>
+                        ) : null}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <>
+              <div className="eg-tools">
+                {layout.tools}
+                <span role="status">
+                  {items.length} {items.length === 1 ? 'result' : 'results'}
+                </span>
+              </div>
+              <EngineeringGrid
+                label="Cable types"
+                layout={layout}
+                view={view}
+                rows={rows}
+                allRows={ordered}
+                canCopy={canExport}
+                readValue={(item, column) =>
+                  column === 'minimumOrderQuantity'
+                    ? displayValues(item)[column]
+                    : item[column as keyof T]
+                }
+                cells={(cableType) => ({
+                  ...Object.fromEntries(
+                    Object.entries(displayValues(cableType)).map(([id, value]) => [
+                      id,
+                      <td
+                        key={id}
+                        className={
+                          ['diameterMm', 'weightKgPerM', 'unitPrice'].includes(id)
+                            ? styles.numericCell
+                            : undefined
+                        }
+                      >
+                        {value}
+                      </td>,
+                    ]),
+                  ),
+                  actions: showActions && (
+                    <td>
+                      <div className={styles.actionsCell}>
+                        {onDetails ? (
+                          <Button size="small" onClick={() => onDetails(cableType)}>
+                            Details
+                          </Button>
+                        ) : null}
+                        {isAdmin ? (
+                          <>
+                            <Button
+                              size="small"
+                              onClick={() => onEdit(cableType)}
+                              disabled={pendingId === cableType.id}
+                            >
+                              Edit
+                            </Button>
+                            <Button
+                              size="small"
+                              appearance="secondary"
+                              onClick={() => onDelete(cableType)}
+                              disabled={pendingId === cableType.id}
+                            >
+                              {deleteActionLabel}
+                            </Button>
+                          </>
+                        ) : null}
                       </div>
-                    ))}
-                  </dl>
-                  {onDetails && <Button onClick={() => onDetails(item)}>Open details</Button>}
-                </>
-              );
-            }}
-          />
+                    </td>
+                  ),
+                })}
+                panel={(item) => {
+                  const values = displayValues(item);
+                  return (
+                    <>
+                      <h3>{item.name}</h3>
+                      <dl>
+                        {columns.slice(1).map(({ id, label }) => (
+                          <div key={id} style={{ display: 'contents' }}>
+                            <dt>{label}</dt>
+                            <dd>{values[id]}</dd>
+                          </div>
+                        ))}
+                      </dl>
+                      {onDetails && <Button onClick={() => onDetails(item)}>Open details</Button>}
+                    </>
+                  );
+                }}
+              />
+            </>
+          )}
           {showPagination || pageSize !== undefined ? (
             <TablePagination
               pageSize={pageSize}

@@ -57,7 +57,6 @@ type UseCableTypesResult = {
   cableTypesExporting: boolean;
   cableTypesGettingTemplate: boolean;
   pendingCableTypeId: string | null;
-  filteredCableTypes: MaterialCableType[];
   pagedCableTypes: MaterialCableType[];
   totalCableTypePages: number;
   cableTypePage: number;
@@ -569,7 +568,6 @@ export const useCableTypes = ({
     cableTypesExporting: isExporting,
     cableTypesGettingTemplate: isGettingTemplate,
     pendingCableTypeId,
-    filteredCableTypes,
     pagedCableTypes,
     totalCableTypePages: totalPages,
     cableTypePage: page,

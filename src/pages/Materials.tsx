@@ -1,4 +1,4 @@
-import { CatalogDensity } from './Materials/CatalogPanel';
+import { CatalogDensity, MaterialPreview } from './Materials/CatalogPanel';
 import { AssistantPanel } from './AssistantPanel';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -412,7 +412,7 @@ export const Materials = () => {
       <div className={styles.header}>
         <div className="catalog-heading">
           <Title3 id="materials-heading">Materials</Title3>
-          {selectedTab !== 'loadCurves' && selectedTab !== 'components' && selectedTab !== 'cableTypes' && (
+          {selectedTab !== 'loadCurves' && selectedTab !== 'components' && (
             <CatalogDensity value={density} onChange={setDensity} />
           )}
         </div>
@@ -772,10 +772,21 @@ export const Materials = () => {
             onPurposeFilterChange={cableTypesHook.setPurposeFilter}
             error={cableTypesHook.cableTypesError}
             isLoading={cableTypesHook.cableTypesLoading}
-            items={cableTypesHook.filteredCableTypes}
-            gridScope={user?.id ? '2jcp.layout.material-cable-types.' + user.id : ''}
-            showOrderFields
+            items={cableTypesHook.pagedCableTypes}
             pendingId={cableTypesHook.pendingCableTypeId}
+            renderPreview={(cableType) => (
+              <MaterialPreview
+                title={cableType.name}
+                fields={{
+                  Purpose: cableType.purpose,
+                  'Diameter [mm]': cableType.diameterMm,
+                  'Weight [kg/m]': cableType.weightKgPerM,
+                  Packaging: cableType.packaging,
+                  Price: cableType.unitPrice,
+                }}
+                details={() => openMaterialDetails(MATERIAL_DETAILS_CAPABILITIES['cable-type'].route(cableType.id))}
+              />
+            )}
             onDetails={(cableType) =>
               openMaterialDetails(MATERIAL_DETAILS_CAPABILITIES['cable-type'].route(cableType.id))
             }
