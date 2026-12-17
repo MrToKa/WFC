@@ -42,6 +42,7 @@ type AuthContextValue = {
   user: User | null;
   token: string | null;
   initializing: boolean;
+  sessionEnded?: boolean;
   viewerLogoutStatus: RevokeOutcome | 'pending' | null;
   signIn: (credentials: Credentials) => Promise<void>;
   signUp: (input: Registration) => Promise<void>;
@@ -76,12 +77,14 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     currentUser.current=value;setUserState(value);
   }, []);
   const [token, setTokenState] = useState<string | null>(() => readStoredToken());
+  const [sessionEnded, setSessionEnded] = useState(false);
   const [initializing, setInitializing] = useState(true);
   const [viewerLogoutStatus, setViewerLogoutStatus] = useState<RevokeOutcome | 'pending' | null>(null);
   const currentToken = useRef(token);
   const authOperation = useRef(0);
 
   const setToken = useCallback((value: string | null) => {
+    if (value) setSessionEnded(false);
     const previousToken = currentToken.current;
     if (currentToken.current !== value) {invalidateViewerLogin(currentToken.current);clearRecalculationIntent();}
     currentToken.current = value;
@@ -102,6 +105,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     } catch (error) {
       if (currentToken.current !== token || authOperation.current !== operation) return;
       if (error instanceof ApiError && error.status === 401) {
+        setSessionEnded(true);
         setUser(null);
         setToken(null);
       } else {
@@ -128,6 +132,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       } catch (error) {
         if (error instanceof ApiError && error.status === 401) {
           if (isMounted && currentToken.current === token && authOperation.current === operation) {
+            setSessionEnded(true);
             setToken(null);
             setUser(null);
           }
@@ -195,6 +200,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       ++authOperation.current;
       invalidateViewerLogin(currentToken.current);
       currentToken.current = null;
+      setSessionEnded(true);
       setTokenState(null);
       setUser(null);
     };
@@ -231,6 +237,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       user,
       token,
       initializing,
+      sessionEnded,
       viewerLogoutStatus,
       signIn,
       signUp,
@@ -243,6 +250,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       user,
       token,
       initializing,
+      sessionEnded,
       viewerLogoutStatus,
       signIn,
       signUp,

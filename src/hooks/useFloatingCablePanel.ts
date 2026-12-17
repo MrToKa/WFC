@@ -103,6 +103,7 @@ export function useFloatingCablePanel({ open, title, scopeKey, width = 420, pref
     try {
       const targetDocument = popup.document;
       targetDocument.title = title;
+      const themeRoot = panelRef.current?.closest('.fui-FluentProvider') ?? source.body;
       const ancestors: HTMLElement[] = [];
       for (let current = panelRef.current?.parentElement; current && current !== source.body; current = current.parentElement) ancestors.unshift(current);
       targetDocument.body.replaceChildren();
@@ -116,6 +117,12 @@ export function useFloatingCablePanel({ open, title, scopeKey, width = 420, pref
       const synchronize = () => {
         copyAttributes(source.documentElement, targetDocument.documentElement); copyAttributes(source.body, targetDocument.body);
         targetDocument.body.style.margin = '0'; targetDocument.body.style.minWidth = '0'; targetDocument.body.style.overflow = 'auto';
+        const theme = source.defaultView?.getComputedStyle(themeRoot);
+        if (theme) {
+          targetDocument.body.style.backgroundColor = theme.backgroundColor;
+          targetDocument.body.style.color = theme.color;
+          targetDocument.body.style.fontFamily = theme.fontFamily;
+        }
         for (const { ancestor, mirror } of mirrors) { copyAttributes(ancestor, mirror); mirror.style.display = 'contents'; mirror.style.minWidth = '0'; }
         synchronizeStyles(source, targetDocument);
         copiedStyleSignature = styleSheetSignature(source);

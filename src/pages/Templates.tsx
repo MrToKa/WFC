@@ -1,9 +1,13 @@
-﻿import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+﻿import { Link } from 'react-router-dom';
+import { CatalogDensity, CatalogPanel, MaterialPreview } from './Materials/CatalogPanel';
+import { TemplateCheckResult } from './TemplateCheckResult';
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 
 import {
   Body1,
   Button,
   Caption1,
+  Input,
   Spinner,
   Tab,
   TabList,
@@ -243,6 +247,8 @@ export const Templates = () => {
   const isAdmin = Boolean(user?.isAdmin);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  const [density, setDensity] = useState(40);
+  const [query, setQuery] = useState('');
   const [files, setFiles] = useState<TemplateFile[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
@@ -739,8 +745,11 @@ export const Templates = () => {
   );
 
   const filteredFiles = useMemo(
-    () => files.filter((file) => getTemplateCategory(file) === selectedCategory),
-    [files, selectedCategory]
+    () => files.filter((file) =>
+      getTemplateCategory(file) === selectedCategory &&
+      file.fileName.toLowerCase().includes(query.trim().toLowerCase())
+    ),
+    [files, selectedCategory, query]
   );
 
   const currentAcceptTypes = CATEGORY_ACCEPT_TYPES[selectedCategory];
@@ -753,7 +762,11 @@ export const Templates = () => {
   return (
     <section className={styles.root} aria-labelledby="templates-heading">
       <div className={styles.header}>
-        <Title3 id="templates-heading">Templates</Title3>
+        <div className="catalog-heading">
+          <Title3 id="templates-heading">Templates</Title3>
+          <Link to="/reports-variables">Reports Variables</Link>
+          <CatalogDensity value={density} onChange={setDensity} />
+        </div>
         <Body1>
           Manage Excel and document templates used across projects. Uploaded
           templates are available to every project.
@@ -761,6 +774,7 @@ export const Templates = () => {
       </div>
 
       <TabList
+        style={{ flexWrap: 'wrap' }}
         selectedValue={selectedCategory}
         onTabSelect={(_, data: { value: TabValue }) =>
           setSelectedCategory(data.value as TemplateCategory)
@@ -775,6 +789,8 @@ export const Templates = () => {
       </TabList>
 
       <div className={styles.actions}>
+        <Input aria-label="Filter templates" type="search" placeholder="Filter by file name"
+          value={query} onChange={(e) => setQuery(e.target.value)} />
         <Button onClick={() => void loadFiles({ showSpinner: false })} disabled={isRefreshing}>
           {isRefreshing ? 'Refreshing...' : 'Refresh'}
         </Button>
@@ -814,11 +830,11 @@ export const Templates = () => {
         <Spinner label="Loading templates..." />
       ) : filteredFiles.length === 0 ? (
         <div className={styles.emptyState}>
-          <Caption1>{emptyMessage}</Caption1>
-          <Body1>No files available in this category.</Body1>
+          <Caption1>{query.trim() ? 'No matching templates in this category.' : emptyMessage}</Caption1>
         </div>
       ) : (
-        <div className={styles.tableWrapper}>
+        <div className={mergeClasses(styles.tableWrapper, 'catalog-table')}
+          style={{ '--catalog-height': density + 'px' } as React.CSSProperties}>
           <table className={styles.table}>
             <thead>
               <tr>
@@ -867,6 +883,22 @@ export const Templates = () => {
                     <td className={styles.cell}>{formatDateTime(file.uploadedAt)}</td>
                     <td className={styles.cell}>
                       <div className={styles.actionsCell}>
+                        {token && /\.docx$/i.test(file.fileName) && (
+                          <CatalogPanel title={file.fileName} action="Check placeholders">
+                            <TemplateCheckResult key={file.uploadedAt} file={file} token={token} />
+                          </CatalogPanel>
+                        )}
+                        <MaterialPreview
+                          title={file.fileName}
+                          fields={{
+                            Category: CATEGORY_LABELS[selectedCategory],
+                            Size: formatFileSize(file.sizeBytes),
+                            'Uploaded by': uploader,
+                            'Uploaded at': formatDateTime(file.uploadedAt),
+                          }}
+                          detailsLabel="View versions"
+                          details={() => openVersionsDialog(file)}
+                        />
                         <Button
                           size="small"
                           appearance="secondary"

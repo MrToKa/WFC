@@ -11,10 +11,11 @@ import {
   shorthands,
   tokens,
 } from '@fluentui/react-components';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { ApiError } from '@/api/client';
 import { useAuth } from '@/context/AuthContext';
 import { AccountApiKey } from './AccountApiKey';
+import { useSystemForm } from './systemForm';
 import { parseFormErrors } from './formErrors';
 
 const useStyles = makeStyles({
@@ -46,7 +47,12 @@ const useStyles = makeStyles({
     flexDirection: 'column',
     gap: '1rem',
     width: '100%',
-    maxWidth: '28rem',
+    maxWidth: '32rem',
+    boxSizing: 'border-box',
+    padding: tokens.spacingHorizontalL,
+    border: `1px solid ${tokens.colorNeutralStroke2}`,
+    backgroundColor: tokens.colorNeutralBackground1,
+    borderRadius: tokens.borderRadiusLarge,
     textAlign: 'left',
   },
   actions: {
@@ -90,6 +96,7 @@ const formatDateTime = (value: string): string =>
 export const Account = () => {
   const styles = useStyles();
   const navigate = useNavigate();
+  const location = useLocation();
   const { user, token, updateProfile, deleteAccount } = useAuth();
 
   const [values, setValues] = useState<FormState>({
@@ -100,6 +107,7 @@ export const Account = () => {
   });
   const [errors, setErrors] = useState<FormErrors>({});
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const formRef = useSystemForm(errors);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
 
@@ -223,8 +231,9 @@ export const Account = () => {
 
   return (
     <section className={styles.root} aria-labelledby="account-heading">
+      {location.state?.denied && <Body1 role="alert">You do not have permission to open this page. Contact an administrator to request access.</Body1>}
       <div className={styles.profileSection}>
-        <Title3 id="account-heading">Account overview</Title3>
+        <Title3 as="h1" id="account-heading">Account overview</Title3>
         {!user.isAdmin ? (
           <Body1 role="status">
             {user.role === 'engineer'
@@ -250,7 +259,7 @@ export const Account = () => {
         />
       </div>
 
-      <form className={styles.form} onSubmit={handleSubmit} noValidate aria-label="Update profile">
+      <form ref={formRef} className={styles.form} onSubmit={handleSubmit} noValidate aria-label="Update profile">
         <Field
           label="Email"
           required
@@ -308,7 +317,12 @@ export const Account = () => {
           <Button appearance="primary" type="submit" disabled={isSubmitting || isDeleting}>
             {isSubmitting ? 'Saving changes...' : 'Save changes'}
           </Button>
-          <Button appearance="secondary" onClick={() => navigate('/')}>
+          <Button type="button" disabled={isSubmitting || isDeleting} onClick={() => {
+            setValues({ email: user.email, firstName: user.firstName ?? '', lastName: user.lastName ?? '', password: '' });
+            setErrors({});
+            setSuccessMessage(null);
+          }}>Reset changes</Button>
+          <Button type="button" appearance="secondary" onClick={() => navigate('/')}>
             Back to home
           </Button>
         </div>

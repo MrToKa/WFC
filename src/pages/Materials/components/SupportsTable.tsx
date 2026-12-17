@@ -1,3 +1,4 @@
+import { MaterialPreview } from '../CatalogPanel';
 import { TrayStepStatus } from './TrayStepStatus';
 import { Body1, Button, Caption1, Spinner, mergeClasses } from '@fluentui/react-components';
 import { MaterialSupport } from '@/api/client';
@@ -90,7 +91,7 @@ export const SupportsTable = ({
 
   return (
     <>
-      <div className={styles.tableWrapper}>
+      <div className={mergeClasses(styles.tableWrapper, 'catalog-table')}>
         <table className={styles.table}>
           <thead>
             <tr>
@@ -155,6 +156,19 @@ export const SupportsTable = ({
                   ) : null}
                   <td className={styles.tableCell}>
                     <div className={styles.actionsCell}>
+                      <MaterialPreview
+                        title={support.type}
+                        fields={{
+                          'Manufacturer': support.manufacturer,
+                          'Height [mm]': support.heightMm,
+                          'Width [mm]': support.widthMm,
+                          'Length [mm]': support.lengthMm,
+                          'Weight [kg]': support.weightKg,
+                          'Packaging': support.packaging,
+                          'Price': support.unitPrice,
+                        }}
+                        details={() => onDetails(support)}
+                      />
                       <Button size="small" onClick={() => onDetails(support)}>
                         Details
                       </Button>

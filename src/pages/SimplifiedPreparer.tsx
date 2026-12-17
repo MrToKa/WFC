@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { Body1, Button, MessageBar, MessageBarBody, Spinner, Title2, makeStyles, tokens } from '@fluentui/react-components';
+import { Body1, Button, MessageBar, MessageBarBody, Spinner, Title3, makeStyles, tokens } from '@fluentui/react-components';
 import { openPreparerSession } from '@/api/preparer';
 import { useAuth } from '@/context/AuthContext';
 
-const useStyles = makeStyles({ root: { display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: tokens.spacingVerticalL, maxWidth: '44rem' } });
+const useStyles = makeStyles({ root: { display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: tokens.spacingVerticalL, maxWidth: '44rem', padding: tokens.spacingHorizontalXL, backgroundColor: tokens.colorNeutralBackground1, borderRadius: tokens.borderRadiusLarge, border: `1px solid ${tokens.colorNeutralStroke2}` } });
 export const SimplifiedPreparer = () => {
   const styles = useStyles(), { user, token } = useAuth();
   const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null), [url, setUrl] = useState<string | null>(null);
@@ -20,15 +20,16 @@ export const SimplifiedPreparer = () => {
     try {
       const result = await openPreparerSession(requestToken, controller.signal);
       if (!alive.current || identity.current !== requestIdentity || controller.signal.aborted) { target?.close(); return; }
-      setUrl(result.url); if (target && !target.closed) target.location.replace(result.url);
+      if (target && !target.closed) target.location.replace(result.url);
+      else setUrl(result.url);
     } catch (failure) {
       target?.close(); if (alive.current && identity.current === requestIdentity && !controller.signal.aborted) setError(failure instanceof Error ? failure.message : 'The model preparer could not be opened.');
     } finally { if (alive.current && identity.current === requestIdentity) { setBusy(false); pending.current = null; } }
   };
   return <section className={styles.root} aria-labelledby="preparer-heading">
-    <Title2 id="preparer-heading">Model preparer</Title2>
-    {user?.isAdmin !== true ? <Body1>A current WFC administrator account is required.</Body1> : <>
-      <Body1>Prepare a 3D model and save it to a WFC project. The preparer opens in a separate tab using your current WFC account.</Body1>
+    <Title3 as="h1" id="preparer-heading">Model preparer</Title3>
+    {user?.isAdmin !== true ? <Body1>An administrator account is required.</Body1> : <>
+      <Body1>Prepare a 3D model and save it to a project. The preparer opens in a separate tab using your current account.</Body1>
       <Body1>Manage your Autodesk connection in the preparer. Keep that page open while working.</Body1>
       <Button appearance="primary" disabled={busy || !token} onClick={() => { void launch(); }}>Open model preparer</Button>
       {busy ? <Spinner size="small" label="Opening model preparer..." /> : null}

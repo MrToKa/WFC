@@ -17,9 +17,12 @@
 .pilot-item p { margin:.6rem 0; }
 .pilot-line { display:block; }
 .pilot-cable { display:inline-block; margin-right:.8rem; }
-.pilot-scroll { max-width:100%; overflow:auto; }
-.pilot-review table { width:100%; border-collapse:collapse; }
-.pilot-review th,.pilot-review td { text-align:left; padding:.65rem .5rem; border-bottom:1px solid var(--colorNeutralStroke2); }
+.pilot-scroll { max-width:100%; max-height:60vh; overflow:auto; scroll-padding:40px 0 0 12rem; }
+.pilot-review table { width:100%; border-collapse:separate; border-spacing:0; }
+.pilot-review th,.pilot-review td { text-align:left; padding:4px 12px; height:40px; box-sizing:border-box; border-bottom:1px solid var(--colorNeutralStroke2); }
+.pilot-review th { position:sticky; top:0; z-index:2; background:var(--colorNeutralBackground2); }
+.pilot-review tr > :first-child { position:sticky; left:0; max-width:12rem; overflow-wrap:anywhere; background:var(--colorNeutralBackground1); }
+.pilot-review th:first-child { z-index:3; }
 .pilot-audit > div { display:flex; flex-wrap:wrap; gap:.5rem; }
 .pilot-audit dt { min-width:10rem; font-weight:600; }
 .pilot-audit dd { margin:0; }

@@ -18,7 +18,7 @@ export const AdminPanel = () => {
   return (
     <section className={styles.root} aria-labelledby="admin-heading">
       <div className={styles.header}>
-        <Title3 id="admin-heading">Administration</Title3>
+        <Title3 as="h1" id="admin-heading">Administration</Title3>
         <Body1>
           Manage users and projects. Administrative privileges are required to update account roles
           or maintain project data.

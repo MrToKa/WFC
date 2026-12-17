@@ -19,7 +19,7 @@ import {
   Input,
   Spinner,
   Subtitle2,
-  Textarea
+  Textarea,
 } from '@fluentui/react-components';
 import { useNavigate } from 'react-router-dom';
 
@@ -27,19 +27,16 @@ import {
   createRoxtecEntry,
   deleteRoxtecEntry,
   fetchRoxtecEntries,
-  updateRoxtecEntry
+  updateRoxtecEntry,
 } from '@/api/roxtec';
 import type { ProjectChangeLogEntry, RoxtecEntry } from '@/api/types';
 
 import type { ProjectDetailsStyles } from '../ProjectDetails.styles';
-import { TablePagination } from './TablePagination';
+import { DeliveryGrid } from './DeliveryGrid';
 
 const ROXTEC_PER_PAGE = 10;
 
-type RoxtecDraft = Omit<
-  RoxtecEntry,
-  'projectId' | 'createdAt' | 'updatedAt' | 'description'
-> & {
+type RoxtecDraft = Omit<RoxtecEntry, 'projectId' | 'createdAt' | 'updatedAt' | 'description'> & {
   description: string;
 };
 
@@ -50,10 +47,11 @@ const emptyDraft: RoxtecDraft = {
   revision: '',
   tag: '',
   type: '',
-  description: ''
+  description: '',
 };
 
 type RoxtecTabProps = {
+  accountId?: string;
   assistant?: React.ReactNode;
   canExport?: boolean;
   styles: ProjectDetailsStyles;
@@ -61,7 +59,14 @@ type RoxtecTabProps = {
   token: string | null;
 };
 
-export const RoxtecTab = ({ assistant, styles, projectId, token, canExport = false }: RoxtecTabProps) => {
+export const RoxtecTab = ({
+  accountId,
+  assistant,
+  styles,
+  projectId,
+  token,
+  canExport = false,
+}: RoxtecTabProps) => {
   const navigate = useNavigate();
   const [changeLog, setChangeLog] = useState<ProjectChangeLogEntry[]>([]);
   const [entries, setEntries] = useState<RoxtecEntry[]>([]);
@@ -71,7 +76,7 @@ export const RoxtecTab = ({ assistant, styles, projectId, token, canExport = fal
   const [dialogMode, setDialogMode] = useState<RoxtecDialogMode>('create');
   const [editingEntryId, setEditingEntryId] = useState<number | null>(null);
   const [filterText, setFilterText] = useState('');
-  const [page, setPage] = useState(1);
+
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<RoxtecEntry | null>(null);
@@ -104,7 +109,6 @@ export const RoxtecTab = ({ assistant, styles, projectId, token, canExport = fal
   }, [projectId]);
 
   useEffect(() => {
-    setPage(1);
     void loadEntries();
   }, [loadEntries]);
 
@@ -116,7 +120,7 @@ export const RoxtecTab = ({ assistant, styles, projectId, token, canExport = fal
   const openCreateDialog = useCallback(() => {
     setDraft({
       ...emptyDraft,
-      id: nextRoxtecId
+      id: nextRoxtecId,
     });
     setDialogMode('create');
     setEditingEntryId(null);
@@ -130,7 +134,7 @@ export const RoxtecTab = ({ assistant, styles, projectId, token, canExport = fal
       revision: entry.revision,
       tag: entry.tag,
       type: entry.type,
-      description: entry.description ?? ''
+      description: entry.description ?? '',
     });
     setDialogMode('edit');
     setEditingEntryId(entry.id);
@@ -149,13 +153,13 @@ export const RoxtecTab = ({ assistant, styles, projectId, token, canExport = fal
     (field: keyof RoxtecDraft, value: string) => {
       setDraft((previous) => ({
         ...previous,
-        [field]: value
+        [field]: value,
       }));
       if (error) {
         setError(null);
       }
     },
-    [error]
+    [error],
   );
 
   const handleSaveEntry = useCallback(async () => {
@@ -188,14 +192,14 @@ export const RoxtecTab = ({ assistant, styles, projectId, token, canExport = fal
           revision: nextRevision,
           tag: nextTag,
           type: nextType,
-          description: nextDescription || null
+          description: nextDescription || null,
         });
       } else {
         await createRoxtecEntry(token, projectId, {
           revision: nextRevision,
           tag: nextTag,
           type: nextType,
-          description: nextDescription || null
+          description: nextDescription || null,
         });
       }
 
@@ -213,28 +217,25 @@ export const RoxtecTab = ({ assistant, styles, projectId, token, canExport = fal
     }
   }, [dialogMode, draft, editingEntryId, loadEntries, projectId, token]);
 
-  const handleDeleteEntry = useCallback(
-    async () => {
-      if (!projectId || !token || !deleteTarget) {
-        return;
-      }
+  const handleDeleteEntry = useCallback(async () => {
+    if (!projectId || !token || !deleteTarget) {
+      return;
+    }
 
-      setIsSaving(true);
-      setDeleteError(null);
+    setIsSaving(true);
+    setDeleteError(null);
 
-      try {
-        await deleteRoxtecEntry(token, projectId, deleteTarget.id);
-        await loadEntries();
-        setDeleteTarget(null);
-      } catch (deleteError) {
-        console.error('Failed to delete Roxtec entry', deleteError);
-        setDeleteError('Failed to delete Roxtec entry.');
-      } finally {
-        setIsSaving(false);
-      }
-    },
-    [deleteTarget, loadEntries, projectId, token]
-  );
+    try {
+      await deleteRoxtecEntry(token, projectId, deleteTarget.id);
+      await loadEntries();
+      setDeleteTarget(null);
+    } catch (deleteError) {
+      console.error('Failed to delete Roxtec entry', deleteError);
+      setDeleteError('Failed to delete Roxtec entry.');
+    } finally {
+      setIsSaving(false);
+    }
+  }, [deleteTarget, loadEntries, projectId, token]);
 
   const openDeleteDialog = useCallback((entry: RoxtecEntry) => {
     setDeleteTarget(entry);
@@ -258,7 +259,7 @@ export const RoxtecTab = ({ assistant, styles, projectId, token, canExport = fal
 
       navigate(`/projects/${projectId}/roxtec/${entryId}`);
     },
-    [navigate, projectId]
+    [navigate, projectId],
   );
 
   const filteredEntries = useMemo(() => {
@@ -274,7 +275,7 @@ export const RoxtecTab = ({ assistant, styles, projectId, token, canExport = fal
         entry.revision,
         entry.tag,
         entry.type,
-        entry.description ?? ''
+        entry.description ?? '',
       ]
         .join(' ')
         .toLowerCase();
@@ -282,19 +283,6 @@ export const RoxtecTab = ({ assistant, styles, projectId, token, canExport = fal
       return searchable.includes(normalizedFilter);
     });
   }, [entries, filterText]);
-
-  const totalPages = Math.max(1, Math.ceil(filteredEntries.length / ROXTEC_PER_PAGE));
-  const currentPage = Math.min(page, totalPages);
-  const pagedEntries = useMemo(() => {
-    const startIndex = (currentPage - 1) * ROXTEC_PER_PAGE;
-    return filteredEntries.slice(startIndex, startIndex + ROXTEC_PER_PAGE);
-  }, [currentPage, filteredEntries]);
-
-  useEffect(() => {
-    if (page > totalPages) {
-      setPage(totalPages);
-    }
-  }, [page, totalPages]);
 
   return (
     <div className={styles.tabPanel} role="tabpanel" aria-label="Roxtec">
@@ -319,7 +307,6 @@ export const RoxtecTab = ({ assistant, styles, projectId, token, canExport = fal
             value={filterText}
             onChange={(_, data) => {
               setFilterText(data.value);
-              setPage(1);
             }}
             placeholder="Filter Roxtec entries"
             aria-label="Filter Roxtec entries"
@@ -347,9 +334,7 @@ export const RoxtecTab = ({ assistant, styles, projectId, token, canExport = fal
               }}
             >
               <DialogBody>
-                <DialogTitle>
-                  {dialogMode === 'create' ? 'Add Roxtec' : 'Edit Roxtec'}
-                </DialogTitle>
+                <DialogTitle>{dialogMode === 'create' ? 'Add Roxtec' : 'Edit Roxtec'}</DialogTitle>
                 <DialogContent>
                   <Field label="ID">
                     <Input value={String(draft.id)} readOnly />
@@ -417,9 +402,7 @@ export const RoxtecTab = ({ assistant, styles, projectId, token, canExport = fal
                   {deleteTarget?.tag ? ` (${deleteTarget.tag})` : ''}?
                 </Body1>
                 <Caption1>This action cannot be undone.</Caption1>
-                {deleteError ? (
-                  <Body1 className={styles.errorText}>{deleteError}</Body1>
-                ) : null}
+                {deleteError ? <Body1 className={styles.errorText}>{deleteError}</Body1> : null}
               </DialogContent>
               <DialogActions className={styles.dialogActions}>
                 <Button
@@ -443,83 +426,60 @@ export const RoxtecTab = ({ assistant, styles, projectId, token, canExport = fal
           </DialogSurface>
         </Dialog>
 
-        <div className={styles.tableContainer}>
-          <table className={styles.table}>
-            <thead>
-              <tr>
-                <th className={styles.tableHeadCell}>ID</th>
-                <th className={styles.tableHeadCell}>Rev.</th>
-                <th className={styles.tableHeadCell}>Tag</th>
-                <th className={styles.tableHeadCell}>Type</th>
-                <th className={styles.tableHeadCell}>Description</th>
-                <th className={styles.tableHeadCell}>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {isLoading ? (
-                <tr>
-                  <td className={styles.tableCell} colSpan={6}>
-                    <Spinner label="Loading Roxtec entries..." />
-                  </td>
-                </tr>
-              ) : entries.length === 0 ? (
-                <tr>
-                  <td className={styles.tableCell} colSpan={6}>
-                    <Body1>No Roxtec entries yet.</Body1>
-                  </td>
-                </tr>
-              ) : filteredEntries.length === 0 ? (
-                <tr>
-                  <td className={styles.tableCell} colSpan={6}>
-                    <Body1>No Roxtec entries match the current filter.</Body1>
-                  </td>
-                </tr>
-              ) : (
-                pagedEntries.map((entry) => (
-                  <tr key={entry.id}>
-                    <td className={styles.tableCell}>{entry.id}</td>
-                    <td className={styles.tableCell}>{entry.revision}</td>
-                    <td className={styles.tableCell}>{entry.tag}</td>
-                    <td className={styles.tableCell}>{entry.type}</td>
-                    <td className={styles.tableCell}>{entry.description || '-'}</td>
-                    <td className={styles.tableCell}>
-                      <div className={styles.actionsCell}>
-                        <Button appearance="secondary" onClick={() => handleOpenDetails(entry.id)}>
-                          Details
-                        </Button>
-                        {canManageRoxtec ? (
-                          <>
-                            <Button appearance="secondary" onClick={() => openEditDialog(entry)}>
-                              Edit
-                            </Button>
-                            <Button
-                              appearance="subtle"
-                              onClick={() => openDeleteDialog(entry)}
-                              disabled={isSaving}
-                            >
-                              Delete
-                            </Button>
-                          </>
-                        ) : null}
-                      </div>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-        {!isLoading && filteredEntries.length > ROXTEC_PER_PAGE ? (
-          <TablePagination
-            styles={styles}
-            page={currentPage}
-            totalPages={totalPages}
-            onPrevious={() => setPage(Math.max(1, currentPage - 1))}
-            onNext={() => setPage(Math.min(totalPages, currentPage + 1))}
-            onPageSelect={(nextPage) => setPage(Math.max(1, Math.min(totalPages, nextPage)))}
-            dropdownAriaLabel="Select Roxtec page"
+        {isLoading ? (
+          <Spinner label="Loading Roxtec entries..." />
+        ) : !entries.length ? (
+          <Body1>No Roxtec entries yet.</Body1>
+        ) : !filteredEntries.length ? (
+          <Body1>No Roxtec entries match the current filter.</Body1>
+        ) : (
+          <DeliveryGrid
+            accountId={accountId}
+            projectId={projectId}
+            section="roxtec"
+            label="Roxtec"
+            query={filterText}
+            size={ROXTEC_PER_PAGE}
+            canCopy={canExport}
+            rows={filteredEntries.map((entry) => ({ ...entry, id: String(entry.id), entry }))}
+            columns={[
+              { id: 'tag', label: 'Tag' },
+              { id: 'id', label: 'ID' },
+              { id: 'revision', label: 'Rev.' },
+              { id: 'type', label: 'Type' },
+              { id: 'description', label: 'Description' },
+            ]}
+            panel={({ entry }) => (
+              <>
+                <p>Updated {entry.updatedAt.slice(0, 10)}</p>
+                <Button onClick={() => handleOpenDetails(entry.id)}>
+                  View details and history
+                </Button>
+              </>
+            )}
+            actions={({ entry }) => (
+              <div className={styles.actionsCell}>
+                <Button appearance="secondary" onClick={() => handleOpenDetails(entry.id)}>
+                  Details
+                </Button>
+                {canManageRoxtec ? (
+                  <>
+                    <Button appearance="secondary" onClick={() => openEditDialog(entry)}>
+                      Edit
+                    </Button>
+                    <Button
+                      appearance="subtle"
+                      onClick={() => openDeleteDialog(entry)}
+                      disabled={isSaving}
+                    >
+                      Delete
+                    </Button>
+                  </>
+                ) : null}
+              </div>
+            )}
           />
-        ) : null}
+        )}
       </div>
       {assistant}
       <Accordion collapsible defaultOpenItems={[]} key={projectId}>

@@ -28,10 +28,11 @@ describe('AppShell', () => {
   it('renders the header and navigation links', () => {
     renderApp();
 
-    expect(screen.getByRole('heading', { level: 1, name: /acs app/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: '2JCP engineering and installations management app' })).toBeInTheDocument();
 
     const primaryNav = screen.getByRole('navigation', { name: /primary/i });
     expect(primaryNav).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /admin|model preparer/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /projects/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /materials/i })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: /log in/i })).toBeInTheDocument();

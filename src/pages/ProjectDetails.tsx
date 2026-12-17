@@ -1032,6 +1032,11 @@ const ScopedProjectDetails = () => {
 
       {canReadFiles && selectedTab === 'files' ? (
         <ProjectFilesTab
+          accountId={user?.id}
+          projectId={project.id}
+          token={token}
+          templates={effectiveTrayTemplates}
+          canCopy={canExport}
           styles={styles}
           files={projectFiles}
           isLoading={projectFilesLoading}
@@ -1128,6 +1133,8 @@ const ScopedProjectDetails = () => {
 
       {canViewAll && selectedTab === 'cable-report' ? (
         <CableReportTab
+          accountId={user?.id}
+          projectId={project.id}
           styles={styles}
           canManageCables={canExport}
           isRefreshing={cablesRefreshing}
@@ -1161,7 +1168,7 @@ const ScopedProjectDetails = () => {
       ) : null}
 
       {selectedTab === 'roxtec' ? (
-        <RoxtecTab assistant={assistant}
+        <RoxtecTab accountId={user?.id} assistant={assistant}
           styles={styles}
           projectId={project.id}
           token={canEdit ? token : null}

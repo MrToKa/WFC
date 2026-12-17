@@ -8,6 +8,7 @@ export type ProjectFile = {
   sizeBytes: number;
   uploadedAt: string;
   uploadedBy: FileUploader | null;
+  drawingTray?: { id: string; name: string };
   canDelete: boolean;
 };
 

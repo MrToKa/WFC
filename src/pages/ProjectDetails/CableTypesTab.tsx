@@ -61,6 +61,7 @@ type CableTypesTabProps<T extends CableTypesTabItem> = {
   isLoading: boolean;
   items: T[];
   pendingId: string | null;
+  renderPreview?: (cableType: T) => ReactNode;
   onDetails?: (cableType: T) => void;
   onEdit: (cableType: T) => void;
   onDelete: (cableType: T) => void;
@@ -108,6 +109,7 @@ export const CableTypesTab = <T extends CableTypesTabItem>({
   isLoading,
   items,
   pendingId,
+  renderPreview,
   onDetails,
   onEdit,
   onDelete,
@@ -248,7 +250,7 @@ export const CableTypesTab = <T extends CableTypesTabItem>({
         </div>
       ) : (
         <>
-          <div className={styles.tableContainer}>
+          <div className={mergeClasses(styles.tableContainer, renderPreview && 'catalog-table')}>
             <table className={styles.table}>
               <thead>
                 <tr>
@@ -299,6 +301,7 @@ export const CableTypesTab = <T extends CableTypesTabItem>({
                       {showActions ? (
                         <td className={styles.tableCell}>
                           <div className={styles.actionsCell}>
+                            {renderPreview?.(cableType)}
                             {onDetails ? (
                               <Button size="small" onClick={() => onDetails(cableType)}>
                                 Details

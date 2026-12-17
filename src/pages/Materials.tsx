@@ -1,3 +1,4 @@
+import { CatalogDensity, MaterialPreview } from './Materials/CatalogPanel';
 import { AssistantPanel } from './AssistantPanel';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -90,6 +91,7 @@ export const Materials = () => {
   const isAdmin = Boolean(user?.isAdmin);
   const componentsEnabled = import.meta.env.VITE_CAD_DESIGN_ENABLED !== 'false';
   const [stepMaterial, setStepMaterial] = useState<StepMaterial | null>(null);
+  const [density, setDensity] = useState(40);
   const [stepBusy, setStepBusy] = useState(false);
   const requestedTab = parseMaterialsTab(searchParams.get('tab'));
   const selectedTab =
@@ -408,7 +410,12 @@ export const Materials = () => {
   return (
     <section className={styles.root} aria-labelledby="materials-heading">
       <div className={styles.header}>
-        <Title3 id="materials-heading">Materials</Title3>
+        <div className="catalog-heading">
+          <Title3 id="materials-heading">Materials</Title3>
+          {selectedTab !== 'loadCurves' && selectedTab !== 'components' && (
+            <CatalogDensity value={density} onChange={setDensity} />
+          )}
+        </div>
         <Body1>
           Reference cable types, trays, instruments, installation materials, supports, and load
           curves that can be reused across projects.
@@ -416,23 +423,38 @@ export const Materials = () => {
       </div>
 
       <TabList
-        className={styles.tabs}
+        className={styles.tabs + ' catalog-groups'}
         selectedValue={selectedTab}
         onTabSelect={handleTabSelect}
         aria-label="Materials categories"
       >
-        <Tab value="cableTypes">Cable types</Tab>
-        <Tab value="cableInstallationMaterials">Cable installation materials</Tab>
-        <Tab value="trays">Trays</Tab>
-        <Tab value="trayInstallationMaterials">Trays installation materials</Tab>
-        <Tab value="instruments">Instruments</Tab>
-        <Tab value="instrumentInstallationMaterials">Instruments installation materials</Tab>
-        <Tab value="supports">Supports</Tab>
-        <Tab value="loadCurves">Load curves</Tab>
+        <div role="group" aria-label="Cables">
+          <span aria-hidden="true">Cables</span>
+          <div className="catalog-heading">
+            <Tab value="cableTypes">Cable types</Tab>
+            <Tab value="cableInstallationMaterials">Cable installation materials</Tab>
+          </div>
+        </div>
+        <div role="group" aria-label="Containment">
+          <span aria-hidden="true">Containment</span>
+          <div className="catalog-heading">
+            <Tab value="trays">Trays</Tab>
+            <Tab value="trayInstallationMaterials">Trays installation materials</Tab>
+            <Tab value="supports">Supports</Tab>
+            <Tab value="loadCurves">Load curves</Tab>
+          </div>
+        </div>
+        <div role="group" aria-label="Instrumentation">
+          <span aria-hidden="true">Instrumentation</span>
+          <div className="catalog-heading">
+            <Tab value="instruments">Instruments</Tab>
+            <Tab value="instrumentInstallationMaterials">Instruments installation materials</Tab>
+          </div>
+        </div>
         {componentsEnabled ? <Tab value="components">Components</Tab> : null}
       </TabList>
 
-      <div className={styles.tabPanel} role="tabpanel" aria-label={selectedTabLabel}>
+      <div className={styles.tabPanel} style={{ '--catalog-height': density + 'px' } as React.CSSProperties} role="tabpanel" aria-label={selectedTabLabel}>
         {selectedTab === 'components' ? (
             <MaterialComponentsSection token={token} isAdmin={isAdmin} catalogRevision={componentCatalogRevision} />
         ) : selectedCatalog && catalogHook ? (
@@ -752,6 +774,19 @@ export const Materials = () => {
             isLoading={cableTypesHook.cableTypesLoading}
             items={cableTypesHook.pagedCableTypes}
             pendingId={cableTypesHook.pendingCableTypeId}
+            renderPreview={(cableType) => (
+              <MaterialPreview
+                title={cableType.name}
+                fields={{
+                  Purpose: cableType.purpose,
+                  'Diameter [mm]': cableType.diameterMm,
+                  'Weight [kg/m]': cableType.weightKgPerM,
+                  Packaging: cableType.packaging,
+                  Price: cableType.unitPrice,
+                }}
+                details={() => openMaterialDetails(MATERIAL_DETAILS_CAPABILITIES['cable-type'].route(cableType.id))}
+              />
+            )}
             onDetails={(cableType) =>
               openMaterialDetails(MATERIAL_DETAILS_CAPABILITIES['cable-type'].route(cableType.id))
             }

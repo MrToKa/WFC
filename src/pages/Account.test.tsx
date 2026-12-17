@@ -39,5 +39,10 @@ describe('Account validation', () => {
     expect(mocks.updateProfile).not.toHaveBeenCalled();
     expect(email).toHaveAccessibleDescription('Email is required.');
     expect(email).toHaveAttribute('aria-invalid', 'true');
+    expect(email).toHaveFocus();
+    fireEvent.click(screen.getByRole('button', { name: 'Reset changes' }));
+    expect(email).toHaveValue(mocks.user.email);
+    expect(screen.getByRole('textbox', { name: 'First name' })).toHaveValue(mocks.user.firstName);
+    expect(mocks.updateProfile).not.toHaveBeenCalled();
   });
 });

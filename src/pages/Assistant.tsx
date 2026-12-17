@@ -70,25 +70,25 @@ export function AssistantProjects() {
 }
 type Props = { projectId: string; token: string; admin: boolean; writable: boolean };
 const jobLabels: Record<string, string> = {
-  queued: 'Изчаква в опашката',
-  running: 'Анализират се документи',
-  review: 'Анализът приключи',
-  failed: 'Задачата прекъсна с грешка',
+  queued: 'Queued',
+  running: 'Analyzing documents',
+  review: 'Analysis complete',
+  failed: 'Job failed',
 };
-const applyStage = 'Присвояват се потвърдените локации';
+const applyStage = 'Assigning confirmed locations';
 const workflowActive = (job: AssistantJob) => job.status === 'review' &&
   (job.workflow_state === 'pending' || job.workflow_state === 'running');
 const isActiveJob = (job: AssistantJob) => job.status === 'queued' || job.status === 'running' || workflowActive(job);
 const jobStage = (job: AssistantJob) =>
-  workflowActive(job) ? 'Проверяват се 3D кандидатите и се присвояват локациите'
-    : job.workflow_state === 'failed' ? 'Автоматичното присвояване прекъсна'
-    : job.workflow_state === 'complete' ? 'Автоматичното присвояване приключи'
+  workflowActive(job) ? 'Checking 3D candidates and assigning locations'
+    : job.workflow_state === 'failed' ? 'Automatic assignment stopped'
+    : job.workflow_state === 'complete' ? 'Automatic assignment complete'
     : job.follow_up_mode === 'results' && job.status === 'running'
-    ? 'Подготвя се отговор по запазените резултати'
+    ? 'Preparing an answer from saved results'
     : job.follow_up_mode === 'results' && job.status === 'review'
-      ? 'Отговорът е готов'
+      ? 'Answer ready'
       : job.status === 'running' && job.progress >= job.total
-    ? 'Съпоставят се локации с 3D модела'
+    ? 'Matching locations to the 3D model'
     : jobLabels[job.status] ?? job.status;
 
 type ApplyingLocations = { jobId: string; tag: string; saved: number; total: number };
@@ -100,21 +100,21 @@ function JobReport({ job }: { job: AssistantJob }) {
   return (
     <>
       {job.follow_up_mode === 'results'
-        ? <p>Използвани са запазените резултати.</p>
-        : <p>{job.progress} от {job.total} документа са обработени.</p>}
-      {summary && <p>Проверени {summary.checked} · Новоприсвоени {summary.assigned - summary.replaced} · Заменени {summary.replaced} · Запазени {summary.preserved} · За преглед {summary.review} · Грешки {summary.failed}</p>}
+        ? <p>Used saved results.</p>
+        : <p>{job.progress} of {job.total} {job.total === 1 ? 'document' : 'documents'} processed</p>}
+      {summary && <p>Checked {summary.checked} · Newly assigned {summary.assigned - summary.replaced} · Replaced {summary.replaced} · Kept {summary.preserved} · Needs review {summary.review} · Errors {summary.failed}</p>}
       {!job.automatic_assignment && job.status === 'review' && job.follow_up_mode !== 'results' && (
         <>
-          <p>{job.proposals.length === 0 ? 'Няма предложения за локации.' : (
-            `${job.proposals.length} предложения за локации · ${applicable} за потвърждение · ${job.proposals.filter(p => !p.ref && !job.applied[p.id]).length} за ръчна проверка · ${applied} приложени`
+          <p>{job.proposals.length === 0 ? 'No location suggestions.' : (
+            `${job.proposals.length} ${job.proposals.length === 1 ? 'location suggestion' : 'location suggestions'} · ${applicable} awaiting confirmation · ${job.proposals.filter(p => !p.ref && !job.applied[p.id]).length} for manual review · ${applied} applied`
           )}</p>
-          {applicable > 0 && <p>Избери и потвърди предложенията, които искаш да запишеш в WFC.</p>}
+          {applicable > 0 && <p>Select and confirm the suggestions you want to save in this project.</p>}
         </>
       )}
       {(job.status === 'failed' || job.workflow_state === 'failed') && (
-        <p>{job.current_file && `${job.current_file} · `}{job.error || 'Причината за грешката е недостъпна.'}</p>
+        <p>{job.current_file && `${job.current_file} · `}{job.error || 'Error details are unavailable.'}</p>
       )}
-      <p>{job.tokens.toLocaleString('bg-BG')} токена · приблизително ${job.estimated_usd.toFixed(3)} USD</p>
+      <p>{job.tokens.toLocaleString('en-GB')} tokens · estimated cost ${job.estimated_usd.toFixed(3)} USD</p>
     </>
   );
 }
@@ -125,7 +125,7 @@ function JobAnswers({ job }: { job: AssistantJob }) {
   }
   return job.answers?.map((answer, index) => (
     <div key={index}>
-      <strong>{answer.file} · стр. {answer.page}</strong>
+      <strong>{answer.file} · p. {answer.page}</strong>
       <p style={{ whiteSpace: 'pre-wrap' }}>{answer.text}</p>
     </div>
   ));
@@ -141,24 +141,24 @@ function JobStatus({ job, applying, onFollowUp }: {
   return (
     <section style={{ border: '1px solid GrayText', borderRadius: 8, padding: 16 }}>
       <Subtitle2>{applying ? applyStage : jobStage(job)}</Subtitle2>
-      <p>{new Date(job.created_at).toLocaleString('bg-BG')}</p>
+      <p>{new Date(job.created_at).toLocaleString('en-GB')}</p>
       {applying ? (
         <>
-          <Spinner size="small" label={`Записва се локация за ${applying.tag}`} />
-          <ProgressBar aria-label="Присвоени локации" value={applying.saved} max={applying.total} />
-          <p>{applying.saved} от {applying.total} избрани локации са записани.</p>
+          <Spinner size="small" label={`Saving location for ${applying.tag}`} />
+          <ProgressBar aria-label="Assigned locations" value={applying.saved} max={applying.total} />
+          <p>{applying.saved} of {applying.total} selected locations saved</p>
         </>
       ) : isActiveJob(job) ? (
         <>
           <Spinner size="small" label={running && !matching ? job.current_file ?? undefined : undefined} />
           {running && job.total > 0 && (
             <ProgressBar
-              aria-label="Обработени документи"
+              aria-label="Processed documents"
               value={matching ? undefined : job.progress}
               max={job.total}
             />
           )}
-          {job.follow_up_mode !== 'results' && <p>{job.progress} от {job.total} документа са обработени.</p>}
+          {job.follow_up_mode !== 'results' && <p>{job.progress} of {job.total} {job.total === 1 ? 'document' : 'documents'} processed</p>}
         </>
       ) : <>
         {job.follow_up_mode === 'results' && <JobAnswers job={job} />}
@@ -170,8 +170,8 @@ function JobStatus({ job, applying, onFollowUp }: {
           entry.open = true;
           entry.querySelector('summary')?.focus();
         }
-      }}>Подробности за задачата</Button>
-      {onFollowUp && <Button onClick={onFollowUp}>Продължи разговора</Button>}
+      }}>Job details</Button>
+      {onFollowUp && <Button onClick={onFollowUp}>Continue conversation</Button>}
     </section>
   );
 }
@@ -276,17 +276,17 @@ export function AssistantWorkspace({ projectId, token, admin, writable }: Props)
   const fullWorkflow = writable && admin && !previousJob && autoAssign;
   const taskModelId = fromResults ? previousJob?.model_id : state?.modelVersionId;
   const startBlockers = [
-    ...(busy ? ['Изчакай текущата операция в този прозорец.'] : []),
-    ...(!state ? ['Настройките на задачата още не са заредени.'] : []),
-    ...(state && !fromResults && !state.modelVersionId ? ['Избери активен 3D модел за проекта.'] : []),
-    ...(state && !fromResults && rules !== state.rules ? ['Запази постоянните указания за проекта.'] : []),
-    ...(pickedCount === 0 && !previousJob ? ['Прикачи поне един документ за първия анализ.'] : []),
-    ...(previousJob && !instructions.trim() ? ['Напиши какво да се провери или поправи в предишния анализ.'] : []),
+    ...(busy ? ['Wait for the current operation to finish.'] : []),
+    ...(!state ? ['Job settings have not loaded yet.'] : []),
+    ...(state && !fromResults && !state.modelVersionId ? ['Select an active 3D model for this project.'] : []),
+    ...(state && !fromResults && rules !== state.rules ? ['Save the project instructions.'] : []),
+    ...(pickedCount === 0 && !previousJob ? ['Attach at least one document for the first analysis.'] : []),
+    ...(previousJob && !instructions.trim() ? ['Describe what to check or correct in the previous analysis.'] : []),
     ...(conversationTipId && (!conversationTip || isActiveJob(conversationTip))
-      ? ['Изчакай отговора на последното съобщение в този разговор.']
+      ? ['Wait for a reply to your last message.']
       : []),
     ...(pickedCount > assistantMaxJobFiles
-      ? [`Избери до ${assistantMaxJobFiles} документа за една задача.`]
+      ? [`Select up to ${assistantMaxJobFiles} documents per job.`]
       : []),
   ];
   const active = activeJobs.length > 0;
@@ -422,10 +422,10 @@ export function AssistantWorkspace({ projectId, token, admin, writable }: Props)
     setTimeout(() => URL.revokeObjectURL(url), 60000);
   }
   return (
-    <section style={{ display: 'grid', gap: 16, maxWidth: 1120, paddingBlock: 16 }}>
+    <section style={{ display: 'grid', gap: 16, maxWidth: 1120, paddingBlock: 16, gridTemplateColumns: 'minmax(0, 1fr)', overflowWrap: 'anywhere', fontVariantNumeric: 'tabular-nums' }}>
       <details>
-        <summary>Постоянни указания за проекта</summary>
-      <Field label="Постоянни указания за проекта">
+        <summary>Project instructions</summary>
+      <Field label="Project instructions">
         <Textarea
           readOnly={!writable}
           rows={4}
@@ -449,22 +449,22 @@ export function AssistantWorkspace({ projectId, token, admin, writable }: Props)
             })
           }
         >
-          Запази указанията
+          Save instructions
         </Button>
       </div>
       </details>
       {error && <p role="alert">{error}</p>}
       {writable && (
         <>
-          <span>Активен 3D модел · {state?.modelVersionId ?? 'Няма избрана версия'}</span>
-          <div><Button disabled={busy} onClick={startNewChat}>Нов чат</Button></div>
+          <span>Active 3D model · {state?.modelVersionId ?? 'No version selected'}</span>
+          <div><Button disabled={busy} onClick={startNewChat}>New chat</Button></div>
           {thread.length > 0 && (
-            <section aria-label="Разговор с Assistant" style={{ display: 'grid', gap: 12 }}>
-              <Subtitle2>Разговор с Assistant</Subtitle2>
+            <section aria-label="Conversation with Assistant" style={{ display: 'grid', gap: 12 }}>
+              <Subtitle2>Conversation with Assistant</Subtitle2>
               {thread.map((job) => (
                 <article key={job.id} style={{ borderInlineStart: '2px solid GrayText', paddingInline: 12 }}>
-                  <strong>Ти</strong>
-                  <p style={{ whiteSpace: 'pre-wrap' }}>{job.instructions || 'Анализирай избраните документи.'}</p>
+                  <strong>You</strong>
+                  <p style={{ whiteSpace: 'pre-wrap' }}>{job.instructions || 'Analyze the selected documents.'}</p>
                   <strong>Assistant</strong>
                   <p>{jobStage(job)}</p>
                   <JobAnswers job={job} />
@@ -473,25 +473,25 @@ export function AssistantWorkspace({ projectId, token, admin, writable }: Props)
               ))}
             </section>
           )}
-          <Field label="Допълнителни указания за тази задача">
+          <Field label="Additional instructions for this job">
             <Textarea
               disabled={busy}
               textarea={{ ref: composerRef }}
-              placeholder={previousJob ? 'Напиши следващата команда или въпрос…' : 'Напиши указания за новата задача…'}
+              placeholder={previousJob ? 'Enter your next instruction or question…' : 'Enter instructions for the new job…'}
               rows={4}
               value={instructions}
               maxLength={12000}
               onChange={(_, d) => setInstructions(d.value)}
             />
           </Field>
-          <Field label="Файлове за текущата задача" hint={`До ${assistantMaxJobFiles} файла, до 50 MB на файл.`}>
+          <Field label="Files for this job" hint={`Up to ${assistantMaxJobFiles} files, 50 MB each.`}>
             <input type="file" aria-label="Upload files" multiple accept=".pdf,.png,.jpg,.jpeg,.csv" disabled={busy}
               onChange={e => {
                 const batch = Array.from(e.target.files ?? []);
                 e.target.value = '';
                 const invalid = batch.find(f => f.size > PROJECT_FILE_MAX_BYTES || !/\.(pdf|png|jpe?g|csv)$/i.test(f.name));
                 if (invalid || batch.length + attachments.length > assistantMaxJobFiles) {
-                  setError(invalid ? `Неподдържан формат или файл над 50 MB: ${invalid.name}` : `Избери до ${assistantMaxJobFiles} файла.`);
+                  setError(invalid ? `Unsupported format or file larger than 50 MB: ${invalid.name}` : `Select up to ${assistantMaxJobFiles} files`);
                   return;
                 }
                 setError('');
@@ -499,19 +499,19 @@ export function AssistantWorkspace({ projectId, token, admin, writable }: Props)
               }} />
           </Field>
           {attachments.map(({ id, file }) => <div key={id}>{file.name}{' '}
-            <Button size="small" disabled={busy} aria-label={`Премахни ${file.name}`}
-              onClick={() => setAttachments(current => current.filter(item => item.id !== id))}>Премахни</Button>
+            <Button size="small" disabled={busy} aria-label={`Remove ${file.name}`}
+              onClick={() => setAttachments(current => current.filter(item => item.id !== id))}>Remove</Button>
           </div>)}
           {completedJobs.length > 0 && (
-            <Field label="Предишен анализ" hint="Избери анализ, за да продължиш по запазените му резултати.">
+            <Field label="Previous analysis" hint="Select an analysis to continue using its saved results.">
               <Select disabled={busy} value={previousJob?.id ?? ''} onChange={(e) => {
                 const job = completedJobs.find((item) => item.id === e.target.value);
                 if (job) followUp(job);
               }}>
-                <option value="" disabled>Избери анализ за продължение</option>
+                <option value="" disabled>Select an analysis to continue</option>
                 {completedJobs.map((job) => (
                   <option key={job.id} value={job.id}>
-                    {new Date(job.created_at).toLocaleString('bg-BG')} · {job.follow_up_mode === 'results' ? 'Отговор по резултатите' : `${job.total} документа`}
+                    {new Date(job.created_at).toLocaleString('en-GB')} · {job.follow_up_mode === 'results' ? 'Answer from saved results' : `${job.total} ${job.total === 1 ? 'document' : 'documents'}`}
                     {job.instructions && ' · ' + job.instructions.slice(0, 80)}
                   </option>
                 ))}
@@ -519,15 +519,15 @@ export function AssistantWorkspace({ projectId, token, admin, writable }: Props)
             </Field>
           )}
           {previousJob && pickedCount === 0 && (
-            <Checkbox label="Провери документите отново" checked={recheckDocuments}
+            <Checkbox label="Analyze documents again" checked={recheckDocuments}
               onChange={(_, data) => { setRecheckDocuments(data.checked === true); setAutoAssign(false); setReplaceConflicting(false); }} />
           )}
           {admin && !previousJob && <>
-            <Checkbox label="Анализирай документите, изпрати 3D кандидатите към OpenAI за избор и присвои проверените локации"
+            <Checkbox label="Analyze the documents, send 3D candidates to OpenAI for selection and assign verified locations."
               checked={autoAssign} disabled={busy} onChange={(_,data) => {
                 setAutoAssign(data.checked === true); setReplaceConflicting(false);
               }} />
-            {fullWorkflow && <Checkbox label="Замени и съществуващите връзки, когато проверката докаже друг 3D обект"
+            {fullWorkflow && <Checkbox label="Replace existing links when verification identifies a different 3D object."
               checked={replaceConflicting} disabled={busy} onChange={(_,data) => setReplaceConflicting(data.checked === true)} />}
           </>}
           <div>
@@ -537,11 +537,11 @@ export function AssistantWorkspace({ projectId, token, admin, writable }: Props)
               aria-describedby="assistant-start-status"
               onClick={() => action(run)}
             >
-              {fullWorkflow ? 'Стартирай анализа и присвояването' : fromResults ? 'Изпрати съобщение' : previousJob ? (pickedCount > 0 ? 'Изпрати с документи' : 'Стартирай повторен анализ') : 'Стартирай задача'}
+              {fullWorkflow ? 'Start analysis and assignment' : fromResults ? 'Send message' : previousJob ? (pickedCount > 0 ? 'Send with documents' : 'Run analysis again') : 'Start job'}
             </Button>
             <div id="assistant-start-status" role="status">
-              <p>{fromResults ? 'Режим: запазени резултати' : previousJob && pickedCount === 0 ? 'Режим: повторен анализ на документите' : `Избрани документи: ${pickedCount}`}</p>
-              {previousJob && pickedCount > 0 && <p>Ще анализира само избраните файлове в този разговор.</p>}
+              <p>{fromResults ? 'Saved results mode' : previousJob && pickedCount === 0 ? 'Document reanalysis mode' : `Selected documents: ${pickedCount}`}</p>
+              {previousJob && pickedCount > 0 && <p>Only the files selected in this conversation will be analyzed.</p>}
               {startBlockers.map((reason) => <p key={reason}>{reason}</p>)}
             </div>
           </div>
@@ -549,10 +549,10 @@ export function AssistantWorkspace({ projectId, token, admin, writable }: Props)
       )}
       {busy && !applying && <Spinner size="tiny" />}
       {(active || awaitingJob) && pollError && (
-        <p role="alert">Показаният напредък е от последното обновяване. Връзката се проверява отново.</p>
+        <p role="alert">Showing the last known progress. Reconnecting…</p>
       )}
       <div aria-live="polite" style={{ display: 'grid', gap: 12 }}>
-        {awaitingJob && <Spinner size="small" label="Задачата е изпратена. Зарежда се статусът." />}
+        {awaitingJob && <Spinner size="small" label="Job submitted. Loading status…" />}
         {visibleJobs.map((job) => (
           <JobStatus key={job.id} job={job}
             applying={applying?.jobId === job.id ? applying : undefined}
@@ -560,19 +560,19 @@ export function AssistantWorkspace({ projectId, token, admin, writable }: Props)
           />
         ))}
       </div>
-      <Subtitle2>История на задачите</Subtitle2>
+      <Subtitle2>Job history</Subtitle2>
       {state?.jobs.map((j) => (
         <details key={j.id} id={'assistant-job-' + j.id}>
           <summary>
-            {j.previous_job_id && 'Последваща задача · '}
-            {new Date(j.created_at).toLocaleString('bg-BG')} · {applying?.jobId === j.id ? applyStage : jobStage(j)}
-            {j.follow_up_mode !== 'results' && ` · ${j.progress}/${j.total} документа`}
-            {' · '}{j.tokens} токена · ${j.estimated_usd.toFixed(3)} USD
+            {j.previous_job_id && 'Follow-up job · '}
+            {new Date(j.created_at).toLocaleString('en-GB')} · {applying?.jobId === j.id ? applyStage : jobStage(j)}
+            {j.follow_up_mode !== 'results' && ` · ${j.progress}/${j.total} ${j.total === 1 ? 'document' : 'documents'}`}
+            {' · '}{j.tokens} tokens · ${j.estimated_usd.toFixed(3)} USD
           </summary>
           {!isActiveJob(j) && <JobReport job={j} />}
           <JobAnswers job={j} />
           {writable && j.status === 'review' && !workflowActive(j) && (
-            <Button disabled={busy} onClick={() => followUp(j)}>Продължи разговора</Button>
+            <Button disabled={busy} onClick={() => followUp(j)}>Continue conversation</Button>
           )}
           {writable && (j.status === 'failed' || j.workflow_state === 'failed') && (!j.automatic_assignment || admin) && j.author === user?.id && (
             <Button
@@ -584,11 +584,11 @@ export function AssistantWorkspace({ projectId, token, admin, writable }: Props)
                 })
               }
             >
-              Възобнови задачата
+              Resume job
             </Button>
           )}
           <details>
-            <summary>Указания при стартиране</summary>
+            <summary>Initial instructions</summary>
             <pre style={{ whiteSpace: 'pre-wrap' }}>
               {j.rules}
               {'\n'}
@@ -609,14 +609,14 @@ export function AssistantWorkspace({ projectId, token, admin, writable }: Props)
               />
               <span>{j.applied[p.id] ? 'Applied' : p.reason}</span>
               <p>
-                {p.evidence} · {p.file}, стр. {p.page}
+                {p.evidence} · {p.file}, p. {p.page}
               </p>
               {p.candidates.length > 0 && <p>{p.candidates.join(', ')}</p>}
               <Button disabled={busy} onClick={() => action(() => source(j, p))}>
-                Отвори източника
+                Open source
               </Button>
               {p.ref && (
-                <Button onClick={() => setPreview({ model: j.model_id, p })}>Покажи в 3D</Button>
+                <Button onClick={() => setPreview({ model: j.model_id, p })}>Show in 3D</Button>
               )}
               {j.applied[p.id] && user && (
                 <Button
@@ -640,7 +640,7 @@ export function AssistantWorkspace({ projectId, token, admin, writable }: Props)
                     })
                   }
                 >
-                  Маршрутизация
+                  Routing
                 </Button>
               )}
             </div>
@@ -650,7 +650,7 @@ export function AssistantWorkspace({ projectId, token, admin, writable }: Props)
               disabled={busy}
               onClick={() => action(() => applyLocations(j))}
             >
-              Приложи избраните локации
+              Apply selected locations
             </Button>
           )}
         </details>
@@ -658,7 +658,7 @@ export function AssistantWorkspace({ projectId, token, admin, writable }: Props)
       {progress && <p role="status">{progress}</p>}
       {preview && (
         <>
-          <Button onClick={() => setPreview(null)}>Затвори 3D прегледа</Button>
+          <Button onClick={() => setPreview(null)}>Close 3D preview</Button>
           <Preview
             key={preview.p.id}
             projectId={projectId}

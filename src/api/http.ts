@@ -213,9 +213,11 @@ export async function downloadFile(
   path: string,
   token: string,
   fallback: string,
+  signal?: AbortSignal,
 ): Promise<{ blob: Blob; contentType: string }> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method: 'GET',
+    signal,
     headers: { Authorization: `Bearer ${token}` },
   });
   if (!response.ok) {

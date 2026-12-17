@@ -6,42 +6,12 @@ import {
   Field,
   Input,
   Title3,
-  makeStyles,
-  shorthands,
-  tokens,
 } from '@fluentui/react-components';
 import { useNavigate } from 'react-router-dom';
 import { ApiError } from '@/api/client';
 import { useAuth } from '@/context/AuthContext';
+import { useSystemForm, useSystemStyles } from './systemForm';
 import { parseFormErrors } from './formErrors';
-
-const useStyles = makeStyles({
-  root: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '1rem',
-    alignItems: 'stretch',
-    textAlign: 'center',
-    maxWidth: '28rem',
-    marginLeft: 'auto',
-    marginRight: 'auto',
-    ...shorthands.padding('0', '0', '2rem'),
-  },
-  form: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '1rem',
-  },
-  actions: {
-    display: 'flex',
-    gap: '0.75rem',
-    flexWrap: 'wrap',
-    justifyContent: 'center',
-  },
-  error: {
-    color: tokens.colorStatusDangerForeground1,
-  },
-});
 
 type FormState = {
   email: string;
@@ -60,12 +30,13 @@ const initialFormState: FormState = {
 };
 
 export const Register = () => {
-  const styles = useStyles();
+  const styles = useSystemStyles();
   const navigate = useNavigate();
   const { signUp } = useAuth();
 
   const [values, setValues] = useState<FormState>(initialFormState);
   const [errors, setErrors] = useState<FormErrors>({});
+  const formRef = useSystemForm(errors);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const handleChange = (field: keyof FormState) => (event: ChangeEvent<HTMLInputElement>) => {
@@ -75,6 +46,11 @@ export const Register = () => {
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (isSubmitting) return;
+    if (!values.email.trim() || !values.password) {
+      setErrors({ email: values.email.trim() ? undefined : 'Email is required.', password: values.password ? undefined : 'Password is required.' });
+      return;
+    }
     setIsSubmitting(true);
     setErrors({});
 
@@ -99,9 +75,9 @@ export const Register = () => {
 
   return (
     <section className={styles.root} aria-labelledby="register-heading">
-      <Title3 id="register-heading">Create your account</Title3>
+      <Title3 as="h1" id="register-heading">Create your account</Title3>
       <Body1>Create an account, then contact an administrator to receive access to projects.</Body1>
-      <form className={styles.form} onSubmit={handleSubmit} noValidate>
+      <form ref={formRef} className={styles.form} onSubmit={handleSubmit} noValidate>
         <Field
           label="Email"
           required
@@ -161,7 +137,7 @@ export const Register = () => {
           <Button appearance="primary" type="submit" disabled={isSubmitting}>
             {isSubmitting ? 'Creating account...' : 'Sign up'}
           </Button>
-          <Button appearance="secondary" onClick={() => navigate('/login')}>
+          <Button type="button" appearance="secondary" onClick={() => navigate('/login')}>
             Already have an account?
           </Button>
         </div>

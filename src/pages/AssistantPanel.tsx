@@ -52,7 +52,7 @@ export function AssistantPanel({
           <AccordionHeader button={{ "aria-controls": "project-assistant-chat" }}>Assistant</AccordionHeader>
           <div id="project-assistant-chat" hidden={chat !== 'open'}>
             {chat !== 'initial' && (
-              <Suspense fallback={<Spinner size="small" label="Зареждане на разговора" />}>
+              <Suspense fallback={<Spinner size="small" label="Loading conversation" />}>
                 {projectId ? (
                   <Workspace
                     key={JSON.stringify([projectId, user.id, token])}

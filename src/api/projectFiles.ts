@@ -43,11 +43,13 @@ export async function downloadProjectFile(
   token: string,
   projectId: string,
   fileId: string,
+  signal?: AbortSignal,
 ): Promise<{ blob: Blob; contentType: string }> {
   return downloadFile(
     `/api/projects/${projectId}/files/${fileId}/download`,
     token,
     'Failed to download project file',
+    signal,
   );
 }
 

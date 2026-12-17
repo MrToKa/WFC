@@ -83,10 +83,12 @@ describe('floating cable window ownership', () => {
     style.sheet!.insertRule('.fui-test-theme { --colorNeutralForeground1: rgb(1, 2, 3); }', 0);
     document.body.className = 'app-theme'; document.documentElement.dir = 'rtl';
     const view = renderHook(() => useFloatingCablePanel({ open: true, title: 'Cable', scopeKey: 'scope' }));
-    const panel = attachPanel(view), provider = document.createElement('div'); provider.className = 'fui-test-theme';
+    const panel = attachPanel(view), provider = document.createElement('div'); provider.className = 'fui-test-theme fui-FluentProvider';
+    provider.style.backgroundColor = 'rgb(17, 22, 30)';
     panel.replaceWith(provider); provider.appendChild(panel);
     act(() => view.result.current.openInWindow());
     expect(popup.document.body.className).toBe('app-theme'); expect(popup.document.documentElement.dir).toBe('rtl');
+    expect(popup.document.body.style.backgroundColor).toBe('rgb(17, 22, 30)');
     expect(popup.document.querySelector('.fui-test-theme')).not.toBeNull();
     expect(popup.document.head.textContent).toContain('--colorNeutralForeground1');
     expect(popup.document.querySelector('script')).toBeNull(); expect(popup.document.querySelector('iframe')).toBeNull();

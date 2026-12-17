@@ -17,7 +17,7 @@ export const RequireAuth = ({ children }: { children: ReactElement }): ReactElem
   }
 
   if (!user) {
-    return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+    return <Navigate to="/login" replace state={{ from: location.pathname + location.search + location.hash }} />;
   }
 
   return children;
@@ -36,11 +36,11 @@ export const RequireAdmin = ({ children }: { children: ReactElement }): ReactEle
   }
 
   if (!user) {
-    return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+    return <Navigate to="/login" replace state={{ from: location.pathname + location.search + location.hash }} />;
   }
 
   if (!user.isAdmin) {
-    return <Navigate to="/account" replace state={{ from: location.pathname }} />;
+    return <Navigate to="/account" replace state={{ denied: true }} />;
   }
 
   return children;
@@ -48,9 +48,10 @@ export const RequireAdmin = ({ children }: { children: ReactElement }): ReactEle
 
 export const RequireCatalogAccess = ({ children }: { children: ReactElement }): ReactElement => {
   const { user, initializing } = useAuth();
+  const location = useLocation();
   if (initializing) return <Spinner label="Loading catalog access..." />;
-  if (!user) return <Navigate to="/login" replace />;
-  if (!canReadCatalogs(user)) return <Navigate to="/account" replace />;
+  if (!user) return <Navigate to="/login" replace state={{ from: location.pathname + location.search + location.hash }} />;
+  if (!canReadCatalogs(user)) return <Navigate to="/account" replace state={{ denied: true }} />;
   return children;
 };
 

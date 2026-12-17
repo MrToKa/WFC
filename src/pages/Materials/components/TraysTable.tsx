@@ -1,3 +1,4 @@
+import { MaterialPreview } from '../CatalogPanel';
 import { Body1, Button, Caption1, Spinner, mergeClasses } from '@fluentui/react-components';
 import { MaterialTray } from '@/api/client';
 import { TemplateImagePreview } from './TemplateImagePreview';
@@ -94,7 +95,7 @@ export const TraysTable = ({
 
   return (
     <>
-      <div className={styles.tableWrapper}>
+      <div className={mergeClasses(styles.tableWrapper, 'catalog-table')}>
         <table className={styles.table}>
           <thead>
             <tr>
@@ -166,6 +167,20 @@ export const TraysTable = ({
                   </td>
                   <td className={styles.tableCell}>
                     <div className={styles.actionsCell}>
+                      <MaterialPreview
+                        title={tray.type}
+                        fields={{
+                          'Manufacturer': tray.manufacturer,
+                          'Order number': tray.orderNumber,
+                          'Height [mm]': tray.heightMm,
+                          'Width [mm]': tray.widthMm,
+                          'Weight [kg/m]': tray.weightKgPerM,
+                          'Load curve': tray.loadCurveName,
+                          'Packaging': tray.packaging,
+                          'Price': tray.unitPrice,
+                        }}
+                        details={() => onDetails(tray)}
+                      />
                       <Button size="small" onClick={() => onDetails(tray)}>
                         Details
                       </Button>

@@ -1,3 +1,4 @@
+import { DeliveryGrid } from './DeliveryGrid';
 import { useMemo } from 'react';
 
 import {
@@ -12,7 +13,8 @@ import {
   TabList,
   type TabValue,
   Title3,
-  mergeClasses,
+  MessageBar,
+  MessageBarBody,
 } from '@fluentui/react-components';
 
 import {
@@ -28,6 +30,8 @@ import { formatNumeric } from '../ProjectDetails.utils';
 
 type CableReportTabProps = {
   styles: ProjectDetailsStyles;
+  accountId?: string;
+  projectId?: string;
   canManageCables: boolean;
   isRefreshing: boolean;
   onRefresh: () => void;
@@ -113,6 +117,8 @@ const buildMaterialRows = (
 
 export const CableReportTab = ({
   styles,
+  accountId,
+  projectId,
   canManageCables,
   isRefreshing,
   onRefresh,
@@ -145,7 +151,7 @@ export const CableReportTab = ({
 
   const summaryNotes = useMemo(() => {
     if (!summary) {
-      return [];
+      return { notes: [], warnings: [] };
     }
 
     const notes = [
@@ -156,8 +162,10 @@ export const CableReportTab = ({
 
     notes.push('Cable type and material totals are split by Delivery.');
 
+    notes.push('Materials with unit pcs/m are converted to pcs using cable design length.');
+    const warnings: string[] = [];
     if (summary.omittedMaterialCount > 0) {
-      notes.push(
+      warnings.push(
         `${formatCountLabel(
           summary.omittedMaterialCount,
           'material row without quantity or unit is excluded from totals',
@@ -167,7 +175,7 @@ export const CableReportTab = ({
     }
 
     if (summary.missingDesignLengthMaterialCount > 0) {
-      notes.push(
+      warnings.push(
         `${formatCountLabel(
           summary.missingDesignLengthMaterialCount,
           'pcs/m material row could not be converted because the cable has no design length',
@@ -176,9 +184,7 @@ export const CableReportTab = ({
       );
     }
 
-    notes.push('Materials with unit pcs/m are converted to pcs using cable design length.');
-
-    return notes;
+    return { notes, warnings };
   }, [selectedMto, summary]);
 
   return (
@@ -279,7 +285,12 @@ export const CableReportTab = ({
           </div>
         ) : (
           <>
-            {summaryNotes.map((note) => (
+            {summaryNotes.warnings.map((warning) => (
+              <MessageBar key={warning} intent="warning">
+                <MessageBarBody>{warning}</MessageBarBody>
+              </MessageBar>
+            ))}
+            {summaryNotes.notes.map((note) => (
               <Caption1 key={note}>{note}</Caption1>
             ))}
 
@@ -294,35 +305,59 @@ export const CableReportTab = ({
                 </div>
 
                 <Caption1>Cable type totals</Caption1>
-                <div className={styles.tableContainer}>
-                  <table className={styles.table} aria-label={deliverySummary.deliveryName}>
-                    <thead>
-                      <tr>
-                        <th className={styles.tableHeadCell}>Cable type</th>
-                        <th className={mergeClasses(styles.tableHeadCell, styles.numericCell)}>
-                          Cables
-                        </th>
-                        <th className={mergeClasses(styles.tableHeadCell, styles.numericCell)}>
-                          Design length [m]
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {deliverySummary.cableTypeSummaries.map((cableTypeSummary) => (
-                        <tr key={cableTypeSummary.cableTypeId}>
-                          <td className={styles.tableCell}>{cableTypeSummary.typeName}</td>
-                          <td className={mergeClasses(styles.tableCell, styles.numericCell)}>
-                            {formatNumeric(cableTypeSummary.cableCount)}
-                          </td>
-                          <td className={mergeClasses(styles.tableCell, styles.numericCell)}>
-                            {formatNumeric(cableTypeSummary.totalDesignLength)}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
 
+                <DeliveryGrid
+                  accountId={accountId}
+                  projectId={projectId}
+                  section={JSON.stringify(['mto-cable-types', deliverySummary.delivery])}
+                  label={deliverySummary.deliveryName}
+                  query={JSON.stringify([
+                    reportLabel,
+                    filterText,
+                    filterCriteria,
+                    deliverySummary.delivery,
+                  ])}
+                  rows={deliverySummary.cableTypeSummaries.map((row) => ({
+                    ...row,
+                    id: row.cableTypeId,
+                  }))}
+                  canCopy={canManageCables}
+                  columns={[
+                    { id: 'typeName', label: 'Cable type' },
+                    {
+                      id: 'cableCount',
+                      label: 'Cables',
+                      format: (row) => formatNumeric(row.cableCount),
+                    },
+                    {
+                      id: 'totalDesignLength',
+                      label: 'Design length [m]',
+                      format: (row) => formatNumeric(row.totalDesignLength),
+                    },
+                  ]}
+                  panel={(row) => (
+                    <>
+                      <strong>
+                        {reportLabel} · {deliverySummary.deliveryName}
+                      </strong>
+                      {row.materials.length ? (
+                        <ul>
+                          {row.materials.map((material) => (
+                            <li key={JSON.stringify([material.name, material.unit])}>
+                              {material.name} · {formatNumeric(material.totalQuantity)}{' '}
+                              {material.unit}
+                              {material.missingDesignLengthCount > 0 && (
+                                <p>Missing design length: {material.missingDesignLengthCount}</p>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p>No summable materials found</p>
+                      )}
+                    </>
+                  )}
+                />
                 <Caption1>Material totals</Caption1>
                 {deliverySummary.materialRows.length === 0 ? (
                   <div className={styles.emptyState}>
@@ -333,33 +368,41 @@ export const CableReportTab = ({
                     </Body1>
                   </div>
                 ) : (
-                  <div className={styles.tableContainer}>
-                    <table
-                      className={styles.table}
-                      aria-label={`${deliverySummary.deliveryName} material totals`}
-                    >
-                      <thead>
-                        <tr>
-                          <th className={styles.tableHeadCell}>Material</th>
-                          <th className={mergeClasses(styles.tableHeadCell, styles.numericCell)}>
-                            Total quantity
-                          </th>
-                          <th className={styles.tableHeadCell}>Unit</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {deliverySummary.materialRows.map((material) => (
-                          <tr key={`${material.name}:${material.unit}`}>
-                            <td className={styles.tableCell}>{material.name}</td>
-                            <td className={mergeClasses(styles.tableCell, styles.numericCell)}>
-                              {formatNumeric(material.totalQuantity)}
-                            </td>
-                            <td className={styles.tableCell}>{material.unit}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                  <DeliveryGrid
+                    accountId={accountId}
+                    projectId={projectId}
+                    section={JSON.stringify(['mto-materials', deliverySummary.delivery])}
+                    label={deliverySummary.deliveryName + ' material totals'}
+                    query={JSON.stringify([
+                      reportLabel,
+                      filterText,
+                      filterCriteria,
+                      deliverySummary.delivery,
+                    ])}
+                    rows={deliverySummary.materialRows.map((row) => ({
+                      ...row,
+                      id: JSON.stringify([row.name, row.unit]),
+                    }))}
+                    canCopy={canManageCables}
+                    columns={[
+                      { id: 'name', label: 'Material' },
+                      {
+                        id: 'totalQuantity',
+                        label: 'Total quantity',
+                        format: (row) => formatNumeric(row.totalQuantity),
+                      },
+                      { id: 'unit', label: 'Unit' },
+                      { id: 'missingDesignLengthCount', label: 'Missing design length' },
+                    ]}
+                    panel={(row) => (
+                      <>
+                        <strong>
+                          {reportLabel} · {deliverySummary.deliveryName}
+                        </strong>
+                        <p>Cables: {row.cableCount}</p>
+                      </>
+                    )}
+                  />
                 )}
               </section>
             ))}

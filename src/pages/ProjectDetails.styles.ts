@@ -190,6 +190,8 @@ export const useProjectDetailsStyles = makeStyles({
     justifyContent: 'flex-start',
   },
   emptyState: {
+    display: 'grid',
+    gap: tokens.spacingVerticalS,
     padding: '1rem',
     borderRadius: tokens.borderRadiusMedium,
     border: `1px solid ${tokens.colorNeutralStroke1}`,

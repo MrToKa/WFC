@@ -1,0 +1,87 @@
+.catalog-spec > div {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--colorNeutralStroke2);
+}
+.catalog-spec dt,
+.catalog-density {
+  color: var(--colorNeutralForeground2);
+  font-size: 13px;
+}
+.catalog-spec dd {
+  margin: 4px 0 0;
+  font-variant-numeric: tabular-nums;
+}
+.catalog-density {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  margin-inline-start: auto;
+}
+.catalog-density select {
+  color: var(--colorNeutralForeground1);
+  background: var(--colorNeutralBackground1);
+  border: 1px solid var(--colorNeutralStroke1);
+  padding: 5px;
+  border-radius: 4px;
+}
+.catalog-table:has(> table) {
+  max-height: 60vh;
+  overflow: auto;
+  scroll-padding: 50px min(220px, 35vw);
+  border: 1px solid var(--colorNeutralStroke2);
+  border-radius: 6px;
+  box-sizing: border-box;
+}
+.catalog-table > table {
+  font-variant-numeric: tabular-nums;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.catalog-table > table > :is(thead, tbody) > tr > :is(th, td) {
+  box-sizing: border-box;
+  padding: 3px 12px;
+  height: var(--catalog-height, 40px);
+}
+.catalog-table > table > thead > tr > th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--colorNeutralBackground2);
+}
+.catalog-table > table > tbody > tr:hover {
+  background: var(--colorNeutralBackground1Hover);
+}
+.catalog-table > table > :is(thead, tbody) > tr > :first-child {
+  position: sticky;
+  left: 0;
+  max-width: min(220px, 35vw);
+  overflow-wrap: anywhere;
+  box-shadow: 1px 0 var(--colorNeutralStroke2);
+}
+.catalog-table > table > tbody > tr > td:first-child {
+  z-index: 1;
+  background: var(--colorNeutralBackground1);
+}
+.catalog-table > table > thead > tr > th:first-child {
+  z-index: 3;
+}
+.catalog-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.catalog-groups[role="tablist"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px 18px;
+  align-items: flex-end;
+}
+.catalog-groups > div {
+  min-width: 0;
+}
+.catalog-groups > div > span {
+  font-size: 12px;
+  color: var(--colorNeutralForeground2);
+  font-weight: 600;
+}

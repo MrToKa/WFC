@@ -62,6 +62,7 @@ describe('authentication request races', () => {
     window.sessionStorage.setItem('wfc.pathfinder.recalculation.pending.v1', 'synthetic uncertain command');
     mocks.fetchUser.mockRejectedValueOnce(new ApiError(401, 'Expired current login'));
     await act(async () => result.current.refreshUser());
+    expect(result.current.sessionEnded).toBe(true);
     expect(result.current.token).toBeNull(); expect(result.current.user).toBeNull();
     expect(window.sessionStorage.getItem('wfc.pathfinder.recalculation.pending.v1')).toBeNull();
     expect(observedAfterAccessLoss.length).toBeGreaterThan(0); expect(observedAfterAccessLoss.every(value => value === null)).toBe(true);

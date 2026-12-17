@@ -26,54 +26,54 @@ function addSheet(workbook: Workbook, name: string, columns: Column[], rows: Cel
 }
 
 function formatDocuments(documents: PilotReport['unresolved'][number]['documents'] = []) {
-  return documents.map(({ source, page }) => page === null ? source : `${source} · стр. ${page}`).join('\n');
+  return documents.map(({ source, page }) => page === null ? source : `${source} · p. ${page}`).join('\n');
 }
 
 export async function buildPilotReportWorkbook(report: PilotReport) {
   const { default: ExcelJS } = await import('exceljs');
   const workbook = new ExcelJS.Workbook();
   const { summary, quality } = report;
-  const metricColumns: Column[] = [['Показател', 42], ['Стойност', 72]];
-  addSheet(workbook, 'Обобщение', metricColumns, [
-    ['Статус на сверяване', scopeLabels[report.scopeStatus]],
-    ['Данни към (ISO 8601)', report.capturedAt],
-    ['Модел', report.modelLabel],
-    ['Проект (ID)', report.projectId],
-    ['Общо локации', summary.locations],
-    ['Присвоени локации', summary.assigned],
-    ['Запазени локации', summary.preserved],
-    ['Други валидни присвоявания от WFC', summary.otherReady],
-    ['Локации за преглед', summary.unresolved],
-    ['Общо кабели', summary.cables],
-    ['Кабели с маршрут', summary.routed],
-    ['Кабели без маршрут', summary.unrouted],
-    ['Защитени ръчни маршрути', summary.manualProtected],
-    ['Променени тагове', summary.changedTags],
+  const metricColumns: Column[] = [['Metric', 42], ['Value', 72]];
+  addSheet(workbook, 'Summary', metricColumns, [
+    ['Reconciliation status', scopeLabels[report.scopeStatus]],
+    ['Data as of (ISO 8601)', report.capturedAt],
+    ['Model', report.modelLabel],
+    ['Project (ID)', report.projectId],
+    ['Total locations', summary.locations],
+    ['Assigned locations', summary.assigned],
+    ['Preserved locations', summary.preserved],
+    ['Other valid project assignments', summary.otherReady],
+    ['Locations to review', summary.unresolved],
+    ['Total cables', summary.cables],
+    ['Routed cables', summary.routed],
+    ['Unrouted cables', summary.unrouted],
+    ['Protected manual routes', summary.manualProtected],
+    ['Changed tags', summary.changedTags],
   ]);
 
-  const checks = addSheet(workbook, 'Проверки и разходи', metricColumns, quality ? [
-    ['Данни към (ISO 8601)', quality.capturedAt],
-    ['Версия на модела (ID)', quality.modelVersionId],
-    ['Анализирани страници', quality.pagesAnalyzed],
-    ['Общо страници', quality.pagesTotal],
-    ['Проверени локации', quality.locationsChecked],
-    ['Потвърдени присвоявания', quality.verifiedBindings],
-    ['Локации за преглед', quality.reviewLocations],
-    ['Успешни автоматични проверки', quality.checksPassed],
-    ['Общо автоматични проверки', quality.checksTotal],
-    ['Заявки към OpenAI', quality.apiAttempts],
-    ['Оценен разход (USD)', quality.estimatedUsd],
-    ['Лимит (USD)', quality.ceilingUsd],
-    ['Дял на повторното използване', quality.cacheHitRate ?? 'Няма данни'],
-  ] : [['Статус', 'Няма публикувани данни за проверките и разходите.']]);
+  const checks = addSheet(workbook, 'Checks and costs', metricColumns, quality ? [
+    ['Data as of (ISO 8601)', quality.capturedAt],
+    ['Model version (ID)', quality.modelVersionId],
+    ['Pages analyzed', quality.pagesAnalyzed],
+    ['Total pages', quality.pagesTotal],
+    ['Locations checked', quality.locationsChecked],
+    ['Confirmed assignments', quality.verifiedBindings],
+    ['Locations to review', quality.reviewLocations],
+    ['Successful automatic checks', quality.checksPassed],
+    ['Total automatic checks', quality.checksTotal],
+    ['Requests to OpenAI', quality.apiAttempts],
+    ['Estimated cost (USD)', quality.estimatedUsd],
+    ['Limit (USD)', quality.ceilingUsd],
+    ['Reuse rate', quality.cacheHitRate ?? 'No data'],
+  ] : [['Status', 'No checks or cost data have been published.']]);
   if (typeof quality?.cacheHitRate === 'number') {
     checks.getCell(checks.rowCount, 2).numFmt = '0.0%';
   }
 
-  addSheet(workbook, 'Локации за преглед', [
-    ['Локация', 32], ['Статус', 24], ['Причина', 45], ['Следващо действие', 52],
-    ['Кабели и край', 42], ['Конфликтни контури', 28], ['Кандидати в модела', 45],
-    ['Документи', 50], ['Локация (ID)', 38],
+  addSheet(workbook, 'Locations to review', [
+    ['Location', 32], ['Status', 24], ['Reason', 45], ['Next action', 52],
+    ['Cables and endpoints', 42], ['Conflicting loops', 28], ['Model candidates', 45],
+    ['Documents', 50], ['Location (ID)', 38],
   ], report.unresolved.map(item => [
     item.name, label(item.status), label(item.reason), item.nextAction,
     item.cables.map(cable => `${cable.tag || cable.id} (${cable.side})`).join('\n'),
@@ -82,19 +82,19 @@ export async function buildPilotReportWorkbook(report: PilotReport) {
     formatDocuments(item.documents), item.locationId,
   ]), true);
 
-  addSheet(workbook, 'Кабели за преглед', [
-    ['Кабел', 28], ['From', 30], ['To', 30], ['Причина', 48], ['Последна задача (статус)', 26],
-    ['Последна задача (съобщение)', 50], ['Последна задача (ID)', 38], ['Кабел (ID)', 38],
+  addSheet(workbook, 'Cables to review', [
+    ['Cable', 28], ['From', 30], ['To', 30], ['Reason', 48], ['Latest job status', 26],
+    ['Latest job message', 50], ['Latest job (ID)', 38], ['Cable (ID)', 38],
   ], report.routingBlocked.map(cable => [
     cable.tag || cable.id, cable.from, cable.to, label(cable.reason), cable.latestJobStatus,
     cable.latestJobMessage, cable.latestJobId, cable.id,
   ]), true);
 
-  addSheet(workbook, 'История на присвояванията', [
-    ['Локация', 30], ['Статус', 24], ['Таг на оборудването', 28], ['Доказателство', 45],
-    ['Документи', 50], ['Обекти в модела (ID)', 28], ['Локация (ID)', 38], ['Присвояване (ID)', 38],
-    ['Потвърждение (ID)', 38], ['Маршрутно влияние (ID)', 38], ['Състояние на изпращане', 28],
-    ['Маршрутна задача (статус)', 28], ['Маршрутна задача (ID)', 38],
+  addSheet(workbook, 'Assignment history', [
+    ['Location', 30], ['Status', 24], ['Equipment tag', 28], ['Evidence', 45],
+    ['Documents', 50], ['Model objects (ID)', 28], ['Location (ID)', 38], ['Assignment (ID)', 38],
+    ['Confirmation (ID)', 38], ['Routing impact (ID)', 38], ['Submission status', 28],
+    ['Routing job status', 28], ['Routing job (ID)', 38],
   ], (report.audit ?? report.assigned).map(item => [
     item.name, label(item.status), item.equipmentTag, label(item.evidence), formatDocuments(item.documents),
     item.objectIds.join(', '), item.locationId, item.bindingId, item.receiptId, item.impactId,

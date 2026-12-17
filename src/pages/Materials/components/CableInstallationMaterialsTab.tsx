@@ -1,3 +1,4 @@
+import { MaterialPreview } from '../CatalogPanel';
 import { TrayStepStatus } from './TrayStepStatus';
 import type { ChangeEvent, RefObject } from 'react';
 import { useMemo } from 'react';
@@ -226,7 +227,7 @@ export const CableInstallationMaterialsTab = ({
         </div>
       ) : (
         <>
-          <div className={styles.tableContainer}>
+          <div className={mergeClasses(styles.tableContainer, 'catalog-table')}>
             <table className={styles.table}>
               <thead>
                 <tr>
@@ -277,7 +278,20 @@ export const CableInstallationMaterialsTab = ({
                       ) : null}
                       <td className={styles.tableCell}>
                         <div className={styles.actionsCell}>
-                          <Button size="small" onClick={() => onDetails(item)}>
+                          <MaterialPreview
+                        title={item.type}
+                        fields={{
+                          'Manufacturer': item.manufacturer,
+                          'Part number': item.partNo,
+                          'Purpose': item.purpose,
+                          'Material': item.material,
+                          'Description': item.description,
+                          'Packaging': item.packaging,
+                          'Price': item.unitPrice,
+                        }}
+                        details={() => onDetails(item)}
+                      />
+                      <Button size="small" onClick={() => onDetails(item)}>
                             Details
                           </Button>
                           {onStep ? (

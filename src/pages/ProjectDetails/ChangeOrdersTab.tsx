@@ -1,3 +1,4 @@
+import { DeliveryGrid } from './DeliveryGrid';
 import { ChangeLogTable } from '@/components/ChangeLogTable';
 import { canEditProject, canExportChangeLogs } from '@/utils/permissions';
 import { generateId } from '@/utils/generateId';
@@ -217,7 +218,8 @@ const DOCUMENT_LABELS: Record<
   'internal-ncrs': { singular: 'Internal NCR', plural: 'Internal NCRs', article: 'an' },
 };
 
-export const ChangeOrdersTab = ({ assistant,
+export const ChangeOrdersTab = ({
+  assistant,
   project,
   token,
   currentUser,
@@ -1188,49 +1190,47 @@ export const ChangeOrdersTab = ({ assistant,
       {!loading && !detailsLoading && !newMode && !details && changeOrders.length > 0 ? (
         <div className={styles.card}>
           <Title3>All {labels.plural}</Title3>
-          <div className={styles.tableWrap}>
-            <Table size="small" aria-label={`All ${labels.plural}`}>
-              <TableHeader>
-                <TableRow>
-                  <TableHeaderCell>Title</TableHeaderCell>
-                  <TableHeaderCell>Project reference</TableHeaderCell>
-                  <TableHeaderCell>Revision</TableHeaderCell>
-                  <TableHeaderCell>Report date</TableHeaderCell>
-                  <TableHeaderCell>Prepared by</TableHeaderCell>
-                  <TableHeaderCell>Items</TableHeaderCell>
-                  <TableHeaderCell>Total price</TableHeaderCell>
-                  <TableHeaderCell>Updated</TableHeaderCell>
-                  <TableHeaderCell>Actions</TableHeaderCell>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {changeOrders.map((order) => (
-                  <TableRow key={order.id}>
-                    <TableCell>{order.title}</TableCell>
-                    <TableCell>{order.projectReference ?? '—'}</TableCell>
-                    <TableCell>{order.revision}</TableCell>
-                    <TableCell>{order.reportDate}</TableCell>
-                    <TableCell>{order.preparedBy}</TableCell>
-                    <TableCell className={styles.numeric}>{order.itemCount}</TableCell>
-                    <TableCell className={styles.numeric}>
-                      {formatMoney(order.totalPrice)}
-                    </TableCell>
-                    <TableCell>{order.updatedAt.slice(0, 10)}</TableCell>
-                    <TableCell>
-                      <Button
-                        size="small"
-                        onClick={() => void choose(order.id)}
-                        disabled={pendingAction}
-                        aria-label={`Open ${order.title}`}
-                      >
-                        Open
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
+
+          <DeliveryGrid
+            accountId={currentUser?.id}
+            projectId={project.id}
+            section={collection}
+            label={'All ' + labels.plural}
+            rows={changeOrders}
+            columns={[
+              { id: 'title', label: 'Title' },
+              { id: 'projectReference', label: 'Project reference' },
+              { id: 'revision', label: 'Revision' },
+              { id: 'reportDate', label: 'Report date' },
+              { id: 'preparedBy', label: 'Prepared by' },
+              { id: 'itemCount', label: 'Items' },
+              {
+                id: 'totalPrice',
+                label: 'Total price',
+                format: (order) => formatMoney(order.totalPrice),
+              },
+              {
+                id: 'updatedAt',
+                label: 'Updated',
+                format: (order) => order.updatedAt.slice(0, 10),
+              },
+            ]}
+            actions={(order) => (
+              <Button
+                size="small"
+                onClick={() => void choose(order.id)}
+                disabled={pendingAction}
+                aria-label={'Open ' + order.title}
+              >
+                Open
+              </Button>
+            )}
+            panel={(order) => (
+              <Button onClick={() => void choose(order.id)} disabled={pendingAction}>
+                View details and history
+              </Button>
+            )}
+          />
         </div>
       ) : null}
 

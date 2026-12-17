@@ -30,25 +30,25 @@ describe('GVL244 pilot review',()=>{
       pagesTotal:3,pagesAnalyzed:3,locationsChecked:2,verifiedBindings:1,reviewLocations:1,apiAttempts:7,
       estimatedUsd:1.25,ceilingUsd:70,cacheHitRate:null,checksPassed:4,checksTotal:4};
     render(<MemoryRouter><ReviewWorkspace report={{...pilot,quality}}/></MemoryRouter>);
-    fireEvent.click(screen.getByText('Проверки и разходи за пилота'));
-    expect(screen.getByText('4 от 4')).toBeTruthy();
-    expect(screen.getByText('Няма данни')).toBeTruthy();
-    expect(screen.getByText(/USD при бюджет 70 USD/)).toBeTruthy();
+    fireEvent.click(screen.getByText('Pilot checks and costs'));
+    expect(screen.getByText('4 of 4')).toBeTruthy();
+    expect(screen.getByText('No data')).toBeTruthy();
+    expect(screen.getByText(/USD with a budget of 70 USD/)).toBeTruthy();
   });
   it('shows evidence and cable navigation, filters by candidate ID, and exposes recorded assignment lineage',()=>{
     render(<MemoryRouter><ReviewWorkspace report={pilot}/></MemoryRouter>);
-    expect(screen.getByText('Исторически отчет')).toBeTruthy();
+    expect(screen.getByText('Historical report')).toBeTruthy();
     fireEvent.click(screen.getByText('Sensor A'));
-    expect(screen.getByText('P&ID · стр. 12')).toBeTruthy();
+    expect(screen.getByText('P&ID · p. 12')).toBeTruthy();
     expect(screen.getByRole('link',{name:'Wire 1'}).getAttribute('href')).toBe(`/projects/${GVL_PILOT_ID}/cables/wire`);
-    const query=screen.getByRole('textbox',{name:'Търсене в раздела'});
+    const query=screen.getByRole('textbox',{name:'Search this section'});
     fireEvent.change(query,{target:{value:'456'}});
     expect(screen.getByText('Sensor A')).toBeTruthy();
     fireEvent.change(query,{target:{value:'not in pilot'}});
     expect(screen.queryByText('Sensor A')).toBeNull();
-    fireEvent.click(screen.getByRole('button',{name:'Кабели за преглед'}));
+    fireEvent.click(screen.getByRole('button',{name:'Cables to review'}));
     expect(screen.getByText('Missing location')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button',{name:'История на присвояванията'}));
+    fireEvent.click(screen.getByRole('button',{name:'Assignment history'}));
     fireEvent.click(screen.getByText('Sensor B'));
     expect(screen.getByText('receipt')).toBeTruthy();
   });
@@ -56,7 +56,7 @@ describe('GVL244 pilot review',()=>{
     const fetcher=vi.fn().mockResolvedValue(new Response(JSON.stringify({...pilot,projectId:'other'}),{status:200}));
     vi.stubGlobal('fetch',fetcher);
     const signal=new AbortController().signal;
-    await expect(readPilotReport(GVL_PILOT_ID,'test-token',signal)).rejects.toThrow('избрания проект');
+    await expect(readPilotReport(GVL_PILOT_ID,'test-token',signal)).rejects.toThrow('selected project');
     expect(fetcher).toHaveBeenCalledWith(expect.stringContaining(`/api/projects/${GVL_PILOT_ID}/gvl-stage5/report`),
       {signal,cache:'no-store',headers:{Authorization:'Bearer test-token'}});
   });
@@ -92,11 +92,11 @@ describe('GVL244 pilot review',()=>{
       container: root,
     });
     const panel = within(root);
-    const download = panel.getByRole('button', { name: 'Експорт в Excel' }) as HTMLButtonElement;
+    const download = panel.getByRole('button', { name: 'Export to Excel Excel' }) as HTMLButtonElement;
     expect(download.disabled).toBe(true);
-    const query = await panel.findByRole('textbox', { name: 'Търсене в раздела' });
+    const query = await panel.findByRole('textbox', { name: 'Search this section' });
     fireEvent.change(query, { target: { value: 'Sensor 0' } });
-    expect(panel.getByRole('status').textContent).toBe('1–1 от 1');
+    expect(panel.getByRole('status').textContent).toBe('1–1 of 1');
     fireEvent.click(download);
     await waitFor(() => expect(click).toHaveBeenCalledOnce(), { timeout: 3000 });
     const anchor = click.mock.contexts[0] as HTMLAnchorElement;
@@ -113,12 +113,12 @@ describe('GVL244 pilot review',()=>{
     });
     const workbook = XLSX.read(buffer, { type: 'array' });
     expect(workbook.SheetNames).toEqual([
-      'Обобщение', 'Проверки и разходи', 'Локации за преглед', 'Кабели за преглед', 'История на присвояванията',
+      'Summary', 'Checks and costs', 'Locations to review', 'Cables to review', 'Assignment history',
     ]);
-    expect(workbook.Sheets['Обобщение'].B10).toMatchObject({ t: 'n', v: 26 });
-    expect(workbook.Sheets['Локации за преглед'].A27).toMatchObject({ t: 's', v: '=1+1' });
-    expect(workbook.Sheets['Локации за преглед'].A27.f).toBeUndefined();
-    expect(workbook.Sheets['Кабели за преглед'].C2.v).toBe('Sensor A');
-    expect(workbook.Sheets['История на присвояванията'].A2.v).toBe('Audit entry');
+    expect(workbook.Sheets['Summary'].B10).toMatchObject({ t: 'n', v: 26 });
+    expect(workbook.Sheets['Locations to review'].A27).toMatchObject({ t: 's', v: '=1+1' });
+    expect(workbook.Sheets['Locations to review'].A27.f).toBeUndefined();
+    expect(workbook.Sheets['Cables to review'].C2.v).toBe('Sensor A');
+    expect(workbook.Sheets['Assignment history'].A2.v).toBe('Audit entry');
   });
 });

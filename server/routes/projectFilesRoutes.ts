@@ -141,6 +141,7 @@ export const projectFilesRouter = (() => {
         `
           SELECT
             pf.id,
+            drawing.tray AS drawing_tray,
             pf.project_id,
             pf.object_key,
             pf.file_name,
@@ -152,6 +153,15 @@ export const projectFilesRouter = (() => {
             u.last_name AS uploaded_by_last_name,
             u.email AS uploaded_by_email
           FROM project_files pf
+          LEFT JOIN (
+            SELECT DISTINCT ON (ef.file_id, ef.object_key)
+              ef.file_id, ef.object_key, json_build_object('id', t.id, 'name', t.name) AS tray
+            FROM pf_drawing_exports e
+            JOIN pf_drawing_export_files ef ON ef.export_id = e.id
+            JOIN trays t ON t.id = e.tray_id AND t.project_id = e.project_id
+            WHERE e.project_id = $1 AND e.committed_at IS NOT NULL
+            ORDER BY ef.file_id, ef.object_key, e.committed_at DESC, e.id DESC
+          ) drawing ON drawing.file_id = pf.id AND drawing.object_key = pf.object_key
           LEFT JOIN users u ON u.id = pf.uploaded_by
           WHERE pf.project_id = $1
           ORDER BY pf.uploaded_at DESC;

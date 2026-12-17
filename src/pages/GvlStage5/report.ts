@@ -32,10 +32,11 @@ export async function readPilotReport(projectId: string, token: string, signal: 
   const response = await fetch(`${getApiBaseUrl()}/api/projects/${encodeURIComponent(projectId)}/gvl-stage5/report`, {
     headers: { Authorization: `Bearer ${token}` }, signal, cache: 'no-store',
   });
-  if (response.status === 401 || response.status === 403) throw Error('Липсват права за преглед на отчета.');
-  if (response.status === 404) throw Error('Все още няма публикуван отчет за този проект.');
-  if (!response.ok) throw Error('WFC не успя да зареди отчета.');
+  if (response.status === 401) throw Error('Your session has ended. Sign in again to view the report.');
+  if (response.status === 403) throw Error('You do not have permission to view this report.');
+  if (response.status === 404) throw Error('No report has been published for this project yet.');
+  if (!response.ok) throw Error('Could not load the report.');
   const report = reportSchema.safeParse(await response.json());
-  if (!report.success || report.data.projectId !== projectId) throw Error('Полученият отчет е невалиден за избрания проект.');
+  if (!report.success || report.data.projectId !== projectId) throw Error('The report is invalid for the selected project.');
   return report.data;
 }

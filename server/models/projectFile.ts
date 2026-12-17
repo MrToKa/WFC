@@ -1,5 +1,6 @@
 export type ProjectFileRow = {
   id: string;
+  drawing_tray?: { id: string; name: string } | null;
   project_id: string;
   object_key: string;
   file_name: string;
@@ -14,6 +15,7 @@ export type ProjectFileRow = {
 
 export type PublicProjectFile = {
   id: string;
+  drawingTray?: { id: string; name: string };
   projectId: string;
   fileName: string;
   contentType: string | null;
@@ -34,6 +36,7 @@ export const mapProjectFileRow = (
 ): PublicProjectFile => ({
   id: row.id,
   projectId: row.project_id,
+  ...(row.drawing_tray ? { drawingTray: row.drawing_tray } : {}),
   fileName: row.file_name,
   contentType: row.content_type ?? null,
   sizeBytes: row.size_bytes === null ? 0 : Number(row.size_bytes),

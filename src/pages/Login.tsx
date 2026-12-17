@@ -6,42 +6,12 @@ import {
   Field,
   Input,
   Title3,
-  makeStyles,
-  shorthands,
-  tokens,
 } from '@fluentui/react-components';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { ApiError } from '@/api/client';
 import { useAuth } from '@/context/AuthContext';
+import { useSystemForm, useSystemStyles } from './systemForm';
 import { parseFormErrors } from './formErrors';
-
-const useStyles = makeStyles({
-  root: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '1rem',
-    maxWidth: '28rem',
-    alignItems: 'stretch',
-    textAlign: 'center',
-    marginLeft: 'auto',
-    marginRight: 'auto',
-    ...shorthands.padding('0', '0', '2rem'),
-  },
-  form: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '1rem',
-  },
-  actions: {
-    display: 'flex',
-    gap: '0.75rem',
-    flexWrap: 'wrap',
-    justifyContent: 'center',
-  },
-  error: {
-    color: tokens.colorStatusDangerForeground1,
-  },
-});
 
 type FormState = {
   email: string;
@@ -56,13 +26,14 @@ const initialFormState: FormState = {
 };
 
 export const Login = () => {
-  const styles = useStyles();
+  const styles = useSystemStyles();
   const navigate = useNavigate();
   const location = useLocation();
-  const { signIn } = useAuth();
+  const { signIn, sessionEnded } = useAuth();
 
   const [values, setValues] = useState<FormState>(initialFormState);
   const [errors, setErrors] = useState<FormErrors>({});
+  const formRef = useSystemForm(errors);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const handleChange = (field: keyof FormState) => (event: ChangeEvent<HTMLInputElement>) => {
@@ -72,6 +43,11 @@ export const Login = () => {
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (isSubmitting) return;
+    if (!values.email.trim() || !values.password) {
+      setErrors({ email: values.email.trim() ? undefined : 'Email is required.', password: values.password ? undefined : 'Password is required.' });
+      return;
+    }
     setIsSubmitting(true);
     setErrors({});
 
@@ -96,9 +72,9 @@ export const Login = () => {
 
   return (
     <section className={styles.root} aria-labelledby="login-heading">
-      <Title3 id="login-heading">Welcome back</Title3>
-      <Body1>Sign in to manage your account and keep your preferences in sync.</Body1>
-      <form className={styles.form} onSubmit={handleSubmit} noValidate>
+      <Title3 as="h1" id="login-heading">Welcome back</Title3>
+      {sessionEnded && <Body1 role="alert">Your session has ended. Sign in again to continue.</Body1>}
+      <form ref={formRef} className={styles.form} onSubmit={handleSubmit} noValidate>
         <Field
           label="Email"
           required
@@ -139,7 +115,7 @@ export const Login = () => {
           <Button appearance="primary" type="submit" disabled={isSubmitting}>
             {isSubmitting ? 'Signing in...' : 'Sign in'}
           </Button>
-          <Button appearance="secondary" onClick={() => navigate('/register')}>
+          <Button type="button" appearance="secondary" onClick={() => navigate('/register')}>
             Create an account
           </Button>
         </div>
