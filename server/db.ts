@@ -1,4 +1,5 @@
 import { initializeReportCatalog } from './services/reportCatalog.js';
+import { initializeEquipmentSchema } from './services/equipmentSchema.js';
 import { initializeProjectTrayPurposeSchema } from './services/projectTrayPurposeService.js';
 import { initializeStandardMaterialCategories } from './services/standardMaterialCategorySchema.js';
 import { TRAY_AUTO_LENGTH_CAPTURE_SQL } from './services/trayAutoLengthCaptureService.js';
@@ -2375,6 +2376,7 @@ export async function initializeDatabase(): Promise<void> {
   await initializeViewerSessions(pool);
   await initializePathFinder(pool);
   await initializeProjectTrayPurposeSchema(pool);
+  await initializeEquipmentSchema(pool);
 }
 
 export async function shutdownDatabase(): Promise<void> {

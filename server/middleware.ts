@@ -104,6 +104,7 @@ export function requireProjectReadOnly(req: Request, res: Response, next: NextFu
 
 // Mounted at /:projectId before every project endpoint. New sections are denied by default.
 const basicProjectReadPaths = [
+  /^\/equipment(?:\/history|\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\/history)?)?\/?$/i,
   /^\/overview\/?$/i,
   /^\/$/,
   /^\/(cable-types|cables|trays|roxtec|tray-data|tray-purposes)\/?$/i,

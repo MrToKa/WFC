@@ -1,4 +1,5 @@
 import { projectTrayPurposesRouter } from './projectTrayPurposesRoutes.js';
+import { equipmentRouter } from './equipmentRoutes.js';
 import { projectOverview } from './projectOverview.js';
 import { serveGvlPilotReport } from './gvlPilotReport.js';
 import { randomUUID } from 'crypto';
@@ -1040,6 +1041,7 @@ if (cadDesignEnabled()) {
 projectsRouter.use('/:projectId/cables', cablesRouter);
 projectsRouter.use('/:projectId/roxtec', roxtecEntriesRouter);
 projectsRouter.use('/:projectId/tray-purposes', projectTrayPurposesRouter);
+projectsRouter.use('/:projectId/equipment', equipmentRouter);
 projectsRouter.use('/:projectId/trays', traysRouter);
 projectsRouter.use('/:projectId/tray-data', projectTrayDataRouter);
 projectsRouter.use('/:projectId/assistant', assistantRouter);
