@@ -68,26 +68,48 @@ describe('Global search', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) =>
-        url.endsWith('trays')
-          ? Response.json({ trays: [row, { ...row, projectId: other }] })
-          : url.endsWith('cables')
-            ? Response.json({
-                cables: [
-                  {
-                    projectId: id,
-                    tag: 'X',
-                    id: 'x',
-                    fromLocation: 'A & B',
-                    toLocation: ' a & b ',
-                  },
-                  { projectId: other, id: 'y', fromLocation: 'forbidden' },
-                ],
-              })
-            : fake(id),
+        url.endsWith('equipment')
+          ? Response.json({
+              items: [
+                {
+                  id: 'pt',
+                  projectId: id,
+                  tag: '=PT01',
+                  orderNo: '00266',
+                  category: 'instruments',
+                  number: 12,
+                  element: 'TE',
+                },
+                { id: 'other', projectId: other, tag: 'hidden', orderNo: '00266' },
+              ],
+            })
+          : url.endsWith('trays')
+            ? Response.json({ trays: [row, { ...row, projectId: other }] })
+            : url.endsWith('cables')
+              ? Response.json({
+                  cables: [
+                    {
+                      projectId: id,
+                      tag: 'X',
+                      id: 'x',
+                      fromLocation: 'A & B',
+                      toLocation: ' a & b ',
+                    },
+                    { projectId: other, id: 'y', fromLocation: 'forbidden' },
+                  ],
+                })
+              : fake(id),
       ),
     );
     const hits: Hit[] = [];
     await searchProject(admin, new AbortController().signal, (batch) => hits.push(...batch));
+    expect(matches(hits, '00266')).toMatchObject([
+      {
+        type: 'Equipment · Instruments № 12',
+        name: '=PT01 · 00266 · TE',
+        actions: [{ to: '/projects/' + id + '/equipment/pt' }],
+      },
+    ]);
     expect(hits.filter((h) => h.type === 'Tray')).toHaveLength(1);
     expect(matches(hits, 'BC044')[0].actions.map((a) => a.to)).toEqual([
       '/projects/' + id + '/trays/tray',
@@ -121,7 +143,9 @@ describe('Global search', () => {
           : Response.json({ trays: [{ ...row, projectId: other, name: 'Current' }] })
         : url.endsWith('cables')
           ? Response.json({ cables: [] })
-          : fake(url.includes(id) ? id : other),
+          : url.endsWith('equipment')
+            ? Response.json({ items: [] })
+            : fake(url.includes(id) ? id : other),
     );
     vi.stubGlobal('fetch', fetcher);
     function Harness() {
@@ -136,7 +160,7 @@ describe('Global search', () => {
       </FluentProvider>,
     );
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
-    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(4));
     await waitFor(() => expect(screen.getByRole('textbox')).toHaveFocus());
     act(() => navigate('/projects/' + other));
     expect(screen.queryByRole('dialog')).toBeNull();
@@ -149,6 +173,6 @@ describe('Global search', () => {
     });
     expect(screen.queryByText('BC044')).toBeNull();
     expect(screen.queryByText('Show in 3D')).toBeNull();
-    expect(fetcher).toHaveBeenCalledTimes(6);
+    expect(fetcher).toHaveBeenCalledTimes(8);
   });
 });

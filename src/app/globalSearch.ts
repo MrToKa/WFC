@@ -1,4 +1,5 @@
 import { request } from '@/api/http';
+import { listEquipment } from '@/api/equipment';
 import { fetchProject } from '@/api/projects';
 import { fetchTrays } from '@/api/trays';
 import type { Cable, User } from '@/api/types';
@@ -78,6 +79,7 @@ export async function searchProject(
   const tab = (name: string, key: string) => tool(name, root + '?tab=' + key, label);
   const tools = [
     tab('Overview', 'details'),
+    tab('Equipment', 'equipment'),
     tab('Cable list', 'cable-list'),
     tab('Trays', 'trays'),
     tab('Routing builder', 'routings-viewer'),
@@ -96,6 +98,17 @@ export async function searchProject(
     );
   publish(tools);
   await settleSources([
+    listEquipment(projectId, {}, { token, signal }).then(({ items }) => {
+      if (signal.aborted) return;
+      publish(items.filter(item => item.projectId === projectId && !item.archived).map(item => ({
+        type: 'Equipment · ' + item.category[0].toUpperCase() + item.category.slice(1) + ' № ' + item.number,
+        name: [item.tag, item.orderNo, item.element].filter(Boolean).join(' · '),
+        terms: [item.tag, item.orderNo, String(item.number), item.element, item.description, item.manufacturer, item.model]
+          .filter((term): term is string => !!term),
+        project: label,
+        actions: [open(root + '/equipment/' + encodeURIComponent(item.id), 'Details')],
+      })));
+    }),
     fetchTrays(projectId, { token, signal }).then(({ trays }) => {
       const hits: Hit[] = [];
       for (const tray of trays) {

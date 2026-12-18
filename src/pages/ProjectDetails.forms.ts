@@ -24,6 +24,7 @@ export type ProjectDetailsTab =
   | 'locator'
   | 'cables'
   | 'cable-list'
+  | 'equipment'
   | 'routings-viewer'
   | 'pathfinder'
   | 'trays'

@@ -2,7 +2,8 @@ import { useProjectTrayPurposes } from '@/hooks/useProjectTrayPurposes';
 import { ControlPanelPart, ControlPanelWindow } from '@/components/ControlPanelWindow';
 import { projectTrayPurposesRequest } from '@/api/projectTrayPurposes';
 import { canEditProject, canExportChangeLogs, canReadCatalogs } from '@/utils/permissions';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Toolbox20Regular } from '@fluentui/react-icons';
 import { recordProjectOpen } from './projectHistory';
 import { ProjectOverview } from './ProjectDetails/ProjectOverview';
 import { overviewFilter } from './ProjectDetails/engineeringView';
@@ -57,12 +58,15 @@ import { useCustomBundleRanges } from './ProjectDetails/hooks/useCustomBundleRan
 import { AssistantPanel } from './AssistantPanel';
 import { LocatorPanel } from './ProjectDetails/LocatorPanel';
 
+const Equipment = lazy(async () => ({ default: (await import('./Equipment')).Equipment }));
+
 const VALID_TABS: ProjectDetailsTab[] = [
   'details',
   'settings',
   'locator',
   'cables',
   'cable-list',
+  'equipment',
   'routings-viewer',
   'pathfinder',
   'trays',
@@ -593,6 +597,7 @@ const ScopedProjectDetails = () => {
         const next = new URLSearchParams(previous);
         next.delete('metric');
         next.delete('focusTray');
+        if (selectedTab === 'equipment') next.delete('category');
         next.delete('location');
         if (tab === 'details') {
           next.delete('tab');
@@ -848,6 +853,7 @@ const ScopedProjectDetails = () => {
           <Tab value="details" title="Overview" aria-label="Overview" icon={<Home20Regular />}>{!collapsed && 'Overview'}</Tab>
           {canReadFiles && <Tab value="files" title="Files" aria-label="Files" icon={<Folder20Regular />}>{!collapsed && 'Files'}</Tab>}
           <span className="railGroup" aria-hidden="true">Engineering</span>
+          <Tab value="equipment" title="Equipment" aria-label="Equipment" icon={<Toolbox20Regular />}>{!collapsed && 'Equipment'}</Tab>
           <Tab value="cable-list" title="Cable list" aria-label="Cable list" icon={<PlugConnected20Regular />}>{!collapsed && 'Cable list'}</Tab>
           <Tab value="trays" title="Trays" aria-label="Trays" icon={<Box20Regular />}>{!collapsed && 'Trays'}</Tab>
           {user?.isAdmin && <Tab value="pathfinder" title="Path Finder" aria-label="Path Finder" icon={<Map20Regular />}>{!collapsed && 'Path Finder'}</Tab>}
@@ -885,6 +891,9 @@ const ScopedProjectDetails = () => {
       ) : null}
 
       <ControlPanelPart order={2}>
+      {selectedTab === 'equipment' && (
+        <Suspense fallback={<Body1>Loading equipment…</Body1>}><Equipment /></Suspense>
+      )}
       {selectedTab === 'details' || selectedTab === 'settings' ? (
         <DetailsTab key={selectedTab} settings={selectedTab === 'settings'} assistant={assistant}
           overview={selectedTab === 'details' && token ? <ProjectOverview projectId={project.id} token={token} /> : null}
