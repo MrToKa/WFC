@@ -20,7 +20,13 @@ function httpAllowed(hostname: string, policy: ViewerHttpPolicy): boolean {
     : policy.allowInsecureLanHttp === true && privateIpv4(hostname);
 }
 export function viewerHttpPolicy(env: Record<string,string | undefined> = process.env): ViewerHttpPolicy {
-  const origins = (env.WFC_VIEWER_ALLOWED_ORIGINS ?? '').split(',').map(value => value.trim()).filter(Boolean);
+  const entries = (env.WFC_VIEWER_ALLOWED_ORIGINS ?? '').split(',').map(value => value.trim()).filter(Boolean);
+  // Expand the supported LAN subnet into exact origins before validating the list.
+  const origins = entries.flatMap(entry => {
+    const subnet = /^http:\/\/192\.168\.5\.\*(:[1-9][0-9]{0,4})$/.exec(entry);
+    if (!subnet) return [entry];
+    return Array.from({length: 256}, (_, octet) => `http://192.168.5.${octet}${subnet[1]}`);
+  });
   const policy = { origins,allowHttpLoopback: env.WFC_VIEWER_ALLOW_HTTP_LOOPBACK === 'true',
     allowInsecureLanHttp: env.WFC_VIEWER_ALLOW_INSECURE_LAN_HTTP === 'true',
     trustProxy: env.WFC_VIEWER_TRUST_PROXY === 'true' };

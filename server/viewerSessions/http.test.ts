@@ -8,6 +8,21 @@ function request(headers: Record<string,string | undefined>,encrypted=false): Re
   return { socket:{encrypted},header:(name: string) => headers[name.toLowerCase()] } as unknown as Request;
 }
 describe('viewer origin, cookie and raw resource boundary',() => {
+  it('allows the configured 192.168.5.0/24 on one port with the LAN HTTP opt-in',() => {
+    const env = {WFC_VIEWER_ALLOWED_ORIGINS:'http://192.168.5.*:5173'};
+    expect(() => viewerHttpPolicy(env)).toThrow();
+    const lan = viewerHttpPolicy({...env,WFC_VIEWER_ALLOW_INSECURE_LAN_HTTP:'true'});
+    for (const host of ['192.168.5.0:5173','192.168.5.65:5173','192.168.5.255:5173']) {
+      expect(requireViewerOrigin(request({host,origin:`http://${host}`}),lan,true)).toEqual({secure:false});
+    }
+    for (const host of ['192.168.4.255:5173','192.168.6.0:5173','192.168.5.65:5174','192.168.5.65.example:5173']) {
+      expect(() => requireViewerOrigin(request({host,origin:`http://${host}`}),lan,true)).toThrowError(expect.objectContaining({code:'VIEWER_ORIGIN_DENIED'}));
+    }
+    expect(() => requireViewerOrigin(request({host:'192.168.5.65:5173',origin:'http://192.168.5.66:5173'}),lan,true)).toThrow();
+    for (const entry of ['http://192.168.6.*:5173','http://192.168.5.*:65536','http://192.168.5.*']) {
+      expect(() => viewerHttpPolicy({WFC_VIEWER_ALLOWED_ORIGINS:entry,WFC_VIEWER_ALLOW_INSECURE_LAN_HTTP:'true'})).toThrow();
+    }
+  });
   it('requires the exact origin and port for mutations and refuses cross-site resource reads',() => {
     expect(requireViewerOrigin(request({host:'127.0.0.1:5180',origin:'http://127.0.0.1:5180','sec-fetch-site':'same-origin'}),policy,true)).toEqual({secure:false});
     for (const headers of [
