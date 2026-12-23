@@ -186,7 +186,7 @@ export function GridTools({
             </Button>
           ))}
           <span role="status">{view.count} results</span>
-          {(view.query || view.quick !== filters[0] || view.sort.length > 0) && (
+          {(view.query || view.endpointStatus || view.quick !== filters[0] || view.sort.length > 0) && (
             <Button size="small" onClick={reset}>
               Clear filters and sort
             </Button>

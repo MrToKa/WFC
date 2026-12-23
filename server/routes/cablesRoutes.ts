@@ -1,3 +1,5 @@
+import { scopedCables } from '../services/equipmentCables.js';
+import { EquipmentError } from '../services/equipmentError.js';
 import { clearRouteObstacleRemarks } from '../pathfinder/obstacleRemarks.js';
 import { readCableObstacleLinks } from '../pathfinder/cableObstacleLinks.js';
 import { createHash, randomUUID } from 'crypto';
@@ -4254,6 +4256,11 @@ cablesRouter.get('/report-summary', async (req: Request, res: Response): Promise
 
 cablesRouter.get('/export', authenticate, async (req: Request, res: Response): Promise<void> => {
   const { projectId } = req.params;
+  const equipmentId = req.query.equipmentId;
+  if (equipmentId !== undefined && (!z.string().uuid().safeParse(equipmentId).success || (req.query.view && req.query.view !== 'list'))) {
+    res.status(400).json({ error: 'Invalid equipment export scope.' });
+    return;
+  }
   const {
     filter: filterQuery,
     cableTypeId: cableTypeIdQuery,
@@ -4261,7 +4268,7 @@ cablesRouter.get('/export', authenticate, async (req: Request, res: Response): P
     mto: mtoQuery,
     sortColumn: sortColumnQuery,
     sortDirection: sortDirectionQuery,
-  } = req.query as Record<string, string | undefined>;
+  } = (equipmentId ? {} : req.query) as Record<string, string | undefined>;
 
   if (!projectId) {
     res.status(400).json({ error: 'Project ID is required' });
@@ -4710,8 +4717,22 @@ cablesRouter.get('/export', authenticate, async (req: Request, res: Response): P
         views: [{ state: 'frozen', ySplit: 1 }],
       });
 
+      const relations = new Map<string, [string, string]>();
+      if (equipmentId) {
+        try {
+          const scoped = await scopedCables(pool, projectId, equipmentId, result.rows);
+          result.rows = scoped.map(({ cable, relation, reason }) => {
+            relations.set(cable.id, [relation, reason]);
+            return cable;
+          });
+        } catch (error) {
+          if (!(error instanceof EquipmentError)) throw error;
+          res.status(error.status).json({ error: error.message });
+          return;
+        }
+      }
       let columnIndexes = CABLE_LIST_EXPORT_COLUMNS.map((_, index) => index);
-      if (req.query.columns !== undefined) {
+      if (!equipmentId && req.query.columns !== undefined) {
         const parsed = cableListColumnsSchema.safeParse({
           columns: typeof req.query.columns === 'string' ? req.query.columns.split(',') : null,
         });
@@ -4733,13 +4754,16 @@ cablesRouter.get('/export', authenticate, async (req: Request, res: Response): P
           return index === -1 ? [] : [index];
         });
       }
-      const columns = columnIndexes.map((index) => CABLE_LIST_EXPORT_COLUMNS[index]);
+      const columns = [
+        ...columnIndexes.map((index) => CABLE_LIST_EXPORT_COLUMNS[index]),
+        ...(equipmentId ? [{ name: 'Relation', key: 'relation', width: 32 }, { name: 'Via / Reason', key: 'reason', width: 42 }] : []),
+      ];
       const hasIdColumn = columns.some((column) => column.key === 'cableId');
       const autoLengths = await readCableAutoLengthViews(projectId, result.rows);
       const routingViews = await readCableRoutingViews(pool, projectId, result.rows.flatMap(row => row.id ? [row.id] : []));
       const rows = [...result.rows].sort((a, b) => a.cable_id - b.cable_id).map((row) => {
         const values = buildCableListExportRow(row, autoLengths.get(row.id));
-        return columnIndexes.map((index) => values[index]);
+        return [...columnIndexes.map((index) => values[index]), ...(relations.get(row.id) ?? [])];
       });
 
       const table = worksheet.addTable({

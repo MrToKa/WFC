@@ -1,3 +1,6 @@
+import { AssignDocuments, Documents } from './Documents';
+import { ModelDetails } from './ModelDetails';
+import { CableSection } from './CableSection';
 import { useEffect, useRef, useState } from 'react';
 import {
   Badge,
@@ -28,7 +31,6 @@ import { TablePagination } from '@/pages/ProjectDetails/TablePagination';
 import {
   categoryLabels,
   errorMessage,
-  fieldsFor,
   hasVersions,
   labelFor,
   Properties,
@@ -36,6 +38,13 @@ import {
   type FieldName,
 } from './fields';
 import { Editor, type Action } from './Editor';
+import { Assembly } from './Assembly';
+import { Progress, PointCell } from './Progress';
+import { SupportLink, RackPreview, RackDetails, mountLabel } from './Mounting';
+import { Download, ManageColumns, ImportExcel } from './Excel';
+import { inScope } from '../../../shared/equipmentExcel';
+import { useColumnView, MoveCategory } from './ClientColumns';
+import { Revisions } from './Revisions';
 import { History } from './History';
 import { useStyles } from './styles';
 
@@ -77,8 +86,10 @@ function Registry({ projectId, id, category, archived }: RegistryProps) {
       const detail = id ? await getEquipment(projectId, id) : undefined;
       const result = await listEquipment(
         projectId,
-        detail ? { search: detail.tag } : { category, archived },
-        { signal: controller.signal },
+        detail ? { fieldsFor: detail.category } : { category, archived, directory: true },
+        {
+          signal: controller.signal,
+        },
       );
       if (active) {
         setItem(detail);
@@ -146,6 +157,8 @@ function Registry({ projectId, id, category, archived }: RegistryProps) {
       {action && data.canEdit && (
         <Editor
           action={action}
+          config={data.config}
+          directory={data.directory ?? data.items}
           category={props.category}
           suppliers={data.suppliers}
           projectId={projectId}
@@ -173,6 +186,8 @@ function ItemActions({ item, open }: { item: EquipmentItem; open: PageProps['ope
   );
 }
 function Details({
+  config,
+  canExport,
   projectId,
   category,
   item,
@@ -183,7 +198,7 @@ function Details({
   reload,
 }: PageProps & { item: EquipmentItem }) {
   const styles = useStyles();
-  const { state } = useLocation();
+  const { state, search } = useLocation();
   const backParams = new URLSearchParams(
     typeof state?.equipmentSearch === 'string' ? state.equipmentSearch : '',
   );
@@ -202,11 +217,19 @@ function Details({
   return (
     <section className={styles.page}>
       <div className={styles.between}>
+        {new URLSearchParams(search).get('fromCableList') === '1' && (
+          <Link className={styles.link} to={path + '?tab=cable-list'}>
+            ← Back to Cable List
+          </Link>
+        )}
         <Link className={styles.link} to={path + '?' + backParams}>
           ← Back to Equipment
         </Link>
         <div className={styles.row}>
           {canEdit && <ItemActions item={item} open={open} />}
+          {canEdit && !item.archived && config && (
+            <MoveCategory config={config} item={item} refresh={refresh} />
+          )}
           <Button onClick={refresh}>Refresh</Button>
         </div>
       </div>
@@ -240,21 +263,69 @@ function Details({
         )}
       </header>
       <Card>
-        <Title3 as="h2">General</Title3>
-        <Properties item={item} />
+        <Progress item={item} items={items} />
+        {canEdit && !item.archived && (
+          <Assembly
+            items={items.filter((i) => i.category === item.category)}
+            selection={[item.id]}
+            onSaved={refresh}
+          />
+        )}
       </Card>
       <Card>
-        <History key={reload} projectId={projectId} id={item.id} category={category} />
+        <Title3 as="h2">General</Title3>
+        <SupportLink item={item} />
+        <Properties item={item} />
+        {config?.fields
+          .filter((f) => f.active)
+          .map((f) => (
+            <div key={f.id}>
+              {f.name} · {item.clientValues?.[f.id] ?? '—'}
+            </div>
+          ))}
+      </Card>
+      {!item.archived && (
+        <CableSection
+          key={'cables-' + item.id + reload}
+          project={projectId}
+          itemId={item.id}
+          edit={canEdit}
+          canExport={canExport}
+        />
+      )}
+      {!item.archived && (
+        <ModelDetails key={item.id + String(reload)} project={projectId} id={item.id} />
+      )}
+      <Documents key={item.id} project={projectId} item={item} items={items} edit={!!canEdit} />
+      <RackDetails
+        canExport={canExport}
+        item={item}
+        items={items}
+        refresh={refresh}
+        canEdit={canEdit}
+      />
+      <Card>
+        <History
+          config={config}
+          key={reload}
+          projectId={projectId}
+          id={item.id}
+          category={category}
+        />
       </Card>
     </section>
   );
 }
 
 function RegisterTable({
+  cableCounts,
+  config = { version: 0, fields: [] },
+  canExport,
   projectId,
   category,
   archived,
   items,
+  directory = items,
   canEdit,
   suppliers,
   open,
@@ -263,6 +334,8 @@ function RegisterTable({
 }: PageProps) {
   const styles = useStyles();
   const [params, setParams] = useSearchParams();
+  const [marked, mark] = useState<string[]>([]);
+  const grouping = canEdit && !archived;
   const [history, setHistory] = useState(false);
   const prefix = category + '.';
   const read = (key: string) => params.get(prefix + key) ?? '';
@@ -284,6 +357,10 @@ function RegisterTable({
   };
   const search = read('q').trim().normalize('NFC').toLowerCase();
   const supplier = read('supplier');
+  const support = read('support');
+  const kind = read('kind');
+  const supports = new Map(directory.map((i) => [i.id, i]));
+  const mounted = new Set(items.flatMap((i) => (i.mountedOnId ? [i.mountedOnId] : [])));
   const columns: FieldName[] = [
     'number',
     'tag',
@@ -291,23 +368,23 @@ function RegisterTable({
     'element',
     'description',
     'supplierName',
+    'installedBy',
+    'installedDate',
+    'mountedOnTag',
+    'assemblyCode',
     'location',
     ...technicalFields[category],
   ];
   const sort = columns.find((key) => key === read('sort')) ?? 'number';
   const desc = read('desc') === '1';
-  const fields: FieldName[] = ['number', 'supplierName', ...fieldsFor(category)];
-  const filtered = items.filter(
-    (item) =>
-      (!supplier || item.supplierId === supplier) &&
-      (!search ||
-        fields.some((field) =>
-          String(item[field] ?? '')
-            .normalize('NFC')
-            .toLowerCase()
-            .includes(search),
-        )),
+  const cables = archived ? '' : read('cables');
+  const scope = { cables, q: search, supplier, support, kind };
+  const { controls, visible: clientFields } = useColumnView(
+    projectId,
+    category,
+    config.fields.filter((f) => f.active),
   );
+  const filtered = items.filter((item) => inScope(item, scope, clientFields, cableCounts));
   const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
   filtered.sort(
     (a, b) => (desc ? -1 : 1) * collator.compare(String(a[sort] ?? ''), String(b[sort] ?? '')),
@@ -360,12 +437,61 @@ function RegisterTable({
           </TabList>
         </div>
         <div className={styles.row}>
+          {controls}
+          {!archived && canExport && (
+            <>
+              <Download projectId={projectId} category={category} template />
+              <Download projectId={projectId} category={category} scope={scope} />
+            </>
+          )}
+          {grouping && (
+            <>
+              <ManageColumns
+                projectId={projectId}
+                category={category}
+                config={config}
+                refresh={refresh}
+              />
+              <ImportExcel
+                projectId={projectId}
+                category={category}
+                suppliers={suppliers}
+                refresh={refresh}
+              />
+            </>
+          )}
           <Button onClick={refresh}>Refresh</Button>
+          {hasVersions(category) && (
+            <Revisions
+              key={category}
+              projectId={projectId}
+              category={category}
+              canEdit={!!canEdit}
+              canExport={canExport}
+            />
+          )}
           <Button aria-expanded={history} onClick={() => setHistory(!history)}>
             Change log
           </Button>
           {canEdit && (
             <>
+              {grouping && marked.length > 0 && (
+                <AssignDocuments
+                  project={projectId}
+                  items={items.filter((i) => marked.includes(i.id))}
+                  saved={() => mark([])}
+                />
+              )}
+              {grouping && (
+                <Assembly
+                  items={items}
+                  selection={marked.filter((id) => items.some((i) => i.id === id))}
+                  onSaved={() => {
+                    mark([]);
+                    refresh();
+                  }}
+                />
+              )}
               <Button onClick={() => open({ mode: 'suppliers' })}>Suppliers</Button>
               {!archived && (
                 <Button
@@ -384,7 +510,7 @@ function RegisterTable({
         <Input
           type="search"
           aria-label="Search equipment"
-          placeholder="Tag, order no., description…"
+          placeholder="Tag, order no., manufacturer, model…"
           contentBefore={<Search20Regular />}
           value={read('q')}
           onChange={(_, d) => filter({ q: d.value })}
@@ -402,6 +528,35 @@ function RegisterTable({
           ))}
         </Select>
         <Select
+          aria-label="Filter by support"
+          value={support}
+          onChange={(_, d) => filter({ support: d.value })}
+        >
+          <option value="">All supports</option>
+          <option value="none">No support</option>
+          {[...mounted].map((id) => (
+            <option key={id} value={id}>
+              {supports.has(id)
+                ? mountLabel(supports.get(id)!)
+                : items.find((i) => i.mountedOnId === id)?.mountedOnTag}
+            </option>
+          ))}
+        </Select>
+        {category === 'others' && (
+          <Select
+            aria-label="Filter by equipment type"
+            value={kind}
+            onChange={(_, d) => filter({ kind: d.value })}
+          >
+            <option value="">All types</option>
+            {[...new Set(items.flatMap((i) => (i.equipmentType ? [i.equipmentType] : [])))].map(
+              (type) => (
+                <option key={type}>{type}</option>
+              ),
+            )}
+          </Select>
+        )}
+        <Select
           aria-label="Equipment status"
           value={archived ? '1' : ''}
           onChange={(_, d) => filter({ archived: d.value })}
@@ -409,11 +564,25 @@ function RegisterTable({
           <option value="">Active</option>
           <option value="1">Archived</option>
         </Select>
+        {!archived && (
+          <Select
+            aria-label="Cable links"
+            value={cables}
+            onChange={(_, d) => filter({ cables: d.value })}
+          >
+            <option value="">All cable links</option>
+            <option value="none">Without cables</option>
+            <option value="review">Endpoint needs review</option>
+          </Select>
+        )}
         <Caption1 role="status">
           {filtered.length} of {items.length}
         </Caption1>
-        {(search || supplier) && (
-          <Button appearance="transparent" onClick={() => filter({ q: '', supplier: '' })}>
+        {(search || supplier || support || kind || cables) && (
+          <Button
+            appearance="transparent"
+            onClick={() => filter({ q: '', supplier: '', support: '', kind: '', cables: '' })}
+          >
             Clear filters
           </Button>
         )}
@@ -424,6 +593,9 @@ function RegisterTable({
             <table className={styles.table} aria-label={categoryLabels[category]}>
               <thead>
                 <tr>
+                  {grouping && <th scope="col">Select</th>}
+                  {category === 'instruments' && <th scope="col">Process</th>}
+                  {cableCounts && <th scope="col">Cables</th>}
                   {columns.map((key) => (
                     <th
                       key={key}
@@ -442,6 +614,11 @@ function RegisterTable({
                       </Button>
                     </th>
                   ))}
+                  {clientFields.map((f) => (
+                    <th key={f.id} scope="col">
+                      {f.name}
+                    </th>
+                  ))}
                 </tr>
               </thead>
               <tbody>
@@ -457,10 +634,45 @@ function RegisterTable({
                         showPreview(item);
                     }}
                   >
+                    {grouping && (
+                      <td onClick={(e) => e.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          aria-label={'Select #' + item.number}
+                          checked={marked.includes(item.id)}
+                          onChange={(e) =>
+                            mark(
+                              e.target.checked
+                                ? [...marked, item.id]
+                                : marked.filter((id) => id !== item.id),
+                            )
+                          }
+                        />
+                      </td>
+                    )}
+                    {category === 'instruments' && (
+                      <td>
+                        <PointCell
+                          key={item.version}
+                          item={item}
+                          edit={grouping ? () => open({ mode: 'edit', item }) : undefined}
+                          refresh={refresh}
+                        />
+                      </td>
+                    )}
+                    {cableCounts && (
+                      <td>
+                        {cableCounts[item.id]?.total ?? 0}
+                        {cableCounts[item.id]?.review ? ' · Review' : ''}
+                      </td>
+                    )}
                     {columns.map((key) => (
                       <td key={key} title={String(item[key] ?? '')}>
                         {key === 'tag' ? details(item, item.tag) : item[key] || '—'}
                       </td>
+                    ))}
+                    {clientFields.map((f) => (
+                      <td key={f.id}>{item.clientValues?.[f.id] ?? '—'}</td>
                     ))}
                   </tr>
                 ))}
@@ -513,11 +725,19 @@ function RegisterTable({
               {details(preview, 'Full details')}
               {canEdit && <ItemActions item={preview} open={open} />}
             </div>
+            <SupportLink item={preview} />
+            <RackPreview item={preview} directory={directory} search={params.toString()} />
+            {!preview.archived && (
+              <CableSection key={preview.id} project={projectId} itemId={preview.id} compact />
+            )}
             <Properties item={preview} compact />
+            <Progress item={preview} items={items} compact />
           </Card>
         )}
       </div>
-      {history && <History key={reload} category={category} projectId={projectId} />}
+      {history && (
+        <History config={config} key={reload} category={category} projectId={projectId} />
+      )}
     </section>
   );
 }

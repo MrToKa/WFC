@@ -3,10 +3,10 @@ import { ENDPOINT_MODEL_MATCH_OBJECT_LIMIT, endpointCurrentScopeSchema, endpoint
 import { endpointVisibilitySchema } from './pathfinderPreparation.js';
 import { canonicalPurposeJson, policyHashSchema as hash, policyRevisionSchema as revision, policyUuidSchema as uuid } from './pathfinderPurposePolicy.js';
 
-export const MODEL_LOCATION_MATCH_LIMITS = Object.freeze({ names: 4096, pageNames: 128, candidates: ENDPOINT_MODEL_MATCH_OBJECT_LIMIT, bodyBytes: 1024 * 1024, responseBytes: 1024 * 1024 });
+export const MODEL_LOCATION_MATCH_LIMITS = Object.freeze({ projectResponseBytes: 16 * 1024 * 1024, projectNames: 32768, names: 4096, pageNames: 128, candidates: ENDPOINT_MODEL_MATCH_OBJECT_LIMIT, bodyBytes: 1024 * 1024, responseBytes: 1024 * 1024 });
 const uniqueNames = (v: string[]) => new Set(v.map(normalizeEndpointLocation)).size === v.length;
 const matchName = endpointLocationNameSchema.refine(v => v.length <= 256);
-const names = z.array(matchName).max(MODEL_LOCATION_MATCH_LIMITS.names).refine(uniqueNames);
+const names = z.array(matchName).max(MODEL_LOCATION_MATCH_LIMITS.projectNames).refine(uniqueNames);
 const count = z.number().int().nonnegative().max(1_000_000);
 export const modelLocationMatchContextSchema = z.object({
   schemaVersion: z.literal('wfc.pf.model-location-match-context.v1'), projectId: uuid, current: endpointCurrentScopeSchema,
@@ -56,12 +56,14 @@ export function modelLocationMatchCounts(results: ModelLocationMatchResult[]) {
 }
 export const modelLocationMatchSummarySchema = z.object({
   schemaVersion: z.literal('wfc.pf.model-location-match-summary.v1'), context: modelLocationMatchContextSchema,
-  results: z.array(modelLocationMatchResultSchema).max(MODEL_LOCATION_MATCH_LIMITS.names).refine(value => uniqueNames(value.map(result => result.name))),
+  results: z.array(modelLocationMatchResultSchema).max(MODEL_LOCATION_MATCH_LIMITS.projectNames).refine(value => uniqueNames(value.map(result => result.name))),
   counts: z.object({ searched: count, found: count, assigned: count, preserved: count, manualAttention: count }).strict(),
   complete: z.boolean(),
-}).strict().refine(value => value.results.every(result => value.context.names.some(name => normalizeEndpointLocation(name) === normalizeEndpointLocation(result.name)))
+}).strict().refine(value => {
+  const keys = new Set(value.context.names.map(normalizeEndpointLocation));
+  return value.results.every(result => keys.has(normalizeEndpointLocation(result.name)))
   && canonicalPurposeJson(value.counts) === canonicalPurposeJson(modelLocationMatchCounts(value.results))
-  && value.complete === (value.results.length === value.context.names.length));
+  && value.complete === (value.results.length === value.context.names.length); });
 export const modelLocationMatchNamesHashInput = (value: string[]) => [...value].map(normalizeEndpointLocation).sort();
 export const modelLocationMatchCanonicalJson = canonicalPurposeJson;
 export type ModelLocationMatchContext = z.infer<typeof modelLocationMatchContextSchema>;

@@ -104,7 +104,7 @@ export function requireProjectReadOnly(req: Request, res: Response, next: NextFu
 
 // Mounted at /:projectId before every project endpoint. New sections are denied by default.
 const basicProjectReadPaths = [
-  /^\/equipment(?:\/history|\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\/history)?)?\/?$/i,
+  /^\/equipment(?:\/progress|\/cables|\/revisions|\/history|\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\/history)?)?\/?$/i,
   /^\/overview\/?$/i,
   /^\/$/,
   /^\/(cable-types|cables|trays|roxtec|tray-data|tray-purposes)\/?$/i,
@@ -128,6 +128,8 @@ function isViewerSessionReadControl(method: string,path: string,withProject: boo
 }
 
 const technicianFileReadPaths = [
+  /^\/equipment\/[0-9a-f-]+\/documents(?:\/[0-9a-f-]+\/download)?\/?$/i,
+  /^\/equipment\/model\/?$/i,
   /^\/model-versions\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/package\/?$/i,
   /^\/files\/?$/i,
   /^\/files\/[0-9a-f-]+\/(download|versions)\/?$/i,
@@ -135,6 +137,7 @@ const technicianFileReadPaths = [
 ];
 
 const technicianExportPaths = [
+  /^\/equipment\/(template|export)\/?$/i,
   /^\/(cables|cable-types)\/export\/?$/i,
   /^\/cable-types\/[0-9a-f-]+\/default-materials\/export\/?$/i,
 ];

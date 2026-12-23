@@ -7,7 +7,7 @@ import { modelLocationMatchCounts, type ModelLocationMatchResult } from '../../.
 import { normalizeEndpointLocation } from '../../../shared/pathfinderEndpointBindings';
 
 export type MatchBeforeCalculation = ReturnType<typeof useModelLocationMatch>['beforeCalculation'];
-type Props = { pf: ReturnType<typeof usePathFinder>; accountId: string | null; active: boolean; refreshRevision?: number; onChanged?: () => void;
+type Props = { includeEquipment?:boolean; pf: ReturnType<typeof usePathFinder>; accountId: string | null; active: boolean; refreshRevision?: number; onChanged?: () => void;
   onBusyChange?: (busy: boolean) => void; calculationMatchRef?: Ref<MatchBeforeCalculation>;
   locationReport?: { editing: boolean; switchingDisabled?: boolean; selectedName?: string; lastSavedName?: string | null;
     onPreviewObject?: (objectId: number | null) => void;
@@ -63,11 +63,11 @@ export function ModelLocationMatchPanel(props: Props) {
   return <section aria-label="Find and assign model locations" style={{ marginBlock: 12 }}>
     <h3>From/To locations</h3>
     {report ? <p>Open a tag to edit its shared location. Save confirms the change for cables using it.
-      Assign from/to locations saves automatic matches across the project, including filtered-out tags.</p> :
+      {props.includeEquipment ? 'Find and assign From/To searches all cable ends and active equipment, including filtered-out tags.' : 'Assign from/to locations saves automatic matches across the project, including filtered-out tags.'}</p> :
       <p>Locations are saved and shared by all cables using the same From/To name. Finding locations keeps current assignments and checks missing names and assignments from an older model. A unique matching object within 25 cm of the previous location is assigned automatically. A manual change updates the shared location.</p>}
     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBlock: 8 }}>
       <Button appearance="primary" disabled={!match.canStart || report?.editing || Boolean(report?.showing)} onClick={() => void match.start()}>
-        {report ? 'Assign from/to locations' : 'Find and assign From/To'}
+        {props.includeEquipment?'Find and assign From/To':report ? 'Assign from/to locations' : 'Find and assign From/To'}
       </Button>
       {match.busy ? <Button onClick={match.cancel}>Cancel finding locations</Button> : null}
       {match.pending ? <Button disabled={match.busy || match.summaryLoading || !props.active || !match.storageReady || report?.editing} onClick={() => void match.retry()}>Retry saved location assignment</Button> : null}
@@ -75,6 +75,10 @@ export function ModelLocationMatchPanel(props: Props) {
     {match.busy ? <Spinner size="tiny" label={match.progress ?? 'Finding project From/To locations…'} /> : null}
     {match.summaryLoading ? <Spinner size="tiny" label={match.progress ?? 'Reading saved From/To matching results…'} /> : null}
     {match.error ? <p role="alert">{match.error}</p> : null}
+    {match.waitingNames?.length ? <details>
+      <summary>Cable names awaiting PathFinder preparation ({match.waitingNames.length})</summary>
+      <p>{match.waitingNames.join(' · ')}</p>
+    </details> : null}
     {match.notice ? <p role="status">{match.notice}</p> : null}
     {report?.lastSavedName ? <p role="status">Saved location {report.lastSavedName}.</p> : null}
     {!match.busy && !match.summaryLoading && match.progress && !match.complete ? <Caption1>Last progress: {match.progress}</Caption1> : null}

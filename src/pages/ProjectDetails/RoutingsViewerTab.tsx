@@ -1,3 +1,4 @@
+import {ModelExplorer} from '../Equipment/ModelExplorer';
 import { useRef, type ReactNode } from 'react';
 import { ControlPanelOpenButton, ControlPanelPart, useControlPanelDetached } from '@/components/ControlPanelWindow';
 import { Body1, Button, Caption1, Spinner, Subtitle2 } from '@fluentui/react-components';
@@ -31,6 +32,7 @@ export function RoutingsViewerTab({ projectId, loadedProjectId, token, canDrawTr
           {viewer.model ? <Caption1>Active model: {viewer.model.label}</Caption1> : null}
           {retryable ? <Button onClick={viewer.retry}>Retry</Button> : null}
         </div>
+        {locatorPanel&&projectId&&<ModelExplorer key={JSON.stringify([projectId,viewer.lifecycleKey])} project={projectId} edit={canDrawTrays} active={controlsVisible} viewer={viewer}/>}
         {locatorPanel ?? (drawingEnabled ? <CadComponentsPanel key={JSON.stringify([projectId, token])}
           projectId={projectId} token={token} modelVersionId={viewer.model?.id ?? null}
           ready={viewer.phase === 'ready'} onPick={viewer.pickCadAnchor} onPickPlacement={viewer.pickPlacementPoint} onShow={viewer.showCadComponent}

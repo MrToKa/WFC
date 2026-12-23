@@ -31,6 +31,7 @@ beforeEach(() => {
   current = {
     scope: { projectId, loadedProjectId: projectId, token: 'token-a' }, phase: 'ready', message: 'The model and its identifiers are ready.',
     lifecycleKey: 'test-lifecycle', model: { id: modelId, label: 'Current project model' } as NonNullable<State['model']>, canShow: true,
+    equipmentSelection: vi.fn(), equipmentDiscovery: vi.fn(), equipmentRoute: vi.fn(),
     retry: vi.fn(), showCadComponent: vi.fn(async () => {}),
     pickCadAnchor: vi.fn(async () => ({ objectId: 1, point: [1, 2, 3] as [number, number, number], derivation: 'picked-surface-point' as const })),
     pickPlacementPoint: vi.fn(async () => ({ objectId: 1, point: [1, 2, 3] as [number, number, number], derivation: 'picked-surface-point' as const })),

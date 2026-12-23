@@ -120,9 +120,10 @@ const ScopedProjectDetails = () => {
   const canManageCables = canEdit && Boolean(token);
 
   const canReadAssistant = canEdit || user?.role === 'technician';
+  const canReadLocator = canReadAssistant || user?.role === 'engineer';
   const tabParam = (requestedTab === 'location-review' ? 'locator' : requestedTab) as ProjectDetailsTab | null;
   const selectedTab: ProjectDetailsTab =
-    tabParam && VALID_TABS.includes(tabParam) && (tabParam !== 'locator' || canReadAssistant) && (tabParam !== 'pathfinder' || Boolean(user?.isAdmin)) && (canViewAll || !ADMIN_TABS.includes(tabParam) || (tabParam === 'files' && canReadFiles))
+    tabParam && VALID_TABS.includes(tabParam) && (tabParam !== 'locator' || canReadLocator) && (tabParam !== 'pathfinder' || Boolean(user?.isAdmin)) && (canViewAll || !ADMIN_TABS.includes(tabParam) || (tabParam === 'files' && canReadFiles))
       ? tabParam
       : 'details';
   const [selectedCableReportMto, setSelectedCableReportMto] = useState<CableMtoOption | null>(null);
@@ -155,6 +156,7 @@ const ScopedProjectDetails = () => {
   const {
     cables,
     grid: cableGrid,
+    filteredLinks,
     pagedCables,
     totalCablePages,
     cablesPage,
@@ -858,7 +860,7 @@ const ScopedProjectDetails = () => {
           <Tab value="trays" title="Trays" aria-label="Trays" icon={<Box20Regular />}>{!collapsed && 'Trays'}</Tab>
           {user?.isAdmin && <Tab value="pathfinder" title="Path Finder" aria-label="Path Finder" icon={<Map20Regular />}>{!collapsed && 'Path Finder'}</Tab>}
           <Tab value="routings-viewer" title="Routing builder" aria-label="Routing builder" icon={<DrawShape20Regular />}>{!collapsed && 'Routing builder'}</Tab>
-          {canReadAssistant && <Tab value="locator" title="Locator" aria-label="Locator" icon={<Location20Regular />}>{!collapsed && 'Locator'}</Tab>}
+          {canReadLocator && <Tab value="locator" title="Locator" aria-label="Locator" icon={<Location20Regular />}>{!collapsed && 'Locator'}</Tab>}
           <Tab value="cables" title="Cable types" aria-label="Cable types" icon={<List20Regular />}>{!collapsed && 'Cable types'}</Tab>
           <Tab value="roxtec" title="Roxtec" aria-label="Roxtec" icon={<Grid20Regular />}>{!collapsed && 'Roxtec'}</Tab>
           {canViewAll && <span className="railGroup" aria-hidden="true">Delivery</span>}
@@ -871,14 +873,14 @@ const ScopedProjectDetails = () => {
       </aside>
       </ControlPanelPart>
 
-      {modelTab === 'locator' && canReadAssistant && projectId && token && user?.isAdmin ? (
+      {modelTab === 'locator' && canReadLocator && projectId && token && user?.isAdmin ? (
         <LocatorViewerTab key={controlScope} projectId={projectId} loadedProjectId={project.id} token={token}
           accountId={user.id} active={selectedTab === 'locator'} admin writable={canEdit}
           cables={cables} cableError={cablesError} cablesLoading={cablesLoading}
           secondaryDistanceMeters={project.secondaryTriggerDistance ?? 2} onRoutesChanged={handleCableReportRefresh} />
-      ) : modelTab === 'routings-viewer' || (modelTab === 'locator' && canReadAssistant && projectId && token) ? (
+      ) : modelTab === 'routings-viewer' || (modelTab === 'locator' && canReadLocator && projectId && token) ? (
         <RoutingsViewerTab controlsVisible={selectedTab === modelTab}
-          locatorPanel={modelTab === 'locator' && projectId && token ? <LocatorPanel key={controlScope}
+          locatorPanel={modelTab === 'locator' && projectId && token ? !canReadAssistant ? <></> : <LocatorPanel key={controlScope}
             projectId={projectId} token={token} writable={canEdit} admin={Boolean(user?.isAdmin)}
             cables={cables} cableError={cablesError} cablesLoading={cablesLoading} /> : undefined} projectId={projectId ?? null} loadedProjectId={project.id} token={token} canDrawTrays={canEdit} onTraysChanged={() => reloadTrays({ showSpinner: false })} />
       ) : null}
@@ -1076,6 +1078,7 @@ const ScopedProjectDetails = () => {
       {selectedTab === 'cable-list' ? (
         <CableListTab
           grid={cableGrid}
+          filteredLinks={filteredLinks}
           onPathFinder={user?.isAdmin ? c => openModel({ cableId: c.id }) : undefined}
           onShowTray={user?.isAdmin ? name => openModel({ name }) : undefined}
           key={user?.id}

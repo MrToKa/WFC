@@ -17,6 +17,12 @@ export const fieldLabels = {
   element: 'Element',
   description: 'Description',
   supplierName: 'Supplied by',
+  effectiveFrom: 'Effective from',
+  installedBy: 'Installed by',
+  installedDate: 'Installed date',
+  mountedOnTag: 'Mounted on',
+  assemblyCode: 'Assembly',
+  assemblyEffective: 'Membership date',
   manufacturer: 'Manufacturer',
   model: 'Model / Type',
   partNo: 'Part No.',
@@ -24,6 +30,8 @@ export const fieldLabels = {
   location: 'Installation location',
   sourceDocument: 'Source document',
   sourceRevision: 'Source revision',
+  listRevision: 'List revision',
+  revision: 'Revision',
   remarks: 'Remarks',
   equipmentType: 'Equipment type',
   function: 'Function',
@@ -42,11 +50,32 @@ export const fieldLabels = {
 } satisfies Partial<Record<keyof EquipmentItem, string>>;
 
 export type FieldName = keyof typeof fieldLabels;
-export type TextFieldName = Extract<FieldName, keyof EquipmentInput>;
+export type TextFieldName = Exclude<
+  Extract<FieldName, keyof EquipmentInput>,
+  'installedBy' | 'installedDate' | 'effectiveFrom'
+>;
 export const technicalFields: Record<EquipmentCategory, TextFieldName[]> = {
   panels: ['equipmentType', 'supplyType'],
-  instruments: ['function', 'measuringPoint', 'designation', 'rangeFrom', 'rangeTo', 'unit', 'pid'],
-  consumers: ['supplyPanel', 'supplyType', 'voltage', 'power', 'ratedCurrent'],
+  instruments: [
+    'listRevision',
+    'revision',
+    'function',
+    'measuringPoint',
+    'designation',
+    'rangeFrom',
+    'rangeTo',
+    'unit',
+    'pid',
+  ],
+  consumers: [
+    'listRevision',
+    'revision',
+    'supplyPanel',
+    'supplyType',
+    'voltage',
+    'power',
+    'ratedCurrent',
+  ],
   buttons: ['function', 'servedTag'],
   others: ['equipmentType'],
 };
@@ -78,7 +107,19 @@ export const fieldsFor = (category: EquipmentCategory): TextFieldName[] => [
 
 export function asInput(item: EquipmentItem): EquipmentInput {
   const { category, supplierId, tag, orderNo, archived } = item;
-  const input: EquipmentInput = { category, supplierId, tag, orderNo, archived };
+  const input: EquipmentInput = {
+    category,
+    supplierId,
+    tag,
+    orderNo,
+    archived,
+    mountedOnId: item.mountedOnId,
+    clientValues: item.clientValues,
+    effectiveFrom: item.effectiveFrom,
+    installedBy: item.installedBy,
+    installedDate: item.installedDate,
+    process: item.process,
+  };
   for (const key of fieldsFor(category)) {
     const value = item[key];
     if (value !== undefined) input[key] = value;
@@ -98,6 +139,11 @@ export function Properties({ item, compact = false }: { item: EquipmentItem; com
         'description',
         'location',
         'supplierName',
+        'installedBy',
+        'installedDate',
+        'effectiveFrom',
+        'assemblyCode',
+        'assemblyEffective',
         ...technicalFields[item.category].filter((key) => item[key]),
       ]
     : [
@@ -107,6 +153,11 @@ export function Properties({ item, compact = false }: { item: EquipmentItem; com
         'element',
         'description',
         'supplierName',
+        'installedBy',
+        'installedDate',
+        'effectiveFrom',
+        'assemblyCode',
+        'assemblyEffective',
         'area',
         'location',
         ...technicalFields[item.category],

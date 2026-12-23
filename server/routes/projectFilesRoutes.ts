@@ -1,3 +1,4 @@
+import {removeFile} from './removeLibraryFile.js';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import type { RequestHandler, Response } from 'express';
@@ -565,89 +566,7 @@ export const projectFilesRouter = (() => {
     },
   );
 
-  router.delete('/:fileId', async (req: ProjectFilesRequest, res: Response) => {
-    const { projectId, fileId } = req.params;
-
-    if (!projectId || !fileId) {
-      res.status(400).json({ error: 'Project ID and file ID are required' });
-      return;
-    }
-
-    if (!req.userId) {
-      res.status(401).json({ error: 'Authentication required' });
-      return;
-    }
-
-    try {
-      const result = await pool.query<{
-        object_key: string;
-        uploaded_by: string | null;
-      }>(
-        `
-            SELECT object_key, uploaded_by
-            FROM project_files
-            WHERE id = $1 AND project_id = $2
-            LIMIT 1;
-          `,
-        [fileId, projectId],
-      );
-
-      const fileRow = result.rows[0];
-
-      if (!fileRow) {
-        res.status(404).json({ error: 'File not found' });
-        return;
-      }
-
-      const isUploader = fileRow.uploaded_by !== null && fileRow.uploaded_by === req.userId;
-
-      if (!isUploader && req.canEditProject !== true) {
-        res.status(403).json({
-          error: 'Only the uploader or an admin can delete this file',
-        });
-        return;
-      }
-
-      const versions = await pool.query<{ object_key: string }>(
-        `
-            SELECT object_key
-            FROM project_file_versions
-            WHERE project_file_id = $1;
-          `,
-        [fileId],
-      );
-
-      try {
-        await deleteObject(getProjectBucket(), fileRow.object_key);
-      } catch (error) {
-        console.warn(
-          `Failed to delete project file object "${fileRow.object_key}" from storage`,
-          error,
-        );
-      }
-
-      for (const version of versions.rows) {
-        try {
-          await deleteObject(getProjectBucket(), version.object_key);
-        } catch (error) {
-          console.warn(
-            `Failed to delete project file version object "${version.object_key}" from storage`,
-            error,
-          );
-        }
-      }
-
-      await pool.query(`DELETE FROM project_files WHERE id = $1 AND project_id = $2;`, [
-        fileId,
-        projectId,
-      ]);
-
-      res.status(204).send();
-    } catch (error) {
-      console.error('Failed to delete project file', error);
-      res.status(500).json({ error: 'Failed to delete file' });
-    }
-  });
+  router.delete('/:fileId', removeFile('Files'));
 
   router.get('/:fileId/download', async (req: ProjectFilesRequest, res: Response) => {
     const { projectId, fileId } = req.params;
@@ -851,65 +770,7 @@ export const projectFilesRouter = (() => {
     },
   );
 
-  router.delete(
-    '/:fileId/versions/:versionId',
-    requireProjectEdit,
-    async (req: ProjectFilesRequest, res: Response) => {
-      const { projectId, fileId, versionId } = req.params;
-
-      if (!projectId || !fileId || !versionId) {
-        res.status(400).json({
-          error: 'Project ID, file ID, and version ID are required',
-        });
-        return;
-      }
-
-      try {
-        const result = await pool.query<{ object_key: string }>(
-          `
-            SELECT v.object_key
-            FROM project_file_versions v
-            INNER JOIN project_files pf ON pf.id = v.project_file_id
-            WHERE pf.project_id = $1
-              AND v.project_file_id = $2
-              AND v.id = $3
-            LIMIT 1;
-          `,
-          [projectId, fileId, versionId],
-        );
-
-        const versionRow = result.rows[0];
-
-        if (!versionRow) {
-          res.status(404).json({ error: 'File version not found' });
-          return;
-        }
-
-        try {
-          await deleteObject(getProjectBucket(), versionRow.object_key);
-        } catch (error) {
-          console.warn(
-            `Failed to delete project file version object "${versionRow.object_key}" from storage`,
-            error,
-          );
-        }
-
-        await pool.query(
-          `
-            DELETE FROM project_file_versions
-            WHERE id = $1
-              AND project_file_id = $2;
-          `,
-          [versionId, fileId],
-        );
-
-        res.status(204).send();
-      } catch (error) {
-        console.error('Failed to delete project file version', error);
-        res.status(500).json({ error: 'Failed to delete project file version' });
-      }
-    },
-  );
+  router.delete('/:fileId/versions/:versionId', requireProjectEdit, removeFile('Files'));
 
   return router;
 })();

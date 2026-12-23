@@ -1,3 +1,6 @@
+import { ProgressEditor } from './Progress';
+import { DateReview, mountLabel, validChoice } from './Mounting';
+import { pointsOf, type MountDecision, type MountOption } from '../../../shared/equipment';
 import { useState } from 'react';
 import {
   Button,
@@ -40,9 +43,11 @@ export type Action =
   | { mode: 'add' | 'suppliers' }
   | { mode: 'archive' | 'restore' | 'edit'; item: EquipmentItem };
 type Props = {
+  config?: import('../../../shared/equipmentExcel').ColumnConfig;
   projectId: string;
   category: EquipmentCategory;
   suppliers: EquipmentSupplier[];
+  directory: MountOption[];
   action: Action;
   onCancel: () => void;
   onSaved: (item: EquipmentItem) => void;
@@ -53,12 +58,14 @@ function Suppliers({ projectId, suppliers, onSupplierSaved, onCancel }: Props) {
   const styles = useStyles();
   const [selected, setSelected] = useState<EquipmentSupplier>();
   const [name, setName] = useState('');
+  const [own, setOwn] = useState(false);
   const [active, setActive] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const select = (supplier?: EquipmentSupplier) => {
     setSelected(supplier);
     setName(supplier?.name ?? '');
+    setOwn(supplier?.own ?? false);
     setActive(supplier?.active ?? true);
     setError('');
   };
@@ -66,7 +73,7 @@ function Suppliers({ projectId, suppliers, onSupplierSaved, onCancel }: Props) {
     setBusy(true);
     setError('');
     try {
-      const saved = await saveEquipmentSupplier(projectId, name.trim(), selected, active);
+      const saved = await saveEquipmentSupplier(projectId, name.trim(), selected, active, own);
       onSupplierSaved(saved);
       select();
     } catch (reason) {
@@ -105,6 +112,18 @@ function Suppliers({ projectId, suppliers, onSupplierSaved, onCancel }: Props) {
               <Field label="Supplier name" required>
                 <Input disabled={busy} value={name} onChange={(_, d) => setName(d.value)} />
               </Field>
+              <Checkbox
+                disabled={busy || suppliers.some((s) => s.own && s.id !== selected?.id)}
+                checked={own}
+                onChange={(_, d) => setOwn(!!d.checked)}
+                label="Our company · default installation by Us"
+              />
+              {suppliers.some((s) => s.own && s.id !== selected?.id) && (
+                <div>
+                  Our company · {suppliers.find((s) => s.own)?.name}. Clear that selection first to
+                  change company.
+                </div>
+              )}
               {selected && (
                 <Checkbox
                   disabled={busy}
@@ -140,6 +159,8 @@ export function Editor(props: Props) {
 }
 
 function ItemDialog({
+  config,
+  directory,
   action,
   projectId,
   category,
@@ -156,6 +177,26 @@ function ItemDialog({
       ? { ...asInput(existing), archived: mode === 'archive' }
       : { category, tag: '', orderNo: '', supplierId: '' },
   );
+  const [supportSearch, setSupportSearch] = useState('');
+  const oldSupport = directory.find((i) => i.id === existing?.mountedOnId);
+  const newSupport = directory.find((i) => i.id === draft.mountedOnId);
+  const [decision, setDecision] = useState<MountDecision>();
+  const changedMount = (existing?.mountedOnId ?? null) !== (draft.mountedOnId ?? null);
+  const reviewDate = !!(existing?.installedDate && changedMount);
+  const [confirmed, setConfirmed] = useState(false);
+  const changedSupplier = existing && existing.supplierId !== draft.supplierId;
+  const removed = pointsOf(existing?.process).filter(
+    (p) => p.installedDate && !pointsOf(draft.process).some((n) => n.id === p.id),
+  );
+  const chooseSupplier = (supplier?: EquipmentSupplier) => {
+    setConfirmed(false);
+    setDraft({
+      ...draft,
+      effectiveFrom: undefined,
+      supplierId: supplier?.id ?? '',
+      installedBy: supplier?.own ? 'Us' : 'Others',
+    });
+  };
   const [newSupplier, setNewSupplier] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -180,6 +221,13 @@ function ItemDialog({
       >
         {wide ? (
           <Textarea value={value} onChange={(_, d) => update(d.value)} />
+        ) : key === 'equipmentType' && category === 'others' ? (
+          <>
+            <Input list="equipment-kinds" value={value} onChange={(_, d) => update(d.value)} />
+            <datalist id="equipment-kinds">
+              <option value="Instrument Rack" />
+            </datalist>
+          </>
         ) : (
           <Input value={value} onChange={(_, d) => update(d.value)} />
         )}
@@ -192,7 +240,7 @@ function ItemDialog({
     try {
       const supplier = await saveEquipmentSupplier(projectId, newSupplier.trim());
       onSupplierSaved(supplier);
-      setDraft({ ...draft, supplierId: supplier.id });
+      chooseSupplier(supplier);
       setNewSupplier('');
     } catch (reason) {
       setError(errorMessage(reason));
@@ -205,7 +253,17 @@ function ItemDialog({
     setError('');
     try {
       const input = review ? { ...draft, element: review.rows[0].element.trim() } : draft;
-      const saved = await saveEquipment(projectId, input, existing, review?.rows);
+      const saved = await saveEquipment(
+        projectId,
+        {
+          ...input,
+          schemaVersion: config?.version,
+          ...(removed.length ? { correction: true } : {}),
+          ...(reviewDate ? { mountDecision: decision } : {}),
+        },
+        existing,
+        review?.rows,
+      );
       onSaved(saved);
     } catch (reason) {
       if (reason instanceof EquipmentCollisionError) {
@@ -313,7 +371,7 @@ function ItemDialog({
                       <Select
                         disabled={busy}
                         value={draft.supplierId}
-                        onChange={(_, d) => setDraft({ ...draft, supplierId: d.value })}
+                        onChange={(_, d) => chooseSupplier(suppliers.find((s) => s.id === d.value))}
                       >
                         <option value="">Select a supplier</option>
                         {suppliers
@@ -328,6 +386,28 @@ function ItemDialog({
                     </Field>
                     {basicFields.slice(3).map(textField)}
                   </div>
+                  <ProgressEditor
+                    existing={existing}
+                    reviewingMount={reviewDate}
+                    draft={draft}
+                    update={(d) => {
+                      setDraft(d);
+                      setConfirmed(false);
+                    }}
+                  />
+                  {(changedSupplier || removed.length > 0) && (
+                    <Checkbox
+                      checked={confirmed}
+                      onChange={(_, d) => setConfirmed(!!d.checked)}
+                      label={[
+                        'Confirm',
+                        changedSupplier ? 'Installed by ' + draft.installedBy : '',
+                        ...removed.map((p) => 'Remove ' + p.code + ' · ' + p.installedDate),
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    />
+                  )}
                   <details open={!suppliers.some((s) => s.active)}>
                     <summary>Add a project supplier</summary>
                     <div className={styles.row}>
@@ -346,6 +426,22 @@ function ItemDialog({
                   <div className={styles.grid}>
                     {technicalFields[category].map(textField)}
                     {sourceFields.map(textField)}
+                    {config?.fields
+                      .filter((f) => f.active)
+                      .map((f) => (
+                        <Field key={f.id} label={f.name}>
+                          <Input
+                            type={f.type}
+                            value={draft.clientValues?.[f.id] ?? ''}
+                            onChange={(_, d) =>
+                              setDraft({
+                                ...draft,
+                                clientValues: { ...draft.clientValues, [f.id]: d.value },
+                              })
+                            }
+                          />
+                        </Field>
+                      ))}
                   </div>
                 </>
               ) : (
@@ -357,6 +453,68 @@ function ItemDialog({
                     {categoryLabels[category]} #{existing?.number} · {draft.tag} · {draft.orderNo}
                   </p>
                 </div>
+              )}
+              {!archive && !review && (
+                <>
+                  <Input
+                    type="search"
+                    aria-label="Find support"
+                    placeholder="Find support by tag, category, number or description"
+                    value={supportSearch}
+                    onChange={(_, d) => setSupportSearch(d.value)}
+                  />
+                  <Field label="Mounted on">
+                    <Select
+                      value={draft.mountedOnId ?? ''}
+                      onChange={(_, d) => {
+                        setDecision(undefined);
+                        setDraft({
+                          ...draft,
+                          mountedOnId: d.value || null,
+                          installedDate: existing?.installedDate ?? draft.installedDate,
+                        });
+                      }}
+                    >
+                      <option value="">No support</option>
+                      {existing?.mountedOnId && !oldSupport && (
+                        <option disabled value={existing.mountedOnId}>
+                          {existing.mountedOnTag} (archived)
+                        </option>
+                      )}
+                      {directory
+                        .filter(
+                          (i) =>
+                            i.id !== existing?.id &&
+                            !i.archived &&
+                            (i.id === draft.mountedOnId ||
+                              mountLabel(i)
+                                .toLowerCase()
+                                .includes(supportSearch.trim().toLowerCase())),
+                        )
+                        .map((i) => (
+                          <option key={i.id} value={i.id}>
+                            {mountLabel(i)}
+                          </option>
+                        ))}
+                    </Select>
+                  </Field>
+                  {changedMount && existing && (
+                    <div>
+                      {oldSupport ? mountLabel(oldSupport) : (existing.mountedOnTag ?? '—')} →{' '}
+                      {newSupport ? mountLabel(newSupport) : '—'}
+                    </div>
+                  )}
+                  {reviewDate && existing && (
+                    <DateReview
+                      item={existing}
+                      choice={{ decision, installedDate: draft.installedDate }}
+                      onChange={(choice) => {
+                        setDecision(choice.decision);
+                        setDraft({ ...draft, installedDate: choice.installedDate });
+                      }}
+                    />
+                  )}
+                </>
               )}
               {error && (
                 <div role="alert" className={styles.error}>
@@ -380,7 +538,18 @@ function ItemDialog({
                 Back
               </Button>
             )}
-            <Button appearance="primary" disabled={busy || !valid} onClick={save}>
+            <Button
+              appearance="primary"
+              disabled={
+                busy ||
+                !valid ||
+                (reviewDate &&
+                  !!existing &&
+                  !validChoice(existing, { decision, installedDate: draft.installedDate })) ||
+                ((!!changedSupplier || removed.length > 0) && !confirmed)
+              }
+              onClick={save}
+            >
               {busy
                 ? 'Saving…'
                 : review

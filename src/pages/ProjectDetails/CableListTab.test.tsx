@@ -8,6 +8,8 @@ import { toCableFormState } from '../ProjectDetails.forms';
 import { useProjectDetailsStyles } from '../ProjectDetails.styles';
 import { CableListTab } from './CableListTab';
 
+const readConnections = vi.hoisted(() => vi.fn());
+vi.mock('@/api/equipmentCables', () => ({ readConnections, editConnection: vi.fn() }));
 const auth = vi.hoisted(() => ({ token: 'user-a' }));
 vi.mock('@/context/AuthContext', () => ({ useAuth: () => auth }));
 
@@ -44,10 +46,12 @@ const Harness = ({
   editable = false,
   canExport = false,
   item = cable,
+  draftFrom,
 }: {
   editable?: boolean;
   canExport?: boolean;
   item?: Cable;
+  draftFrom?: string;
 }) => {
   const styles = useProjectDetailsStyles();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -79,7 +83,12 @@ const Harness = ({
       isInlineEditable={editable}
       cableTypes={[]}
       items={[item]}
-      drafts={{ [item.id]: toCableFormState(item) }}
+      drafts={{
+        [item.id]: {
+          ...toCableFormState(item),
+          fromLocation: draftFrom ?? item.fromLocation ?? '',
+        },
+      }}
       onDraftChange={draftChange}
       onTextFieldBlur={textFieldBlur}
       onInlineMtoChange={vi.fn()}
@@ -124,6 +133,7 @@ beforeEach(() => {
   ) {
     return this.parentElement;
   });
+  readConnections.mockResolvedValue([]);
   auth.token = 'user-a';
   stored.clear();
   requests.length = 0;
@@ -176,6 +186,40 @@ const headers = () =>
     .map((cell) => cell.textContent);
 
 describe('personal cable list columns', () => {
+  it('keeps From and To markers independent while typing a new From', async () => {
+    readConnections.mockResolvedValue([
+      {
+        id: cable.id,
+        From: {
+          text: 'Panel A',
+          kind: 'Unmatched',
+          candidates: [],
+          location: { status: 'Verified', reason: 'Manual', actor: 'Alex', at: '2026-01-03' },
+        },
+        To: {
+          text: 'Panel B',
+          kind: 'Unmatched',
+          candidates: [],
+          location: { status: 'Recognized', reason: 'Approximate point' },
+        },
+      },
+    ]);
+    const page = render(view(true));
+    expect(await screen.findByRole('img', { name: 'From · Verified' })).toHaveAttribute(
+      'tabindex',
+      '0',
+    );
+    const to = screen.getByRole('img', { name: 'To · Recognized' });
+    fireEvent.focus(to);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Approximate point');
+    page.rerender(
+      <FluentProvider theme={webLightTheme}>
+        <Harness key={auth.token} editable draftFrom="Other" />
+      </FluentProvider>,
+    );
+    expect(screen.queryByRole('img', { name: 'From · Verified' })).toBeNull();
+    expect(await screen.findByRole('img', { name: 'To · Recognized' })).toBeInTheDocument();
+  });
   it('shows obstacle remarks and supports multiline inline editing', async () => {
     const remarks = 'Check installation\nCrosses obstacle #18.';
     const mounted = render(view(false, false, { ...cable, remarks }));
@@ -186,19 +230,39 @@ describe('personal cable list columns', () => {
     const input = screen.getByRole('textbox', { name: 'Cable remarks' });
     expect(input).toHaveValue(remarks);
     fireEvent.change(input, { target: { value: 'New note\nCrosses obstacle #18.' } });
-    expect(draftChange).toHaveBeenCalledWith(cable.id, 'remarks', 'New note\nCrosses obstacle #18.');
+    expect(draftChange).toHaveBeenCalledWith(
+      cable.id,
+      'remarks',
+      'New note\nCrosses obstacle #18.',
+    );
     fireEvent.blur(input);
-    expect(textFieldBlur).toHaveBeenCalledWith(expect.objectContaining({ id: cable.id }), 'remarks');
+    expect(textFieldBlur).toHaveBeenCalledWith(
+      expect.objectContaining({ id: cable.id }),
+      'remarks',
+    );
   });
   it('renders newly saved ordinary Routing, Auto length and Design business values without remounting the list', async () => {
     const mounted = render(view(false, false, { ...cable, routing: null, designLength: null }));
     await screen.findByRole('table');
     expect(screen.getByLabelText('Routing: Not set')).toHaveTextContent('-');
-    mounted.rerender(view(false, false, { ...cable, routing: '/B002/B003/SECONDARY', designLength: 122,
-      autoCalculatedLength: 122, autoLengthStatus: 'calculated', autoLengthCalculatedAt: '2026-11-15T12:00:00Z',
-      autoLengthBarrierStatus: 'clear', autoLengthMatchesLatestRequest: true }));
-    expect(screen.getByLabelText('Routing: /B002/B003/SECONDARY')).toHaveTextContent('/B002/B003/SECONDARY');
-    expect(within(screen.getByRole('row', { name: /CABLE-42/ })).getAllByText('122')).toHaveLength(2);
+    mounted.rerender(
+      view(false, false, {
+        ...cable,
+        routing: '/B002/B003/SECONDARY',
+        designLength: 122,
+        autoCalculatedLength: 122,
+        autoLengthStatus: 'calculated',
+        autoLengthCalculatedAt: '2026-11-15T12:00:00Z',
+        autoLengthBarrierStatus: 'clear',
+        autoLengthMatchesLatestRequest: true,
+      }),
+    );
+    expect(screen.getByLabelText('Routing: /B002/B003/SECONDARY')).toHaveTextContent(
+      '/B002/B003/SECONDARY',
+    );
+    expect(within(screen.getByRole('row', { name: /CABLE-42/ })).getAllByText('122')).toHaveLength(
+      2,
+    );
   });
   it('keeps execution columns hidden by default and saves an explicit execution-column selection', async () => {
     render(
@@ -367,7 +431,9 @@ describe('personal cable list columns', () => {
     expect(headers()).not.toContain('Routing');
     expect(headers()).not.toContain('Actions');
     expect(screen.queryByText('TRAY-01')).not.toBeInTheDocument();
-    expect(within(screen.getByRole('table')).getAllByRole('cell')).toHaveLength(DEFAULT_CABLE_LIST_COLUMNS.length - 2);
+    expect(within(screen.getByRole('table')).getAllByRole('cell')).toHaveLength(
+      DEFAULT_CABLE_LIST_COLUMNS.length - 2,
+    );
     expect(requests.find(({ method }) => method === 'PUT')?.token).toBe('user-a');
 
     auth.token = 'user-b';

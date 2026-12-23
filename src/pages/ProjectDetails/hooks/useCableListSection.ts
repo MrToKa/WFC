@@ -1,3 +1,4 @@
+import { useConnections } from '../../Equipment/useConnections';
 import {
   useEngineeringView,
   orderBy,
@@ -113,6 +114,7 @@ type UseCableListSectionResult = {
   cablesExporting: boolean;
   cablesGettingTemplate: boolean;
   pendingCableId: string | null;
+  filteredLinks?: ReturnType<typeof useConnections>;
   grid: GridView<Cable>;
   pagedCables: Cable[];
   totalCablePages: number;
@@ -372,15 +374,26 @@ export const useCableListSection = ({
     });
   }, [cables, filterText, filterCriteria]);
 
+  const filteredLinks = useConnections(active && view.endpointStatus ? searchedCables : []);
+  const byStatus = useMemo(() => {
+    if (!view.endpointStatus) return searchedCables;
+    return searchedCables.filter((row) => {
+      const c = filteredLinks.map?.get(row.id);
+      return (
+        (view.endpointSide !== 'To' && c?.From.location?.status === view.endpointStatus) ||
+        (view.endpointSide !== 'From' && c?.To.location?.status === view.endpointStatus)
+      );
+    });
+  }, [searchedCables, view.endpointStatus, view.endpointSide, filteredLinks.map]);
   const filteredCables = useMemo(
     () =>
       orderBy(
         view.quick === 'All cables'
-          ? searchedCables
-          : searchedCables.filter((row) => matchesCable(row, view.quick)),
+          ? byStatus
+          : byStatus.filter((row) => matchesCable(row, view.quick)),
         view.sort,
       ),
-    [searchedCables, view.quick, view.sort],
+    [byStatus, view.quick, view.sort],
   );
   const grid: GridView<Cable> = {
     allRows: filteredCables,
@@ -406,10 +419,25 @@ export const useCableListSection = ({
   }, [page, pageSize, filteredCables]);
 
   useEffect(() => {
-    if (cables.length && !isLoading && !error && page > totalPages) {
+    if (
+      (!view.endpointStatus || filteredLinks.map) &&
+      cables.length &&
+      !isLoading &&
+      !error &&
+      page > totalPages
+    ) {
       setPage(totalPages);
     }
-  }, [page, totalPages, cables.length, isLoading, error, setPage]);
+  }, [
+    page,
+    totalPages,
+    cables.length,
+    isLoading,
+    error,
+    setPage,
+    view.endpointStatus,
+    filteredLinks.map,
+  ]);
 
   const handleFilterTextChange = useCallback(
     (value: string) => {
@@ -1544,6 +1572,7 @@ export const useCableListSection = ({
     cablesExporting: isExporting,
     cablesGettingTemplate: isGettingTemplate,
     pendingCableId,
+    filteredLinks: view.endpointStatus ? filteredLinks : undefined,
     grid,
     pagedCables,
     totalCablePages: totalPages,

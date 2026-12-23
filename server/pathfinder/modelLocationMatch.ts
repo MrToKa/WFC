@@ -26,8 +26,8 @@ async function context(c: PoolClient, projectId: string, check: () => void): Pro
   if (!current) return fail('ENDPOINT_PREPARATION_REQUIRED');
   const registry = (await c.query<{ revision: string }>('/* model-location-match:registry */ SELECT registry_revision::text AS revision FROM pf_project_state WHERE project_id=$1 FOR SHARE', [projectId])).rows[0];
   if (!registry) return fail('MODEL_LOCATION_MATCH_STATE_REQUIRED');
-  const rows = (await c.query<{ name: string }>("/* model-location-match:names */ SELECT DISTINCT value COLLATE \"C\" AS name FROM cables c CROSS JOIN LATERAL(VALUES(c.from_location),(c.to_location)) e(value) WHERE c.project_id=$1 AND value IS NOT NULL AND btrim(value)<>'' ORDER BY name LIMIT 4097", [projectId])).rows; check();
-  if (rows.length > MODEL_LOCATION_MATCH_LIMITS.names) return fail('MODEL_LOCATION_MATCH_NAME_LIMIT', 413);
+  const rows = (await c.query<{ name: string }>("/* model-location-match:names */ SELECT DISTINCT value COLLATE \"C\" AS name FROM cables c CROSS JOIN LATERAL(VALUES(c.from_location),(c.to_location)) e(value) WHERE c.project_id=$1 AND value IS NOT NULL AND btrim(value)<>'' ORDER BY name LIMIT 32769", [projectId])).rows; check();
+  if (rows.length > MODEL_LOCATION_MATCH_LIMITS.projectNames) return fail('MODEL_LOCATION_MATCH_NAME_LIMIT', 413);
   const byKey = new Map<string, string>();
   for (const row of rows) {
     const name = row.name.normalize('NFC').trim();
@@ -35,8 +35,8 @@ async function context(c: PoolClient, projectId: string, check: () => void): Pro
     const key = normalizeEndpointLocation(name); if (!byKey.has(key)) byKey.set(key, name);
   }
   const names = [...byKey.values()];
-  const oldModels=(await c.query<{normalized_alias:string}>(`/* model-location-match:cross-model-names */ SELECT a.normalized_alias FROM pf_location_aliases a JOIN pf_endpoint_binding_heads h ON h.project_id=a.project_id AND h.location_id=a.location_id JOIN pf_endpoint_binding_revisions b ON b.project_id=h.project_id AND b.id=h.binding_id WHERE a.project_id=$1 AND b.model_version_id<>$2 AND b.record->>'status'='confirmed' AND a.normalized_alias=ANY($3::text[]) ORDER BY a.normalized_alias LIMIT 4097`,[projectId,current.modelVersionId,[...byKey.keys()]])).rows;check();
-  if(oldModels.length>MODEL_LOCATION_MATCH_LIMITS.names)return fail('MODEL_LOCATION_MATCH_NAME_LIMIT',413);
+  const oldModels=(await c.query<{normalized_alias:string}>(`/* model-location-match:cross-model-names */ SELECT a.normalized_alias FROM pf_location_aliases a JOIN pf_endpoint_binding_heads h ON h.project_id=a.project_id AND h.location_id=a.location_id JOIN pf_endpoint_binding_revisions b ON b.project_id=h.project_id AND b.id=h.binding_id WHERE a.project_id=$1 AND b.model_version_id<>$2 AND b.record->>'status'='confirmed' AND a.normalized_alias=ANY($3::text[]) ORDER BY a.normalized_alias LIMIT 32769`,[projectId,current.modelVersionId,[...byKey.keys()]])).rows;check();
+  if(oldModels.length>MODEL_LOCATION_MATCH_LIMITS.projectNames)return fail('MODEL_LOCATION_MATCH_NAME_LIMIT',413);
   const oldKeys=new Set(oldModels.map(r=>r.normalized_alias)),crossModelNames=names.filter(n=>oldKeys.has(normalizeEndpointLocation(n)));
   return modelLocationMatchContextSchema.parse({ schemaVersion: 'wfc.pf.model-location-match-context.v1', projectId, current,
     registryRevision: registry.revision, names, ...(crossModelNames.length?{crossModelNames}:{}), namesSha256: digest(modelLocationMatchNamesHashInput(names)) });

@@ -1,3 +1,5 @@
+import * as equipment from '@/api/equipmentModel';
+vi.mock('@/api/equipmentModel', () => ({ readModelInventory: vi.fn(), writeModelLinks: vi.fn() }));
 import { webcrypto } from 'node:crypto';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -536,5 +538,57 @@ describe('find and assign operation ownership', () => {
     await waitFor(() => expect(result.current.canStart).toBe(true));
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('Recovery storage is unavailable'); });
     await act(() => result.current.start()); expect(api.assignModelLocations).not.toHaveBeenCalled(); expect(result.current.error).toContain('storage');
+  });
+});
+
+describe('equipment and cable discovery', () => {
+  it('scans each shared name once and keeps cable writes limited to endpoints', async () => {
+    const { pf, context, discover } = setup(['PT', 'JB']);
+    vi.mocked(equipment.readModelInventory).mockResolvedValue({
+      scope: context.current, cables: [{ id: 'one', number: 1, from: 'PT', to: 'JB' }],
+      groups: [{ componentId: ids.location, revision: 'v', items: [], names: ['pt', 'PT', 'Outlet'], links: [] }],
+    });
+    const hook = renderHook(() => useModelLocationMatch({ pf, accountId: ids.account, active: true, includeEquipment: true }));
+    await waitFor(() => expect(hook.result.current.canStart).toBe(true));
+    await act(() => hook.result.current.start());
+    expect(hook.result.current.error).toBeNull();
+    expect(discover.mock.calls.flatMap(([r]) => r.names).sort()).toEqual(['JB','Outlet','PT']);
+    expect(vi.mocked(api.assignModelLocations).mock.calls[0][2].names).toEqual(['PT','JB']);
+    expect(vi.mocked(equipment.writeModelLinks).mock.calls[0][1]).toMatchObject({
+      groups: [{ componentId: ids.location, objects: [{ objectId: 1 }] }],
+    });
+  });
+  it('separates waiting cable ends when only the equipment model is ready', async () => {
+    const { pf, context, discover } = setup(['PT', 'JB']);
+    vi.mocked(api.fetchModelLocationMatchSummary).mockRejectedValue(
+      new api.ModelLocationMatchApiError('ENDPOINT_PREPARATION_REQUIRED', 409, 'unknown', 'Prepare endpoints'));
+    vi.mocked(equipment.readModelInventory).mockResolvedValue({
+      scope: context.current, cables: [{ id: 'one', number: 1, from: 'PT', to: 'JB' }],
+      groups: [{ componentId: ids.location, revision: 'v', items: [], names: ['PT'], links: [] }],
+    });
+    const hook = renderHook(() => useModelLocationMatch({ pf, accountId: ids.account, active: true, includeEquipment: true }));
+    await waitFor(() => expect(hook.result.current.canStart).toBe(true));
+    await act(() => hook.result.current.start());
+    expect(hook.result.current.error).toBeNull();
+    expect(hook.result.current.waitingNames).toEqual(['PT', 'JB']);
+    expect(discover.mock.calls.flatMap(([r]) => r.names)).toEqual(['PT']);
+    expect(api.assignModelLocations).not.toHaveBeenCalled();
+    expect(equipment.writeModelLinks).toHaveBeenCalledOnce();
+  });
+  it('includes every equipment-only name above the viewer limit without cable preparation', async () => {
+    const { pf, context, discover } = setup([]);
+    const names = Array.from({length: 4101}, (_,i) => 'TAG-'+i);
+    vi.mocked(equipment.readModelInventory).mockResolvedValue({
+      scope: context.current, cables: [],
+      groups: names.map(name => ({ componentId: name, revision: 'v', items: [], names: [name], links: [] })),
+    });
+    const hook = renderHook(() => useModelLocationMatch({ pf, accountId: ids.account, active: true, includeEquipment: true }));
+    await waitFor(() => expect(hook.result.current.canStart).toBe(true));
+    await act(() => hook.result.current.start());
+    expect(hook.result.current.error).toBeNull();
+    expect(discover.mock.calls.flatMap(([r]) => r.names)).toEqual(names);
+    const saved = vi.mocked(equipment.writeModelLinks).mock.calls.flatMap(([,c]) => c.mode==='scan'?c.groups:[]);
+    expect(saved.map(g=>g.componentId)).toEqual(names);
+    expect(api.assignModelLocations).not.toHaveBeenCalled();
   });
 });

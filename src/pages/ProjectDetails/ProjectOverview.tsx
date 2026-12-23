@@ -1,3 +1,4 @@
+import { EquipmentDashboard } from './EquipmentDashboard';
 import { useEffect, useState } from 'react';
 import { Button, Caption1, makeStyles, Spinner, tokens } from '@fluentui/react-components';
 import { ArrowClockwise20Regular } from '@fluentui/react-icons';
@@ -146,12 +147,15 @@ export function ProjectOverview({ projectId, token }: { projectId: string; token
                 ' No minimum reserve is set.'}
             </p>
           </section>
-          <section className={styles.header}>
-            <h3 className={styles.title}>3D network</h3>
-            <span>{current.network.status}</span>
-            <span>Version {current.network.version ?? 'Unknown'}</span>
-          </section>
         </>
+      )}
+      <EquipmentDashboard key={projectId} projectId={projectId} token={token} revision={revision} />
+      {current && (
+        <section className={styles.header}>
+          <h3 className={styles.title}>3D network</h3>
+          <span>{current.network.status}</span>
+          <span>Version {current.network.version ?? 'Unknown'}</span>
+        </section>
       )}
       <ProjectOperations projectId={projectId} />
       {current && (

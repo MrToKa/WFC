@@ -1,3 +1,4 @@
+import { Endpoint, Related, useConnections, EndLink } from './Equipment/Endpoints';
 import { AssistantPanel } from './AssistantPanel';
 import { routingDiagnosticText } from '../../shared/cableRoutingLabels';
 import { CableAutoCalculatedLength } from '@/components/pathfinder/CableAutoCalculatedLength';
@@ -444,6 +445,8 @@ export const CableDetails = () => {
   const canManageMaterials = Boolean(token && canEditProject(user, project, projectId));
 
   const [details, setDetails] = useState<CableDetailsData | null>(null);
+  const links = useConnections(details ? [details.cable] : []);
+  const connection = cableId ? links.map?.get(cableId) : undefined;
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [cableVersions, setCableVersions] = useState<CableVersion[]>([]);
@@ -1423,11 +1426,13 @@ export const CableDetails = () => {
             </div>
             <div className={styles.field}>
               <Caption1 className={styles.label}>From location</Caption1>
-              <Body1>{formatOptionalText(details.cable.fromLocation)}</Body1>
+              <EndLink project={projectId} match={connection?.From} text={formatOptionalText(details.cable.fromLocation)} />
+              {connection && <Endpoint key={connection.id+"From"} connection={connection} end="From" project={projectId} edit={canManageMaterials} refresh={links.refresh} />}
             </div>
             <div className={styles.field}>
               <Caption1 className={styles.label}>To location</Caption1>
-              <Body1>{formatOptionalText(details.cable.toLocation)}</Body1>
+              <EndLink project={projectId} match={connection?.To} text={formatOptionalText(details.cable.toLocation)} />
+              {connection && <Endpoint key={connection.id+"To"} connection={connection} end="To" project={projectId} edit={canManageMaterials} refresh={links.refresh} />}
             </div>
             <div className={styles.field}>
               <Caption1 className={styles.label}>Delivery</Caption1>
@@ -1439,6 +1444,8 @@ export const CableDetails = () => {
             </div>
           </div>
           <div className={styles.field}>
+            <Related project={projectId} connection={connection} />
+            {links.error && <Button onClick={links.refresh}>Retry equipment links</Button>}
             <Caption1 className={styles.label}>Remarks</Caption1>
             <Body1 style={{ whiteSpace: 'pre-wrap' }}>
               <CableObstacleRemarks
@@ -1892,7 +1899,7 @@ export const CableDetails = () => {
         </Accordion>
       </Card>
 
-      <AssistantPanel key={cableId} projectId={projectId} writable={canManageMaterials} />
+      <AssistantPanel key={"assistant-" + cableId} projectId={projectId} writable={canManageMaterials} />
       <Accordion collapsible defaultOpenItems={[]} key={details.cable.id}>
         <AccordionItem value="change-tracker" className={styles.fullWidthCard}>
           <AccordionHeader>Change tracker</AccordionHeader>
