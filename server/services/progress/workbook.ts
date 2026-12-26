@@ -1,3 +1,4 @@
+import { filterLabel, issueLabel, type IssueStamp } from '../../../shared/progressIssues.js';
 import { finished } from 'node:stream/promises';
 import type { Writable } from 'node:stream';
 import { setImmediate } from 'node:timers/promises';
@@ -30,13 +31,9 @@ function equipmentObject(row: EquipmentReportRow) {
     : row.members[0].tag;
 }
 
-function* summary({ project, preview, cables, equipment }: Preview) {
+function* summary({ project, preview, cables, equipment }: Preview, issue?: IssueStamp) {
   const { period, query, timeZone, generatedAt, dataVersion } = preview;
-  const filters =
-    Object.entries(query)
-      .filter(([k]) => !['scope', 'period', 'anchor', 'groupBy', 'from', 'to'].includes(k))
-      .map(([k, v]) => k + ' = ' + v)
-      .join(', ') || 'All';
+  const filters = filterLabel(query);
   function metadata(section: NonNullable<typeof cables | typeof equipment>) {
     return [
       project.number,
@@ -59,6 +56,14 @@ function* summary({ project, preview, cables, equipment }: Preview) {
       period.groupBy,
       'added' in section.totals ? section.totals.added : null,
       'removed' in section.totals ? section.totals.removed : null,
+      ...(issue
+        ? [
+            issueLabel(issue),
+            issue.author,
+            new Date(issue.issuedAt),
+            issue.scheduled ? 'Scheduled' : 'Manual',
+          ]
+        : []),
     ];
   }
   if (cables) {
@@ -308,7 +313,12 @@ function* issues({ cableRows, equipmentRows }: Preview) {
 
 // Commit each row once. Only scalar values reach ExcelJS, never formula or
 // hyperlink objects, even for an imported tag beginning with an equals sign.
-export async function writeWorkbook(data: Preview, stream: Writable, signal: AbortSignal) {
+export async function writeWorkbook(
+  data: Preview,
+  stream: Writable,
+  signal: AbortSignal,
+  issue?: IssueStamp,
+) {
   signal.throwIfAborted();
   const book = new ExcelJS.stream.xlsx.WorkbookWriter({
     stream,
@@ -349,7 +359,8 @@ export async function writeWorkbook(data: Preview, stream: Writable, signal: Abo
       row.eachCell((cell, i) => {
         const h = headers[i - 1];
         if (cell.value instanceof Date)
-          cell.numFmt = h === 'Generated UTC' ? 'yyyy-mm-dd hh:mm:ss' : 'yyyy-mm-dd';
+          cell.numFmt =
+            h === 'Generated UTC' || h === 'Issued UTC' ? 'yyyy-mm-dd hh:mm:ss' : 'yyyy-mm-dd';
         else if (h === 'Complete') cell.numFmt = '0.0%';
         else if (typeof cell.value === 'string') cell.numFmt = '@';
       });
@@ -400,8 +411,9 @@ export async function writeWorkbook(data: Preview, stream: Writable, signal: Abo
       'Group by',
       'Cables added',
       'Cables removed',
+      ...(issue ? ['Issued report', 'Issued by', 'Issued UTC', 'Source'] : []),
     ],
-    summary(data),
+    summary(data, issue),
   );
   await sheet(
     'Breakdown',

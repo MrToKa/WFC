@@ -898,7 +898,7 @@ const ScopedProjectDetails = () => {
       )}
       {selectedTab === 'details' || selectedTab === 'settings' ? (
         <DetailsTab key={selectedTab} settings={selectedTab === 'settings'} assistant={assistant}
-          overview={selectedTab === 'details' && token ? <ProjectOverview progressEnabled={project.progressEnabled === true} canExportReports={canExport} canReadReports={canViewAll} canReadEquipmentReports projectId={project.id} token={token} timeZone={project.progressTimeZone} /> : null}
+          overview={selectedTab === 'details' && token ? <ProjectOverview progressEnabled={project.progressEnabled === true} canExportReports={canExport} canIssueReports={canEdit} canReadReports={canViewAll} canReadEquipmentReports projectId={project.id} token={token} timeZone={project.progressTimeZone} /> : null}
           canExport={canExportHistory}
           styles={styles}
           project={project}

@@ -164,6 +164,8 @@ export async function requireCatalogAccess(req: Request, res: Response, next: Ne
   });
 }
 
+const progressDownload = /^\/progress\/(export\.(xlsx|pdf)|issues(\/[0-9a-f-]{36}\/(pdf|xlsx))?)\/?$/i;
+
 const engineerReadPaths = [
   // CAD design remains assignment-gated even for engineer GET requests.
   // The per-project canEditProject check, not the global engineer-read allowlist,
@@ -171,7 +173,8 @@ const engineerReadPaths = [
   ...basicProjectReadPaths,
   ...technicianFileReadPaths,
   ...technicianExportPaths,
-  /^\/progress\/(report|details|export\.xlsx)\/?$/i,
+  /^\/progress\/(report|details)\/?$/i,
+  progressDownload,
   /^\/cables\/report-summary\/?$/i,
   /^\/(change-orders|internal-ncrs)(\/[0-9a-f-]+(\/export)?)?\/?$/i,
 ];
@@ -216,7 +219,7 @@ export async function requireProjectAccess(
   const isRead = ['GET', 'HEAD'].includes(req.method);
   const isTechnician = req.role === 'technician';
   const isExport = isTechnician && (
-    (isRead && /^\/progress\/export\.xlsx\/?$/i.test(req.path) && req.query.scope === 'equipment') ||
+    (isRead && progressDownload.test(req.path) && req.query.scope === 'equipment') ||
     (isRead && technicianExportPaths.some((path) => path.test(req.path))) ||
     (req.method === 'POST' && /^\/trays\/export\/?$/i.test(req.path))
   );

@@ -136,11 +136,12 @@ export function exportPeriod(
   query: PreviewQuery,
   dataVersion: string,
   signal: AbortSignal,
+  format: 'xlsx' | 'pdf' = 'xlsx',
 ) {
   const params = new URLSearchParams({ dataVersion });
   for (const [key, value] of Object.entries(query)) if (value !== undefined) params.set(key, value);
   return downloadFile(
-    '/api/projects/' + projectId + '/progress/export.xlsx?' + params,
+    '/api/projects/' + projectId + '/progress/export.' + format + '?' + params,
     token,
     'Could not export the report.',
     signal,

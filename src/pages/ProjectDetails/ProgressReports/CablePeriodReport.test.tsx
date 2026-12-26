@@ -115,7 +115,7 @@ function response(path: string): Record<string, unknown> {
 function Location() {
   return <output data-testid="search">{useLocation().search}</output>;
 }
-const project = (id: string, access = true, equipment = false) => (
+const project = (id: string, access = true, equipment = false, editor = false) => (
   <MemoryRouter initialEntries={['/?asOf=2026-07-02&cable.filter=onlyTo']}>
     <FluentProvider theme={webLightTheme}>
       <ProjectOverview
@@ -124,6 +124,7 @@ const project = (id: string, access = true, equipment = false) => (
         token="token"
         canReadReports={access}
         canExportReports={access}
+        canIssueReports={editor}
         canReadEquipmentReports={equipment}
       />
       <Location />
@@ -316,4 +317,77 @@ it('keeps working cable details available and disables the combined export on pa
   fireEvent.click(screen.getByLabelText('Work Connected FROM 1'));
   await screen.findByLabelText('Cable report details');
   expect(screen.queryByLabelText('Equipment period summary')).toBeNull();
+});
+it('confirms issuing separately from export, browses frozen files and schedules the chosen scope', async () => {
+  const issue = {
+    id: 'i',
+    number: 12,
+    revision: 2,
+    author: 'Engineer',
+    from: '2026-07-02',
+    to: '2026-07-02',
+    issuedAt: '2026-07-02T18:00:00Z',
+    query: { period: 'daily', scope: 'cables' },
+  };
+  let scheduled = false;
+  vi.mocked(request)
+    .mockReset()
+    .mockImplementation(async (path, options) => {
+      if (path.endsWith('/issues')) return { issue, created: true };
+      if (path.includes('/schedules')) {
+        scheduled = options?.method === 'POST';
+        return {};
+      }
+      if (path.includes('/issues?'))
+        return {
+          projectId: 'p',
+          scope: 'cables',
+          issues: [issue],
+          schedules: scheduled
+            ? [{ id: 's', author: 'Engineer', nextOn: '2026-07-03', query: issue.query }]
+            : [],
+        };
+      return response(path);
+    });
+  vi.mocked(downloadFile).mockReset().mockRejectedValue(new ApiError(404, 'File missing'));
+  render(project('p', true, false, true));
+  fireEvent.click(screen.getByText('Progress report'));
+  await screen.findByText('Reconciled');
+  fireEvent.click(screen.getByText('Issue report'));
+  expect(vi.mocked(request).mock.calls.some(([p]) => p.endsWith('/issues'))).toBe(false);
+  fireEvent.click(screen.getByText('Confirm issue'));
+  await screen.findByText('PR-0012-R02');
+  expect(vi.mocked(request).mock.calls.find(([p]) => p.endsWith('/issues'))?.[1]).toMatchObject({
+    method: 'POST',
+    body: {
+      query: { scope: 'cables', period: 'daily', anchor: '2026-07-02' },
+      dataVersion: expect.stringMatching(/^[a-f0-9]{64}$/),
+    },
+  });
+  fireEvent.click(screen.getByText('PDF'));
+  await screen.findByText('File missing');
+  expect(vi.mocked(downloadFile).mock.calls[0][0]).toBe(
+    '/api/projects/p/progress/issues/i/pdf?scope=cables',
+  );
+  fireEvent.click(screen.getByText('Schedule daily'));
+  fireEvent.click(screen.getByText('Enable schedule'));
+  fireEvent.click(await screen.findByText('Stop schedule'));
+  await screen.findByText('Schedule stopped.');
+  expect(scheduled).toBe(false);
+  change('Scope', 'equipment');
+  await screen.findByLabelText('Equipment period summary');
+  expect(screen.queryByText('PR-0012-R02')).toBeNull();
+});
+it('blocks final issue when reconciliation fails and keeps current PDF export available', async () => {
+  vi.mocked(request)
+    .mockReset()
+    .mockImplementation(async (path) => ({ ...response(path), reconciled: false }));
+  vi.mocked(downloadFile).mockReset().mockRejectedValue(new ApiError(409, 'Stale'));
+  render(project('p', true, false, true));
+  fireEvent.click(screen.getByText('Progress report'));
+  await screen.findByText('Reconcile the report before issuing.');
+  expect(screen.getByText('Issue report').closest('button')).toBeDisabled();
+  fireEvent.click(screen.getByText('Export PDF'));
+  await screen.findByRole('alert');
+  expect(vi.mocked(downloadFile).mock.calls[0][0]).toContain('/progress/export.pdf?dataVersion=');
 });

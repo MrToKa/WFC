@@ -1,3 +1,4 @@
+import { progressIssuesRouter } from './progressIssuesRoutes.js';
 import { progressEnabled } from '../services/progress/rollout.js';
 import { scopeContext } from '../services/progress/scope.js';
 import { projectTrayPurposesRouter } from './projectTrayPurposesRoutes.js';
@@ -52,6 +53,8 @@ projectsRouter.use('/:projectId/progress', (req, res, next) => {
   if (progressEnabled(req.params.projectId)) next();
   else res.status(404).json({ error: 'Progress reports are disabled for this project.' });
 });
+projectsRouter.use('/:projectId/progress', progressIssuesRouter);
+projectsRouter.get('/:projectId/progress/export.pdf', requireProjectExport, progressReport('pdf'));
 projectsRouter.get('/:projectId/progress/overview', progressOverview);
 projectsRouter.get('/:projectId/progress/report', progressReport('report'));
 projectsRouter.get('/:projectId/progress/export.xlsx', requireProjectExport, progressReport('export'));

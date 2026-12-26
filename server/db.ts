@@ -1,3 +1,4 @@
+import { initializeProgressIssues } from './services/progress/issueSchema.js';
 import { initializeCableScope } from './services/progress/scopeSchema.js';
 import { initializeReportCatalog } from './services/reportCatalog.js';
 import { initializeEquipmentSchema } from './services/equipmentSchema.js';
@@ -2379,6 +2380,7 @@ export async function initializeDatabase(): Promise<void> {
   await initializeProjectTrayPurposeSchema(pool);
   await initializeEquipmentSchema(pool);
   await initializeCableScope(pool);
+  await initializeProgressIssues(pool);
 }
 
 export async function shutdownDatabase(): Promise<void> {

@@ -18,7 +18,7 @@ import { buildCableReport, type CableExport } from './report.js';
 import { buildEquipmentReport, type EquipmentExport } from './equipment.js';
 
 type Query = PreviewQuery | z.infer<typeof detailSchema>;
-// The caller owns a repeatable-read, read-only transaction.
+// The caller owns a repeatable-read transaction.
 export async function loadPreview(
   db: PoolClient,
   projectId: string,

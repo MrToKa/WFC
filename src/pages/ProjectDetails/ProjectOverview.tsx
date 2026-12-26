@@ -96,6 +96,7 @@ export function ProjectOverview({
   progressEnabled,
   canReadReports = false,
   canExportReports = false,
+  canIssueReports = false,
   canReadEquipmentReports = false,
 }: {
   projectId: string;
@@ -104,6 +105,7 @@ export function ProjectOverview({
   progressEnabled: boolean;
   canReadReports?: boolean;
   canExportReports?: boolean;
+  canIssueReports?: boolean;
   canReadEquipmentReports?: boolean;
 }) {
   const [params, setParams] = useSearchParams();
@@ -146,6 +148,7 @@ export function ProjectOverview({
       <PeriodReport
         canReadCables={canReadReports}
         canExport={canExportReports}
+        canIssue={canIssueReports}
         key={projectId}
         projectId={projectId}
         token={token}

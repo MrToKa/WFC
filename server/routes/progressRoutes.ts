@@ -1,6 +1,7 @@
 import { previewSchema, detailSchema } from '../../shared/progressPreview.js';
 import { PeriodError, detailFields } from '../../shared/reportPeriod.js';
 import { loadPreview } from '../services/progress/preview.js';
+import { reportPdf } from '../services/progress/reportPdf.js';
 import { writeWorkbook } from '../services/progress/workbook.js';
 import { z } from 'zod';
 import { scopeChange } from '../../shared/cableScope.js';
@@ -69,10 +70,10 @@ export async function cableScope(req: Request, res: Response): Promise<void> {
   }
 }
 
-export function progressReport(view: 'report' | 'details' | 'export') {
+export function progressReport(view: 'report' | 'details' | 'export' | 'pdf') {
   return async (req: Request, res: Response): Promise<void> => {
     const { projectId } = req.params;
-    const exporting = view === 'export';
+    const exporting = view === 'export' || view === 'pdf';
     const { dataVersion, ...filters } = req.query;
     const parsed =
       view === 'details'
@@ -109,6 +110,11 @@ export function progressReport(view: 'report' | 'details' | 'export') {
         return;
       }
       const { from, to } = preview.period;
+      if (view === 'pdf') {
+        const pdf = await reportPdf(result, controller.signal);
+        res.attachment(`WFC-${preview.query.scope}-${from}-${to}.pdf`).send(pdf);
+        return;
+      }
       res.attachment(`WFC-${preview.query.scope}-${from}-${to}.xlsx`);
       await writeWorkbook(result, res, controller.signal);
     } catch (error) {

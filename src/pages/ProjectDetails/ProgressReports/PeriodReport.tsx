@@ -4,6 +4,7 @@ import {
   type BothDetailsQuery,
   type PreviewQuery,
 } from '../../../../shared/progressPreview';
+import { IssuedReports } from './IssuedReports';
 import { ExportReport } from './ExportReport';
 import { equipmentCategories } from '../../../../shared/equipment';
 import {
@@ -48,6 +49,7 @@ type Props = {
   today: string;
   canReadCables: boolean;
   canExport: boolean;
+  canIssue?: boolean;
 };
 function useReport<T extends PeriodQuery>(
   projectId: string,
@@ -82,7 +84,15 @@ function isEquipmentList(
 ): result is EquipmentReportDetails {
   return result.query.scope === 'equipment';
 }
-export function PeriodReport({ projectId, token, date, today, canReadCables, canExport }: Props) {
+export function PeriodReport({
+  projectId,
+  token,
+  date,
+  today,
+  canReadCables,
+  canExport,
+  canIssue = false,
+}: Props) {
   const s = useReportStyles();
   const { values: v, select } = useProgressParams('report');
   const [revision, reload] = useState(0);
@@ -389,6 +399,19 @@ export function PeriodReport({ projectId, token, date, today, canReadCables, can
           </>
         )}
       </div>
+      {canExport && (
+        <IssuedReports
+          key={JSON.stringify([projectId, scope, query, revision, canIssue])}
+          token={token}
+          projectId={projectId}
+          scope={equipment ? 'equipment' : both ? 'both' : 'cables'}
+          report={report}
+          canIssue={canIssue}
+          reconciled={
+            !!((equipment || cables?.reconciled) && (scope === 'cables' || items?.reconciled))
+          }
+        />
+      )}
       {!query ? (
         failure('Select valid dates and filters.')
       ) : result?.error ? (

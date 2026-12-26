@@ -20,6 +20,7 @@ import { stopViewerSessions } from './viewerSessions/runtime.js';
 import { viewerHttpPolicy } from './viewerSessions/http.js';
 import { initializePathFinderRuntime, stopPathFinderRuntime } from './pathfinder/runtime.js';
 import { assertCadConfiguration, cadDesignEnabled } from './cadDesign/configuration.js';
+import { startProgressSchedules } from './services/progress/schedules.js';
 
 const app = createApp();
 if (viewerHttpPolicy().allowInsecureLanHttp) {
@@ -37,6 +38,7 @@ function startListening(server: http.Server | https.Server, protocol: string): v
   });
   server.requestTimeout = 900_000;
   let shuttingDown = false;
+  let stopSchedules: (() => Promise<void>) | undefined;
   const shutdown = () => {
     if (shuttingDown) return;
     shuttingDown = true;
@@ -45,12 +47,13 @@ function startListening(server: http.Server | https.Server, protocol: string): v
     app.set('wfcShuttingDown', true);
     const deadline = setTimeout(() => process.exit(1), 120_000);
     deadline.unref();
-    void Promise.allSettled([stopViewerSessions(),stopModelRegistry(),stopPathFinderRuntime()])
+    void Promise.allSettled([stopSchedules?.(),stopViewerSessions(),stopModelRegistry(),stopPathFinderRuntime()])
       .then(results => {server.close();process.exit(results.some(result => result.status === 'rejected') ? 1 : 0);});
   };
   process.once('SIGTERM', shutdown);
   process.once('SIGINT', shutdown);
   server.listen(config.port, config.host, () => {
+    if (!shuttingDown) stopSchedules = startProgressSchedules();
     console.log(`API listening on ${protocol}://${config.host}:${config.port}`);
   });
 }

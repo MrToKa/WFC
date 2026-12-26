@@ -1397,6 +1397,177 @@ describe.skipIf(process.env.WFC_EQUIPMENT_POSTGRES !== '1')('Equipment HTTP and 
     }
     return book;
   }
+  it('locks issued progress files, rejects stale previews and preserves earlier revisions', async () => {
+    const id = await cable(1, 'A', 'B');
+    await pool.query("UPDATE cables SET pull_date='2026-04-29',install_length=74 WHERE id=$1", [
+      id,
+    ]);
+    await confirmScope(baseline([initial(id, 1)]));
+    const query = { scope: 'both', period: 'weekly', anchor: '2026-04-29' };
+    const q = new URLSearchParams(query);
+    const preview = async () =>
+      (await (await scopeRequest('progress/report?' + q)).json()).dataVersion;
+    const body = { query, dataVersion: await preview() };
+    const endpoint = 'progress/issues';
+    const current = 'progress/export.pdf?' + q + '&dataVersion=' + body.dataVersion;
+    expect((await scopeRequest(current)).headers.get('content-type')).toContain('application/pdf');
+    expect((await scopeRequest(endpoint, 'POST', body, 'engineer')).status).toBe(403);
+    for (const role of ['engineer', 'basic', 'technician'] as const) {
+      await pool.query('INSERT INTO user_project_access(user_id,project_id) VALUES($1,$2)', [
+        accounts.get(role),
+        project,
+      ]);
+    }
+    for (const role of ['technician', 'basic'] as const) {
+      expect((await scopeRequest(endpoint, 'POST', body, role)).status).toBe(403);
+      expect((await scopeRequest(endpoint + '?scope=both', 'GET', undefined, role)).status).toBe(
+        403,
+      );
+    }
+    const issued = await scopeRequest(endpoint, 'POST', body, 'engineer');
+    expect(issued.status).toBe(201);
+    const { issue } = await issued.json();
+    expect(issue).toMatchObject({
+      number: 1,
+      revision: 1,
+      author: 'engineer@equipment.invalid',
+      scheduled: false,
+      ...body,
+    });
+    const repeated = await scopeRequest(endpoint, 'POST', body);
+    expect(repeated.status).toBe(200);
+    expect((await repeated.json()).issue.id).toBe(issue.id);
+    const path = endpoint + '/' + issue.id + '/';
+    const pdf = path + 'pdf?scope=both';
+    const excel = path + 'xlsx?scope=both';
+    expect((await scopeRequest(pdf, 'GET', undefined, 'admin', await createProject())).status).toBe(
+      404,
+    );
+    expect(
+      (await scopeRequest(path + 'pdf?scope=equipment', 'GET', undefined, 'technician')).status,
+    ).toBe(404);
+    const bytes = async (path: string) =>
+      Buffer.from(await (await scopeRequest(path)).arrayBuffer());
+    const original = await bytes(pdf),
+      workbook = await bytes(excel);
+    expect(original.subarray(0, 5).toString()).toBe('%PDF-');
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.load(workbook.buffer);
+    expect(JSON.stringify(book.worksheets[0].getSheetValues())).toContain('PR-0001-R01');
+    expect(JSON.stringify(book.worksheets.map((s) => s.getSheetValues()))).toContain('W-1');
+    await pool.query("UPDATE cables SET tag='CHANGED',pull_date='2026-05-10' WHERE id=$1", [id]);
+    expect((await scopeRequest(current)).status).toBe(409);
+    expect((await scopeRequest(endpoint, 'POST', body)).status).toBe(409);
+    const second = await scopeRequest(endpoint, 'POST', { query, dataVersion: await preview() });
+    expect((await second.json()).issue).toMatchObject({ number: 1, revision: 2 });
+    const archive = await (await scopeRequest(endpoint + '?scope=both')).json();
+    expect(archive.issues.map((row: { revision: number }) => row.revision)).toEqual([2, 1]);
+    expect((await bytes(pdf)).equals(original)).toBe(true);
+    expect((await bytes(excel)).equals(workbook)).toBe(true);
+    const {
+      rows: [saved],
+    } = await pool.query('SELECT snapshot FROM progress_issues WHERE id=$1', [issue.id]);
+    expect(saved.snapshot.preview.dataVersion).toBe(body.dataVersion);
+    expect(saved.snapshot.rules.balance).toContain('Opening');
+    expect(saved.snapshot.stamp.author).toBe('engineer@equipment.invalid');
+    expect(saved.snapshot.equipmentRows.inventory).toEqual([]);
+    expect(JSON.stringify(saved.snapshot.cableRows.inventory)).toContain('W-1');
+    await expect(
+      pool.query("UPDATE progress_issues SET author='other' WHERE id=$1", [issue.id]),
+    ).rejects.toThrow('immutable');
+    await expect(pool.query('DELETE FROM progress_issues WHERE id=$1', [issue.id])).rejects.toThrow(
+      'immutable',
+    );
+  });
+
+  it('blocks issued progress revisions when an opening balance cannot be reconciled', async () => {
+    const id = await cable(1, 'A', 'B');
+    await confirmScope(baseline([initial(id, 1, '2026-04-15')]));
+    const query = { scope: 'cables', period: 'custom', from: '2026-03-28', to: '2026-04-03' };
+    const report = await (
+      await scopeRequest('progress/report?' + new URLSearchParams(query))
+    ).json();
+    expect(report.reconciled).toBe(false);
+    const rejected = await scopeRequest('progress/issues', 'POST', {
+      query,
+      dataVersion: report.dataVersion,
+    });
+    expect(rejected.status).toBe(409);
+    expect((await rejected.json()).error).toContain('reconciliation');
+    expect((await (await scopeRequest('progress/issues?scope=cables')).json()).issues).toEqual([]);
+  });
+
+  it('runs scheduled progress reports only for enabled projects and authorized authors', async () => {
+    const { runSchedules, schedulePeriod } = await import('../services/progress/schedules.js');
+    const query = {
+      scope: 'equipment',
+      period: 'daily',
+      anchor: '2026-04-29',
+      installer: 'Us',
+    } as const;
+    expect(schedulePeriod({ ...query, period: 'weekly' }, '2026-12-31')).toMatchObject({
+      previous: '2026-12-27',
+      nextOn: '2027-01-04',
+    });
+    expect(schedulePeriod({ ...query, period: 'monthly' }, '2024-02-29')).toMatchObject({
+      previous: '2024-01-31',
+      nextOn: '2024-03-01',
+    });
+    const url = 'progress/schedules';
+    const list = 'progress/issues?scope=equipment';
+    for (const role of ['engineer', 'technician', 'basic'] as const) {
+      await pool.query('INSERT INTO user_project_access(user_id,project_id) VALUES($1,$2)', [
+        accounts.get(role),
+        project,
+      ]);
+    }
+    expect(
+      (
+        await scopeRequest(url, 'POST', {
+          query: { scope: 'equipment', period: 'custom', from: query.anchor, to: query.anchor },
+        })
+      ).status,
+    ).toBe(400);
+    expect((await scopeRequest(url, 'POST', { query }, 'technician')).status).toBe(403);
+    const { id, nextOn } = await (await scopeRequest(url, 'POST', { query }, 'engineer')).json();
+    expect(
+      (await scopeRequest(url, 'POST', { query: { ...query, anchor: '2026-04-01' } })).status,
+    ).toBe(409);
+    const now = new Date(nextOn + 'T00:01:00Z');
+    const read = async (role: UserRole = 'admin') =>
+      (await scopeRequest(list, 'GET', undefined, role)).json();
+    await runSchedules(new Date(+now - 120000));
+    const enabled = process.env.WFC_PROGRESS_PROJECTS;
+    vi.stubEnv('WFC_PROGRESS_PROJECTS', randomUUID());
+    await runSchedules(now);
+    vi.stubEnv('WFC_PROGRESS_PROJECTS', enabled);
+    expect((await read()).issues).toHaveLength(0);
+    await Promise.all([runSchedules(now), runSchedules(now)]);
+    await runSchedules(now);
+    const result = await read('technician');
+    expect(result.schedules).toEqual([]);
+    expect(result.issues).toHaveLength(1);
+    expect(result.issues[0]).toMatchObject({
+      scheduled: true,
+      from: new Date(+now - 86400000).toISOString().slice(0, 10),
+      query: { installer: 'Us' },
+    });
+    const file = 'progress/issues/' + result.issues[0].id + '/pdf?scope=equipment';
+    expect((await scopeRequest(file, 'GET', undefined, 'technician')).status).toBe(200);
+    expect((await scopeRequest(file, 'GET', undefined, 'basic')).status).toBe(403);
+    await pool.query('DELETE FROM user_project_access WHERE project_id=$1 AND user_id=$2', [
+      project,
+      accounts.get('engineer'),
+    ]);
+    await runSchedules(new Date(+now + 86400000));
+    expect((await read()).schedules[0].error).toContain('permission');
+    expect(
+      (await scopeRequest(url + '/' + id, 'DELETE', undefined, 'admin', await createProject()))
+        .status,
+    ).toBe(404);
+    expect((await scopeRequest(url + '/' + id, 'DELETE')).status).toBe(204);
+    expect((await read()).issues).toHaveLength(1);
+  });
   it('returns a review protocol instead of approving equal counts with divergent dates or tags', async () => {
     const id = await cable(1, 'A', 'B');
     await pool.query("UPDATE cables SET pull_date='2026-04-30',install_length=74 WHERE id=$1", [
