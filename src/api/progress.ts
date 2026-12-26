@@ -1,4 +1,12 @@
 import {
+  equipmentReportQuery,
+  equipmentDetailsQuery,
+  type EquipmentReport,
+  type EquipmentReportDetails,
+  type EquipmentReportQuery,
+  type EquipmentDetailsQuery,
+} from '../../shared/equipmentReport';
+import {
   reportQuery,
   detailsQuery,
   type ReportQuery,
@@ -35,19 +43,34 @@ export async function fetchCableProgress(
   return report;
 }
 
-export async function fetchPeriod<T extends ReportQuery | DetailsQuery>(
+export type PeriodQuery = ReportQuery | DetailsQuery | EquipmentReportQuery | EquipmentDetailsQuery;
+export type PeriodResponse<T extends PeriodQuery> = T extends EquipmentDetailsQuery
+  ? EquipmentReportDetails
+  : T extends EquipmentReportQuery
+    ? EquipmentReport
+    : T extends DetailsQuery
+      ? CableReportDetails
+      : CableReport;
+export async function fetchPeriod<T extends PeriodQuery>(
   projectId: string,
   token: string,
   query: T,
   signal: AbortSignal,
 ) {
   const details = 'segment' in query;
-  const schema = details ? detailsQuery : reportQuery;
+  const schema =
+    query.scope === 'equipment'
+      ? details
+        ? equipmentDetailsQuery
+        : equipmentReportQuery
+      : details
+        ? detailsQuery
+        : reportQuery;
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(query)) {
     if (value !== undefined) params.set(key, String(value));
   }
-  const response = await request<T extends DetailsQuery ? CableReportDetails : CableReport>(
+  const response = await request<PeriodResponse<T>>(
     '/api/projects/' + projectId + '/progress/' + (details ? 'details' : 'report') + '?' + params,
     { token, signal },
   );

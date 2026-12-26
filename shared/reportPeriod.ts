@@ -111,3 +111,24 @@ export function periodBuckets({ from, to, groupBy }: Period): Range[] {
   }
   return buckets;
 }
+
+export const segments = ['opening', 'work', 'changes', 'closing', 'remaining', 'issues'] as const;
+export type Segment = (typeof segments)[number];
+export type ReportHeader = {
+  projectId: string;
+  timeZone: string;
+  generatedAt: string;
+  dataVersion: string;
+  period: Period;
+};
+
+export const detailFields = {
+  segment: z.enum(segments),
+  bucket: progressDay.optional(),
+  page: z.coerce.number().int().positive().safe().default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(25),
+  dataVersion: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
+};

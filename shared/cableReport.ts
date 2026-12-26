@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { cableGroups, cableStages, progressDay, type CableProgressRow } from './progressReport.js';
-import { periodFields, type Period, type Range } from './reportPeriod.js';
+import { cableGroups, cableStages, type CableProgressRow } from './progressReport.js';
+import { periodFields, detailFields, type ReportHeader, type Range } from './reportPeriod.js';
 
 export const metrics = [
   'cables',
@@ -10,8 +10,7 @@ export const metrics = [
   'missingLengths',
 ] as const;
 export type Metric = (typeof metrics)[number];
-export const segments = ['opening', 'work', 'changes', 'closing', 'remaining', 'issues'] as const;
-export type Segment = (typeof segments)[number];
+export { segments, type Segment } from './reportPeriod.js';
 export const reportQuery = z
   .object({
     scope: z.literal('cables'),
@@ -24,15 +23,8 @@ export const reportQuery = z
 export const detailsQuery = reportQuery
   .extend({
     domain: z.literal('cables').default('cables'),
-    segment: z.enum(segments),
+    ...detailFields,
     metric: z.enum(metrics).optional(),
-    bucket: progressDay.optional(),
-    page: z.coerce.number().int().positive().safe().default(1),
-    pageSize: z.coerce.number().int().min(1).max(100).default(25),
-    dataVersion: z
-      .string()
-      .regex(/^[a-f0-9]{64}$/)
-      .optional(),
   })
   .refine((q) => {
     if (q.bucket && !['work', 'changes', 'closing'].includes(q.segment)) return false;
@@ -52,13 +44,6 @@ export type Amounts = Record<Exclude<Metric, 'pulledMetres'>, number> & {
   pulledMetres: number | null;
 };
 export type Effects = Record<Metric, number>;
-export type ReportHeader = {
-  projectId: string;
-  timeZone: string;
-  generatedAt: string;
-  dataVersion: string;
-  period: Period;
-};
 export type CableReport = ReportHeader & {
   query: ReportQuery;
   coverage: { verifiedFrom: string | null; opening: boolean; closing: boolean };

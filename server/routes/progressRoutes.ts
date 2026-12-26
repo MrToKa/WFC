@@ -1,3 +1,6 @@
+import { equipmentReportQuery, equipmentDetailsQuery } from '../../shared/equipmentReport.js';
+import { readEquipmentHistory } from '../services/progress/equipmentHistory.js';
+import { buildEquipmentReport } from '../services/progress/equipment.js';
 import { reportQuery, detailsQuery } from '../../shared/cableReport.js';
 import { PeriodError, reportPeriod } from '../../shared/reportPeriod.js';
 import { buildCableReport } from '../services/progress/report.js';
@@ -73,29 +76,41 @@ export function progressReport(view: 'report' | 'details') {
   return async (req: Request, res: Response): Promise<void> => {
     const { projectId } = req.params;
     const timeZone = progressTimeZone(projectId);
-    const parsed = (view === 'details' ? detailsQuery : reportQuery).safeParse(req.query);
+    const schema =
+      req.query.scope === 'equipment'
+        ? view === 'details'
+          ? equipmentDetailsQuery
+          : equipmentReportQuery
+        : view === 'details'
+          ? detailsQuery
+          : reportQuery;
+    const parsed = schema.safeParse(req.query);
     res.setHeader('Cache-Control', 'private, no-store');
     if (!parsed.success) {
-      res
-        .status(400)
-        .json({ error: 'Select a valid cable report period, filters and detail segment.' });
+      res.status(400).json({ error: 'Select a valid report period, filters and detail segment.' });
       return;
     }
     try {
       const query = parsed.data;
       const period = reportPeriod(query, siteDay(timeZone));
-      const register = await readReportRegister(pool, projectId, period);
-      if (!register) {
+      const result = await loadPeriod();
+      if (res.destroyed) return;
+      if (!result) {
         res.status(404).json({ error: 'Project not found' });
         return;
       }
-      if (res.destroyed) return;
-      const { report, details } = buildCableReport(register, {
-        projectId,
-        timeZone,
-        period,
-        query,
-      });
+      async function loadPeriod() {
+        if (query.scope === 'equipment') {
+          const items = await readEquipmentHistory(pool, projectId);
+          if (items && !res.destroyed)
+            return buildEquipmentReport(items, { projectId, timeZone, period, query });
+        } else {
+          const register = await readReportRegister(pool, projectId, period);
+          if (register && !res.destroyed)
+            return buildCableReport(register, { projectId, timeZone, period, query });
+        }
+      }
+      const { report, details } = result;
       if (details?.query.dataVersion && details.query.dataVersion !== report.dataVersion) {
         res.status(409).json({ error: 'The register changed. Refresh the report.' });
         return;
@@ -103,7 +118,7 @@ export function progressReport(view: 'report' | 'details') {
       res.json(details ?? report);
     } catch (error) {
       if (error instanceof PeriodError) res.status(400).json({ error: error.message });
-      else res.status(500).json({ error: 'Could not load the cable report.' });
+      else res.status(500).json({ error: 'Could not load the progress report.' });
     }
   };
 }

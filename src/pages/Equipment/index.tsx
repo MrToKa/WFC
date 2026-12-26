@@ -207,6 +207,11 @@ function Details({
             ← Back to Cable List
           </Link>
         )}
+        {typeof state?.progressSearch === 'string' && state.progressSearch.startsWith('?') && (
+          <Link className={styles.link} to={path + state.progressSearch}>
+            ← Back to progress report
+          </Link>
+        )}
         <Link className={styles.link} to={path + '?' + backParams}>
           ← Back to Equipment
         </Link>

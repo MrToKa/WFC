@@ -566,6 +566,104 @@ describe.skipIf(process.env.WFC_EQUIPMENT_POSTGRES !== '1')('Equipment HTTP and 
     expect(partial.list.rows[0].members).toHaveLength(2);
     expect((await on('04-30')).list.rows[0].date).toBe('2026-04-30');
     expect((await on('05-01')).total.installation).toEqual({ done: 2, total: 2 });
+    const q = 'scope=equipment&period=custom&from=2026-04-28&to=2026-05-01';
+    const result = await scopeRequest('progress/report?' + q);
+    expect(result.status).toBe(200);
+    const period = await result.json();
+    for (const bucket of period.breakdown) {
+      const dashboard = await on(bucket.to.slice(5));
+      expect(bucket.closing).toMatchObject(dashboard.total);
+    }
+    expect(period).toMatchObject({
+      reconciled: true,
+      totals: {
+        work: { installation: 1, process: 1, physical: 2, members: 2 },
+        changes: { installation: 1, process: 1 },
+        closing: { installation: { total: 2, done: 2 } },
+      },
+    });
+    const details = await scopeRequest(
+      'progress/details?' +
+        q +
+        '&segment=closing&metric=installation&state=Partial&bucket=2026-04-29&dataVersion=' +
+        period.dataVersion,
+    );
+    expect(await details.json()).toMatchObject({
+      count: 1,
+      rows: [{ assemblyCode: 'PAIR', state: 'Partial', work: { done: 1, total: 2 } }],
+    });
+  });
+  it('isolates versioned equipment report pages, assignments and scopes and preserves HP/LP responsibility', async () => {
+    const hp = { id: randomUUID(), code: 'HP', installedBy: 'Us', installedDate: '2026-04-30' };
+    const lp = {
+      id: randomUUID(),
+      code: 'LP',
+      installedBy: 'Contractor',
+      installedDate: '2026-05-02',
+    };
+    const payload = {
+      ...input('PT'),
+      installedBy: 'Us',
+      effectiveFrom: '2026-04-01',
+      installedDate: '2026-04-29',
+      process: { status: 'required', points: [hp, lp] },
+    };
+    const created = await request('POST', '', payload);
+    expect(created.status).toBe(201);
+    const query = 'scope=equipment&period=custom&from=2026-04-30&to=2026-05-02';
+    const summary = 'progress/report?' + query;
+    const details = 'progress/details?' + query + '&segment=work&metric=physical&pageSize=1';
+    for (const role of ['basic', 'technician'] as const) {
+      expect((await scopeRequest(summary, 'GET', undefined, role)).status).toBe(403);
+      await pool.query('INSERT INTO user_project_access(user_id,project_id) VALUES ($1,$2)', [
+        accounts.get(role),
+        project,
+      ]);
+      for (const path of [summary, details]) {
+        expect((await scopeRequest(path, 'GET', undefined, role)).status).toBe(200);
+        expect((await scopeRequest(path + '&scope=cables', 'GET', undefined, role)).status).toBe(
+          403,
+        );
+        expect(
+          (await scopeRequest(path.replace('equipment', 'cables'), 'GET', undefined, role)).status,
+        ).toBe(403);
+        expect(
+          (await scopeRequest(path, 'GET', undefined, role, await createProject())).status,
+        ).toBe(403);
+      }
+    }
+    for (const invalid of ['&category=missing', '&mto=MV', '&installer=invalid'])
+      expect((await scopeRequest(summary + invalid)).status).toBe(400);
+    expect((await scopeRequest(details + '&domain=cables')).status).toBe(400);
+    const report = await (await scopeRequest(summary, 'GET', undefined, 'engineer')).json();
+    expect(report.totals.work).toMatchObject({ process: 1, points: 1, physical: 2 });
+    expect(report.breakdown[2].work).toMatchObject({ process: 0, points: 0, physical: 1 });
+    const versioned = details + '&dataVersion=' + report.dataVersion;
+    for (const [index, point] of [hp, lp].entries()) {
+      const page = await (await scopeRequest(versioned + '&page=' + (index + 1))).json();
+      expect(page).toMatchObject({
+        pages: 2,
+        count: 2,
+        rows: [{ day: point.installedDate, members: [{ points: [point] }] }],
+      });
+    }
+    expect(await history(created.data.id)).toHaveLength(1);
+    expect(
+      (
+        await request('PATCH', '/' + created.data.id, {
+          ...payload,
+          expectedVersion: 1,
+          installedBy: 'Others',
+          effectiveFrom: '2026-05-01',
+        })
+      ).status,
+    ).toBe(200);
+    expect((await scopeRequest(versioned)).status).toBe(409);
+    const updated = await (await scopeRequest(summary)).json();
+    expect(updated.totals.changes.installation).toBe(-1);
+    expect(updated.totals.closing).toMatchObject(
+      (await request('GET', '/progress?asOf=2026-05-02')).data.total,
+    );
   });
   it('reviews both sides of transfers, preserving dated membership and versions', async () => {
     const a = await create('TE'),

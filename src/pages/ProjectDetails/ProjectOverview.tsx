@@ -1,4 +1,4 @@
-import { CablePeriodReport } from './ProgressReports/CablePeriodReport';
+import { PeriodReport } from './ProgressReports/PeriodReport';
 import { useProgressParams } from './progressParams';
 import { CableProgress } from './CableProgress';
 import { progressDay, siteDay } from '../../../shared/progressReport';
@@ -94,11 +94,13 @@ export function ProjectOverview({
   token,
   timeZone = 'UTC',
   canReadReports = false,
+  canReadEquipmentReports = false,
 }: {
   projectId: string;
   token: string;
   timeZone?: string;
   canReadReports?: boolean;
+  canReadEquipmentReports?: boolean;
 }) {
   const [params, setParams] = useSearchParams();
   const reports = useProgressParams('report');
@@ -134,9 +136,11 @@ export function ProjectOverview({
     return () => controller.abort();
   }, [projectId, token, revision]);
 
-  if (canReadReports && reports.values.period) {
+  const reportAccess = canReadReports || canReadEquipmentReports;
+  if (reportAccess && reports.values.period) {
     return (
-      <CablePeriodReport
+      <PeriodReport
+        canReadCables={canReadReports}
         key={projectId}
         projectId={projectId}
         token={token}
@@ -151,10 +155,16 @@ export function ProjectOverview({
     <div className={styles.stack}>
       <div className={styles.header}>
         <h2 className={styles.title}>Overview</h2>
-        {canReadReports && (
+        {reportAccess && (
           <Button
             appearance="primary"
-            onClick={() => reports.select({ period: 'daily', anchor: date })}
+            onClick={() =>
+              reports.select({
+                scope: canReadReports ? 'cables' : 'equipment',
+                period: 'daily',
+                anchor: date,
+              })
+            }
           >
             Progress report
           </Button>

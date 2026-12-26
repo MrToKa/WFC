@@ -15,18 +15,22 @@ import type {
   DashboardCounts,
 } from '../../shared/equipmentDashboard.js';
 
-type Version = {
+export type EquipmentVersion = {
   day: string;
   snapshot: EquipmentItem;
-  assemblyId: string | null;
-  assemblyCode: string | null;
+  assemblyId?: string | null;
+  assemblyCode?: string | null;
 };
-type Member = DashboardMember & { assemblyId?: string; assemblyCode?: string };
+export type Member = DashboardMember & { assemblyId?: string; assemblyCode?: string };
 
 // An assignment starts on its effective day. Work entered later is credited to
 // its actual calendar date. Archiving and point removal close their scopes on
 // the day of the edit, without removing earlier work from historical reports.
-export function memberAt(versions: Version[], day: string): Member | undefined {
+export function memberAt(
+  versions: EquipmentVersion[],
+  day: string,
+  membership?: { id: string; code: string },
+): Member | undefined {
   const first = versions[0];
   let identity = first.snapshot,
     archived = identity.archived,
@@ -88,8 +92,8 @@ export function memberAt(versions: Version[], day: string): Member | undefined {
     installedBy: owner.installedBy ?? 'Others',
     points: active,
     reasons,
-    assemblyId: first.assemblyId ?? undefined,
-    assemblyCode: first.assemblyCode ?? undefined,
+    assemblyId: membership?.id ?? first.assemblyId ?? undefined,
+    assemblyCode: membership?.code ?? first.assemblyCode ?? undefined,
   };
 }
 function counts(): DashboardCounts {
@@ -101,17 +105,12 @@ function counts(): DashboardCounts {
     clarify: { done: 0, total: 0 },
   };
 }
-export function aggregate(
-  projectId: string,
-  query: DashboardQuery,
+// Dashboard and period reports share the same counting units and completion rules.
+export function visitDashboardRows(
   members: Member[],
-): EquipmentDashboard {
-  const total = counts(),
-    categories = Object.fromEntries(
-      equipmentCategories.map((c) => [c, counts()]),
-    ) as EquipmentDashboard['categories'];
+  visit: (metric: DashboardMetric, row: DashboardRow) => void,
+) {
   const groups = new Map<string, Member[]>();
-  const results: DashboardRow[] = [];
   function record(
     metric: DashboardMetric,
     id: string,
@@ -119,19 +118,9 @@ export function aggregate(
     work: ReturnType<typeof completion>,
   ) {
     if (!work.total) return;
-    const { category, assemblyCode, assemblyId } = items[0];
+    const { assemblyCode, assemblyId } = items[0];
     const state = work.done === work.total ? 'Complete' : work.done ? 'Partial' : 'Waiting';
-    for (const counter of [total[metric], categories[category][metric]]) {
-      counter.total++;
-      if (state === 'Complete') counter.done++;
-    }
-    if (
-      query.metric !== metric ||
-      (query.category && category !== query.category) ||
-      (query.state && state !== query.state)
-    )
-      return;
-    results.push({
+    visit(metric, {
       id,
       assemblyCode,
       assemblyId,
@@ -168,6 +157,30 @@ export function aggregate(
       completion(items.flatMap((i) => i.points.filter((p) => isOwnInstaller(p.installedBy)))),
     );
   }
+}
+export function aggregate(
+  projectId: string,
+  query: DashboardQuery,
+  members: Member[],
+): EquipmentDashboard {
+  const total = counts(),
+    categories = Object.fromEntries(
+      equipmentCategories.map((c) => [c, counts()]),
+    ) as EquipmentDashboard['categories'];
+  const results: DashboardRow[] = [];
+  visitDashboardRows(members, (metric, row) => {
+    const category = row.members[0].category;
+    for (const counter of [total[metric], categories[category][metric]]) {
+      counter.total++;
+      if (row.state === 'Complete') counter.done++;
+    }
+    if (
+      query.metric === metric &&
+      (!query.category || category === query.category) &&
+      (!query.state || row.state === query.state)
+    )
+      results.push(row);
+  });
   const count = results.length,
     pages = Math.max(1, Math.ceil(count / 25)),
     page = Math.min(query.page, pages);
@@ -186,7 +199,7 @@ export async function equipmentDashboard(
   project: string,
   query: DashboardQuery,
 ) {
-  const { rows } = await db.query<Version>(
+  const { rows } = await db.query<EquipmentVersion>(
     `
  SELECT to_char(v.changed_at AT TIME ZONE 'UTC','YYYY-MM-DD') AS day,v.snapshot-'clientValues' AS snapshot,
  m.assembly_id AS "assemblyId",a.code AS "assemblyCode"
@@ -198,7 +211,7 @@ export async function equipmentDashboard(
     [project, query.asOf],
   );
   const members: Member[] = [];
-  for (let i = 0; i < rows.length;) {
+  for (let i = 0; i < rows.length; ) {
     let j = i + 1;
     while (j < rows.length && rows[j].snapshot.id === rows[i].snapshot.id) j++;
     const member = memberAt(rows.slice(i, j), query.asOf);

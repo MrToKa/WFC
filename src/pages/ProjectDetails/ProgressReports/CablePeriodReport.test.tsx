@@ -1,3 +1,5 @@
+import { buildEquipmentReport } from '../../../../server/services/progress/equipment';
+import { equipmentDetailsQuery, equipmentReportQuery } from '../../../../shared/equipmentReport';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
@@ -23,6 +25,37 @@ function response(path: string) {
   if (u.pathname.endsWith('/overview'))
     return { projectId, cables: {}, trays: {}, network: {}, recent: [] };
   const isDetails = u.pathname.endsWith('/details');
+  if (u.searchParams.get('scope') === 'equipment') {
+    const query = (isDetails ? equipmentDetailsQuery : equipmentReportQuery).parse(
+      Object.fromEntries(u.searchParams),
+    );
+    const result = buildEquipmentReport(
+      ['TE', 'TT'].map((id, i) => ({
+        id,
+        versions: [
+          {
+            day: '2026-04-01',
+            snapshot: {
+              id,
+              tag: id,
+              category: 'instruments',
+              projectId,
+              orderNo: '01',
+              supplierName: 'Vendor',
+              installedBy: 'Us',
+              installedDate: i ? '2026-07-04' : '2026-07-02',
+              version: 1,
+              archived: false,
+              number: i + 1,
+            },
+          },
+        ],
+        memberships: [{ id: 'pair', code: 'PAIR', from: '2026-04-01', until: null }],
+      })),
+      { projectId, query, timeZone: 'UTC', period: reportPeriod(query, today) },
+    );
+    return isDetails ? result.details : result.report;
+  }
   const query = (isDetails ? detailsQuery : reportQuery).parse(Object.fromEntries(u.searchParams));
   const result = buildCableReport(
     {
@@ -56,10 +89,15 @@ function response(path: string) {
 function Location() {
   return <output data-testid="search">{useLocation().search}</output>;
 }
-const project = (id: string, access = true) => (
+const project = (id: string, access = true, equipment = false) => (
   <MemoryRouter initialEntries={['/?asOf=2026-07-02&cable.filter=onlyTo']}>
     <FluentProvider theme={webLightTheme}>
-      <ProjectOverview projectId={id} token="token" canReadReports={access} />
+      <ProjectOverview
+        projectId={id}
+        token="token"
+        canReadReports={access}
+        canReadEquipmentReports={equipment}
+      />
       <Location />
     </FluentProvider>
   </MemoryRouter>
@@ -140,4 +178,58 @@ it('rejects mismatched results, retries and drops stale project requests', async
     vi.mocked(request).mock.calls.find(([p]) => p.includes('/p/progress/report'))?.[1]?.signal
       ?.aborted,
   ).toBe(true);
+});
+
+it('switches scope on the same day and drills into partial assemblies without future dates or cable filters', async () => {
+  vi.mocked(request)
+    .mockReset()
+    .mockImplementation(async (path) => response(path));
+  render(project('p'));
+  fireEvent.click(screen.getByText('Progress report'));
+  await screen.findByText('Reconciled');
+  change('MTO', 'LV');
+  change('Scope', 'equipment');
+  await screen.findByLabelText('Equipment period summary');
+  expect(screen.getByLabelText('Anchor date')).toHaveValue('2026-07-02');
+  expect(screen.queryByLabelText('MTO')).toBeNull();
+  expect(screen.getByTestId('search')).not.toHaveTextContent('report.mto');
+  expect(screen.queryByText(/%/)).toBeNull();
+  fireEvent.click(screen.getByLabelText('Partial Installation 1'));
+  const details = await screen.findByLabelText('Equipment report details');
+  expect(within(details).getByText('Assembly PAIR', { exact: false })).toBeInTheDocument();
+  expect(within(details).getByRole('link', { name: 'TE · 01' })).toHaveAttribute(
+    'href',
+    '/projects/p/equipment/TE',
+  );
+  expect(details).not.toHaveTextContent('2026-07-04');
+  expect(screen.getByLabelText('Completion state')).toHaveValue('Partial');
+  change('Completion state', 'Waiting');
+  await screen.findByText('No matching rows.');
+  change('Period', 'weekly');
+  await screen.findByText('2026-06-29 – 2026-07-05');
+  expect(screen.getByLabelText('Work Member installations 2')).toBeInTheDocument();
+  expect(screen.getByLabelText('Work Installation 1')).toBeInTheDocument();
+  change('Category', 'buttons');
+  await screen.findByLabelText('Equipment period summary');
+  expect(screen.queryByLabelText('Work Installation 1')).toBeNull();
+  change('Scope', 'cables');
+  await screen.findByText('Reconciled');
+  expect(screen.getByTestId('search')).not.toHaveTextContent('report.category');
+});
+it('limits equipment readers to equipment and keeps physical, work and issue drill-downs separate', async () => {
+  vi.mocked(request)
+    .mockReset()
+    .mockImplementation(async (path) => response(path));
+  render(project('p', false, true));
+  fireEvent.click(screen.getByText('Progress report'));
+  await screen.findByLabelText('Equipment period summary');
+  expect(screen.queryByLabelText('Scope')).toBeNull();
+  fireEvent.click(screen.getByText('To clarify · 2'));
+  expect(await screen.findAllByText('Process connection count unknown')).toHaveLength(2);
+  fireEvent.click(screen.getByText('All operations'));
+  await screen.findByText('Work (1)');
+  change('Installer', 'Others');
+  await screen.findByLabelText('Equipment period summary');
+  expect(screen.queryByLabelText('Report details')).toBeNull();
+  expect(vi.mocked(request).mock.calls.some(([path]) => path.includes('scope=cables'))).toBe(false);
 });
