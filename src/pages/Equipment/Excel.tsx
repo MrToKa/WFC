@@ -27,7 +27,6 @@ import {
   importWorkbook,
   saveColumns,
   type EquipmentCategory,
-  type EquipmentSupplier,
 } from '@/api/equipment';
 import { downloadBlob } from '@/pages/Materials/Materials.utils';
 import { RevisionFields, RevisionReview, newRevision } from './RevisionReview';
@@ -172,15 +171,12 @@ export function ManageColumns({
                       onClick={() =>
                         setFields([
                           ...fields,
-                          ...Array.from(
-                            { length: Number(count) - active },
-                            (): ClientField => ({
-                              id: generateId(),
-                              name: '',
-                              type: 'text',
-                              active: true,
-                            }),
-                          ),
+                          ...Array.from({ length: Number(count) - active }, (): ClientField => ({
+                            id: generateId(),
+                            name: '',
+                            type: 'text',
+                            active: true,
+                          })),
                         ])
                       }
                     >
@@ -270,12 +266,7 @@ export function ManageColumns({
   );
 }
 
-export function ImportExcel({
-  projectId,
-  category,
-  suppliers,
-  refresh,
-}: Edit & { suppliers: EquipmentSupplier[] }) {
+export function ImportExcel({ projectId, category, refresh }: Edit) {
   const styles = useStyles();
   const [open, setOpen] = useState(false);
   const [file, setFile] = useState<File>();
@@ -359,19 +350,11 @@ export function ImportExcel({
                         />
                       </label>
                       <Field label="Default supplier for blank cells">
-                        <Select
-                          value={options.supplierId ?? ''}
-                          onChange={(_, d) => update({ supplierId: d.value || undefined })}
-                        >
-                          <option value="">Keep existing</option>
-                          {suppliers
-                            .filter((s) => s.active)
-                            .map((s) => (
-                              <option value={s.id} key={s.id}>
-                                {s.name}
-                              </option>
-                            ))}
-                        </Select>
+                        <Input
+                          maxLength={500}
+                          value={options.supplierName ?? ''}
+                          onChange={(_, d) => update({ supplierName: d.value || undefined })}
+                        />
                       </Field>
                       <Field label="Effective from for blank dates">
                         <Input

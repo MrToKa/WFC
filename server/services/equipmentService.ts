@@ -36,11 +36,11 @@ const selectItems = `
       ELSE i.attributes->'process' END,
     'id',i.id,'projectId',i.project_id,'number',i.number,'version',i.version,
     'tag',i.tag,'orderNo',i.order_no,'element',i.element,'category',i.category,
-    'supplierId',s.id,'supplierName',s.name,'archived',i.archived
+    'supplierId',s.id,'supplierName',COALESCE(i.supplier_name,s.name),'archived',i.archived
   )) AS item
   FROM equipment_items i
   LEFT JOIN equipment_items support ON support.project_id=i.project_id AND support.id=i.mounted_on_equipment_id
-  JOIN equipment_suppliers s ON s.project_id=i.project_id AND s.id=i.supplier_id
+  LEFT JOIN equipment_suppliers s ON s.project_id=i.project_id AND s.id=i.supplier_id
   JOIN equipment_components c ON c.project_id=i.project_id AND c.id=i.component_id
   WHERE i.project_id=$1`;
 
@@ -227,6 +227,7 @@ export async function saveVersion(
   const {
     category,
     supplierId,
+    supplierName: _supplierName,
     tag,
     orderNo,
     element,
@@ -251,6 +252,7 @@ export async function saveVersion(
         : await allocateNumber(db, projectId, category),
     version: previous?.version ?? 0,
   };
+  if (!supplierId) delete item.supplierId;
   const points = pointsOf(process);
   if (process?.status === 'required') {
     const prior = new Map(pointsOf(previous?.process).map((p) => [p.id, p]));
@@ -276,13 +278,14 @@ export async function saveVersion(
   await db.query(
     `
     INSERT INTO equipment_items(project_id,id,component_id,category,number,tag,order_no,order_key,
-      element,element_key,supplier_id,attributes,archived,version,installed_by,installed_date,mounted_on_equipment_id)
-    SELECT $1,$2,c.id,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17 FROM equipment_components c
+      element,element_key,supplier_id,attributes,archived,version,installed_by,installed_date,mounted_on_equipment_id,supplier_name)
+    SELECT $1,$2,c.id,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18 FROM equipment_components c
       WHERE c.project_id=$1 AND c.tag_key=$3
     ON CONFLICT(project_id,id) DO UPDATE SET
       component_id=EXCLUDED.component_id, category=EXCLUDED.category, number=EXCLUDED.number,
       tag=EXCLUDED.tag, order_no=EXCLUDED.order_no, order_key=EXCLUDED.order_key,
       element=EXCLUDED.element, element_key=EXCLUDED.element_key, supplier_id=EXCLUDED.supplier_id,
+      supplier_name=EXCLUDED.supplier_name,
       mounted_on_equipment_id=EXCLUDED.mounted_on_equipment_id,installed_by=EXCLUDED.installed_by, installed_date=EXCLUDED.installed_date, attributes=EXCLUDED.attributes, archived=EXCLUDED.archived, version=EXCLUDED.version`,
     [
       projectId,
@@ -302,6 +305,7 @@ export async function saveVersion(
       installedBy ?? 'Others',
       installedDate ?? null,
       mountedOnId ?? null,
+      supplierId ? null : supplierName,
     ],
   );
   if (!isDeepStrictEqual(previous?.clientValues, clientValues)) {
@@ -358,13 +362,20 @@ export async function saveEquipment(
       409,
       'This equipment has changed. Refresh and review the current version.',
     );
-  const supplier = await supplierById(db, projectId, input.supplierId);
-  if (!supplier || (!supplier.active && previous?.supplierId !== supplier.id))
-    throw new EquipmentError(400, 'Choose an active supplier from this project.');
+  const supplier =
+    input.supplierId && !input.supplierName
+      ? await supplierById(db, projectId, input.supplierId)
+      : undefined;
+  if (
+    input.supplierId &&
+    !input.supplierName &&
+    (!supplier || (!supplier.active && previous?.supplierId !== supplier.id))
+  )
+    throw new EquipmentError(400, 'Enter a supplier name in Supplied by.');
+  const supplierName = input.supplierName ?? supplier?.name;
+  if (!supplierName) throw new EquipmentError(400, 'Supplied by is required.');
   if (previous?.assemblyId && (input.archived || previous.category !== input.category))
     throw new EquipmentError(409, 'Remove the item from its assembly first.');
-  if (previous && previous.supplierId !== supplier.id && !input.installedBy)
-    throw new EquipmentError(400, 'Confirm Installed by after changing supplier.');
   const process =
     input.process ?? (input.category === 'instruments' ? previous?.process : undefined);
   if (
@@ -378,7 +389,7 @@ export async function saveEquipment(
   // correction alone must not silently restart an existing assignment.
   const today = new Date().toISOString().slice(0, 10);
   const installedBy =
-    input.installedBy ?? previous?.installedBy ?? (supplier.own ? 'Us' : 'Others');
+    input.installedBy ?? previous?.installedBy ?? (supplier?.own ? 'Us' : 'Others');
   const earliest = [today, input.installedDate, ...pointsOf(process).map((p) => p.installedDate)]
     .filter((d): d is string => !!d)
     .sort()[0];
@@ -425,7 +436,7 @@ export async function saveEquipment(
     installedDate:
       input.installedDate === undefined ? previous?.installedDate : input.installedDate,
     process,
-    supplierId: supplier.id,
+    supplierId: supplier?.id,
     archived: input.archived ?? previous?.archived ?? false,
   };
   if (!candidate.clientValues) delete candidate.clientValues;
@@ -458,7 +469,7 @@ export async function saveEquipment(
       );
     throw new EquipmentError(409, 'Confirm a distinct Element for each matching item.', peers);
   }
-  if (!confirmed.length) return saveVersion(context, candidate, supplier.name, previous);
+  if (!confirmed.length) return saveVersion(context, candidate, supplierName, previous);
 
   const codes = new Map(confirmed.map((row) => [row.id, row.element]));
   const items: EquipmentItem[] = [];
@@ -468,7 +479,7 @@ export async function saveEquipment(
     items.push(await saveVersion(context, { ...fields, element }, supplierName, peer));
   }
   candidate.element = codes.get(null)!;
-  const item = await saveVersion(context, candidate, supplier.name, previous);
+  const item = await saveVersion(context, candidate, supplierName, previous);
   for (const row of [...items, item]) {
     await db.query(
       `

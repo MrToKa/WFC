@@ -1433,6 +1433,29 @@ describe.skipIf(process.env.WFC_EQUIPMENT_POSTGRES !== '1')('Equipment HTTP and 
     );
     return { status: res.status, ...(await res.json()) };
   }
+  it('imports free text without registering companies and explains new row numbers', async () => {
+    const book = await workbook('template?category=panels');
+    const sheet = book.worksheets[0];
+    const names = { supplierName: 'KVT', installedBy: '2JCP' };
+    fill(sheet, 2, {
+      'No.': '1',
+      Tag: '+FU10',
+      'Order No.': 'TEST-10',
+      'Supplied by': names.supplierName,
+      'Installed by': names.installedBy,
+    });
+    const preview = (token?: string) =>
+      book.xlsx.writeBuffer().then((bytes) => upload(bytes, token, {}, 'panels'));
+    expect((await preview()).rows[0].changes.join(' ')).toContain('Clear No.');
+    fill(sheet, 2, { 'No.': null });
+    const bytes = await book.xlsx.writeBuffer();
+    const plan = await upload(bytes, undefined, {}, 'panels');
+    expect(plan.token).toBeTruthy();
+    expect((await upload(bytes, plan.token, {}, 'panels')).committed).toBe(true);
+    const item = (await request('GET', '?category=panels')).data.items[0];
+    expect(item).toMatchObject(names);
+    expect(item.supplierId).toBeUndefined();
+  });
   it('freezes published rows, supports and fields, rejects stale publication and replays safely', async () => {
     const category = 'instruments',
       date = '2026-06-01',

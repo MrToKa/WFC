@@ -100,7 +100,6 @@ export function equipmentBook(
       showErrorMessage: !custom,
     });
   };
-  list('installedBy', ['Us', 'Others']);
   list('assembly', ['Yes', 'No']);
   if (category === 'others') list('equipmentType', ['Instrument Rack'], true);
   if (category === 'instruments')
@@ -118,7 +117,7 @@ export function equipmentBook(
     'Use text for Tag, Order No. and identifiers. Keep leading zeros. Do not enter formulas.',
     'Dates: Excel dates, YYYY-MM-DD or DD.MM.YYYY. Leave optional cells blank to keep stored values.',
     'New rows: leave No., Equipment ID and Record version blank. Keep these fields on exported rows.',
-    'Supplied by must match a project supplier. Choose a default during review if needed.',
+    'Supplied by and Installed by accept free text, e.g. KVT and 2JCP. For new items, blank Installed by defaults to Others.',
     'Assembly: Yes requires a code. No removes membership. Mounted on accepts a unique tag or ID.',
     'Use WFC to clear fields or detach a support.',
     ...(category === 'instruments'
@@ -169,7 +168,12 @@ export function rackBook(project: string, rack: EquipmentItem, items: EquipmentI
   );
   return book;
 }
-export type SheetRow = { row: number; values: Record<string, string>; errors: string[] };
+export type SheetRow = {
+  numberCell?: string;
+  row: number;
+  values: Record<string, string>;
+  errors: string[];
+};
 function read(sheet: ExcelJS.Worksheet, labels: Record<string, string>, dates: Set<string>) {
   const byName = new Map(Object.entries(labels).map(([key, name]) => [equipmentKey(name), key]));
   const keys = new Map<number, string>();
@@ -185,6 +189,7 @@ function read(sheet: ExcelJS.Worksheet, labels: Record<string, string>, dates: S
   sheet.eachRow((row, n) => {
     if (n === 1) return;
     const values: Record<string, string> = {};
+    let numberCell: string | undefined;
     const errors: string[] = [];
     row.eachCell((cell, index) => {
       const key = keys.get(index);
@@ -192,6 +197,7 @@ function read(sheet: ExcelJS.Worksheet, labels: Record<string, string>, dates: S
         errors.push('Missing column heading at ' + cell.address);
         return;
       }
+      if (key === 'number') numberCell = cell.address;
       const value = cell.value;
       if (cell.type === ExcelJS.ValueType.Formula || cell.type === ExcelJS.ValueType.Error) {
         errors.push(labels[key] + ': use a text cell, not a formula or error.');
@@ -213,7 +219,8 @@ function read(sheet: ExcelJS.Worksheet, labels: Record<string, string>, dates: S
         text = text.padStart(cell.numFmt.length, '0');
       if (text) values[key] = text;
     });
-    if (Object.keys(values).length || errors.length) rows.push({ row: n, values, errors });
+    if (Object.keys(values).length || errors.length)
+      rows.push({ row: n, values, errors, numberCell });
   });
   return rows;
 }
