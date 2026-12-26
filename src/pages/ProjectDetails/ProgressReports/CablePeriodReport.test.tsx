@@ -391,3 +391,24 @@ it('blocks final issue when reconciliation fails and keeps current PDF export av
   await screen.findByRole('alert');
   expect(vi.mocked(downloadFile).mock.calls[0][0]).toContain('/progress/export.pdf?dataVersion=');
 });
+it('opens Weekly MTO from Overview and preserves the layout across navigation and filtering', async () => {
+  vi.mocked(request)
+    .mockReset()
+    .mockImplementation(async (path) => response(path));
+  render(project('p'));
+  fireEvent.click(screen.getByText('Detailed weekly report'));
+  const matrix = await screen.findByLabelText('Weekly MTO by cable type');
+  expect(matrix).toHaveTextContent('Connection · pcs');
+  expect(matrix).toHaveTextContent('0.5');
+  fireEvent.click(screen.getByLabelText('Previous period'));
+  await screen.findByText('2026-06-22 – 2026-06-28');
+  change('MTO', 'Control');
+  await screen.findByText('No cables match these filters.');
+  expect(screen.getByTestId('search')).toHaveTextContent('report.layout=mto');
+  expect(screen.queryByLabelText('Period')).toBeNull();
+  expect(screen.queryByLabelText('Scope')).toBeNull();
+  fireEvent.click(screen.getByText('Back to overview'));
+  fireEvent.click(screen.getByText('Progress report'));
+  await screen.findByLabelText('Cable period summary');
+  expect(screen.getByTestId('search')).not.toHaveTextContent('report.layout=mto');
+});

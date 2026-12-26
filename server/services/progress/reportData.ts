@@ -12,6 +12,8 @@ export type Membership = {
   reason: string;
 };
 export type ReportCable = ProgressCable & {
+  designLength?: number | null;
+  delivery?: string | null;
   typeId: string | null;
   typeName: string | null;
   periods: Membership[];
@@ -31,7 +33,7 @@ export const reportRegisterSql = `
         CROSS JOIN LATERAL jsonb_populate_record(NULL::cables,a.snapshot) c
       WHERE a.project_id=$1 AND a.removed_on>=$2::date
     ), facts AS (
-      SELECT id,cable_id AS number,tag,revision,from_location AS "fromLocation",
+      SELECT id,cable_id AS number,tag,revision,delivery,design_length AS "designLength",from_location AS "fromLocation",
         to_location AS "toLocation",cable_type_id AS "typeId",archived,old_type,${progressFields}
       FROM inventory
     )

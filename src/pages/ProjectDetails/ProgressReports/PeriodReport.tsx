@@ -1,3 +1,4 @@
+import { WeeklyMtoTable } from './WeeklyMtoTable';
 import {
   bothQuery,
   bothDetailsQuery,
@@ -98,6 +99,7 @@ export function PeriodReport({
   const [revision, reload] = useState(0);
   const ref = useRef<HTMLElement>(null);
   const scope = canReadCables ? (v.scope ?? 'cables') : 'equipment';
+  const mtoLayout = scope === 'cables' && v.layout === 'mto';
   const equipment = scope === 'equipment';
   const both = scope === 'both';
   const parsed = (both ? bothQuery : equipment ? equipmentReportQuery : reportQuery)
@@ -143,6 +145,7 @@ export function PeriodReport({
   function scopeFilters(scope: string) {
     return {
       scope,
+      ...(scope === 'cables' && mtoLayout && { layout: 'mto' }),
       ...(scope !== 'cables' && { category: v.category, installer: v.installer }),
       ...(scope !== 'equipment' && { mto: v.mto, typeId: v.typeId, status: v.status }),
     };
@@ -204,7 +207,9 @@ export function PeriodReport({
             ))}
           </div>
         )}
-        {'types' in part ? (
+        {'types' in part && part.weeklyMto ? (
+          <WeeklyMtoTable report={part.weeklyMto} />
+        ) : 'types' in part ? (
           <Summary report={part} inspect={inspect(key)} />
         ) : (
           <EquipmentSummary report={part} inspect={inspect(key)} />
@@ -237,7 +242,7 @@ export function PeriodReport({
           </section>
         )}
 
-        {'types' in part ? (
+        {'types' in part && part.weeklyMto ? null : 'types' in part ? (
           <Breakdown report={part} inspect={inspect(key)} />
         ) : (
           <EquipmentBreakdown report={part} inspect={inspect(key)} />
@@ -249,11 +254,13 @@ export function PeriodReport({
   return (
     <section
       aria-label={
-        both
-          ? 'Combined progress report'
-          : equipment
-            ? 'Equipment progress report'
-            : 'Cable progress report'
+        mtoLayout
+          ? 'Detailed weekly report'
+          : both
+            ? 'Combined progress report'
+            : equipment
+              ? 'Equipment progress report'
+              : 'Cable progress report'
       }
       className={s.root}
     >
@@ -262,7 +269,10 @@ export function PeriodReport({
           Back to overview
         </Button>
         <h2 className={s.title}>
-          Progress report · {both ? 'Cables & equipment' : equipment ? 'Equipment' : 'Cables'}
+          {mtoLayout
+            ? 'Detailed weekly report'
+            : 'Progress report · ' +
+              (both ? 'Cables & equipment' : equipment ? 'Equipment' : 'Cables')}
         </h2>
         <Button icon={<ArrowClockwise20Regular />} onClick={retry}>
           Refresh report
@@ -272,7 +282,7 @@ export function PeriodReport({
         )}
       </div>
       <div className={s.filters}>
-        {canReadCables && (
+        {canReadCables && !mtoLayout && (
           <Field label="Scope">
             <Select
               value={scope}
@@ -284,14 +294,16 @@ export function PeriodReport({
             </Select>
           </Field>
         )}
-        <Field label="Period">
-          <Select value={v.period} onChange={(_, d) => changeMode(d.value)}>
-            <option value="daily">Daily</option>
-            <option value="weekly">Weekly</option>
-            <option value="monthly">Monthly</option>
-            <option value="custom">Custom range</option>
-          </Select>
-        </Field>
+        {!mtoLayout && (
+          <Field label="Period">
+            <Select value={v.period} onChange={(_, d) => changeMode(d.value)}>
+              <option value="daily">Daily</option>
+              <option value="weekly">Weekly</option>
+              <option value="monthly">Monthly</option>
+              <option value="custom">Custom range</option>
+            </Select>
+          </Field>
+        )}
         {custom ? (
           <>
             <Field label="From date">
@@ -307,7 +319,7 @@ export function PeriodReport({
             </Field>
           </>
         ) : (
-          <Field label="Anchor date">
+          <Field label={mtoLayout ? 'Week containing' : 'Anchor date'}>
             <Input
               type="date"
               max={today}
@@ -405,6 +417,7 @@ export function PeriodReport({
           token={token}
           projectId={projectId}
           scope={equipment ? 'equipment' : both ? 'both' : 'cables'}
+          detailed={mtoLayout}
           report={report}
           canIssue={canIssue}
           reconciled={

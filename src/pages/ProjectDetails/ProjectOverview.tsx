@@ -177,6 +177,15 @@ export function ProjectOverview({
             Progress report
           </Button>
         )}
+        {progressEnabled && canReadReports && (
+          <Button
+            onClick={() =>
+              reports.select({ scope: 'cables', period: 'weekly', layout: 'mto', anchor: date })
+            }
+          >
+            Detailed weekly report
+          </Button>
+        )}
         {current && <Caption1>Updated {new Date(current.updatedAt).toLocaleString()}</Caption1>}
         <Button
           icon={<ArrowClockwise20Regular />}

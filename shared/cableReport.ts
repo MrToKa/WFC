@@ -1,3 +1,4 @@
+import type { WeeklyMto } from './weeklyMto.js';
 import { z } from 'zod';
 import { cableGroups, cableStages, type CableProgressRow } from './progressReport.js';
 import { periodFields, detailFields, type ReportHeader, type Range } from './reportPeriod.js';
@@ -14,6 +15,7 @@ export { segments, type Segment } from './reportPeriod.js';
 export const reportQuery = z
   .object({
     scope: z.literal('cables'),
+    layout: z.literal('mto').optional(),
     ...periodFields,
     mto: z.enum([...cableGroups, 'Instrumentation']).optional(),
     typeId: z.union([z.string().uuid().toLowerCase(), z.literal('unknown')]).optional(),
@@ -46,6 +48,7 @@ export type Amounts = Record<Exclude<Metric, 'pulledMetres'>, number> & {
 export type Effects = Record<Metric, number>;
 export type CableReport = ReportHeader & {
   query: ReportQuery;
+  weeklyMto?: WeeklyMto;
   coverage: { verifiedFrom: string | null; opening: boolean; closing: boolean };
   totals: {
     opening: Amounts;

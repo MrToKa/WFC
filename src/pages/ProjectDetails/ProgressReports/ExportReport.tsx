@@ -37,7 +37,10 @@ export function ExportReport({
         format,
       );
       if (!ctrl.signal.aborted)
-        downloadBlob(blob, `WFC-${query.scope}-${period.from}-${period.to}.${format}`);
+        downloadBlob(
+          blob,
+          `WFC-${query.scope === 'cables' && query.layout ? 'detailed-weekly' : query.scope}-${period.from}-${period.to}.${format}`,
+        );
     } catch (e) {
       if (ctrl.signal.aborted) return;
       if (e instanceof ApiError && e.status === 409) {

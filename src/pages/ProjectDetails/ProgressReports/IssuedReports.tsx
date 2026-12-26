@@ -17,14 +17,25 @@ type Props = {
   token: string;
   scope: PreviewQuery['scope'];
   report?: PeriodResponse<PreviewQuery>;
+  detailed: boolean;
   canIssue: boolean;
   reconciled: boolean;
 };
 type Action = 'issue' | 'schedule';
 
-export function IssuedReports({ projectId, token, scope, report, canIssue, reconciled }: Props) {
+export function IssuedReports({
+  projectId,
+  token,
+  scope,
+  detailed,
+  report,
+  canIssue,
+  reconciled,
+}: Props) {
   const s = useReportStyles();
   const base = '/api/projects/' + projectId + '/progress/';
+  const selection = scope + (detailed ? '&layout=mto' : '');
+  const label = detailed ? 'Detailed weekly report' : scope;
   const [open, setOpen] = useState(false);
   const [page, setPage] = useState(1);
   const [archive, setArchive] = useState<IssueList>();
@@ -51,7 +62,7 @@ export function IssuedReports({ projectId, token, scope, report, canIssue, recon
     }
   }
   async function load(signal: AbortSignal, target: number) {
-    const data = await request<IssueList>(base + 'issues?scope=' + scope + '&page=' + target, {
+    const data = await request<IssueList>(base + 'issues?scope=' + selection + '&page=' + target, {
       token,
       signal,
     });
@@ -94,7 +105,7 @@ export function IssuedReports({ projectId, token, scope, report, canIssue, recon
   }
   function download(issue: IssuedReport, format: 'pdf' | 'xlsx') {
     void perform(async (signal) => {
-      const path = base + 'issues/' + issue.id + '/' + format + '?scope=' + scope;
+      const path = base + 'issues/' + issue.id + '/' + format + '?scope=' + selection;
       const { blob } = await downloadFile(
         path,
         token,
@@ -102,7 +113,10 @@ export function IssuedReports({ projectId, token, scope, report, canIssue, recon
         signal,
       );
       if (!signal.aborted)
-        downloadBlob(blob, 'WFC-' + issueLabel(issue) + '-' + scope + '.' + format);
+        downloadBlob(
+          blob,
+          'WFC-' + issueLabel(issue) + '-' + (detailed ? 'detailed-weekly' : scope) + '.' + format,
+        );
     });
   }
   const disabled = busy || !report?.dataVersion || !reconciled;
@@ -155,7 +169,7 @@ export function IssuedReports({ projectId, token, scope, report, canIssue, recon
                 : `Issue the last completed period automatically at the start of each new period (${report.timeZone}). No email will be sent.`}
             </div>
             <div>
-              {scope} · {report.query.period} · grouped by {report.period.groupBy} · Filters ·{' '}
+              {label} · {report.query.period} · grouped by {report.period.groupBy} · Filters ·{' '}
               {filterLabel(report.query)}
             </div>
           </div>
@@ -168,7 +182,7 @@ export function IssuedReports({ projectId, token, scope, report, canIssue, recon
       {open && archive && (
         <div className={s.card}>
           <div className={s.caption}>
-            <h3 className={s.titleSmall}>Issued reports · {scope}</h3>
+            <h3 className={s.titleSmall}>Issued reports · {label}</h3>
             <Button size="small" disabled={busy} onClick={() => browse(1)}>
               Refresh archive
             </Button>

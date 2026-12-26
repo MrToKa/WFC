@@ -8,7 +8,7 @@ import {
 import { detailFields, type ReportHeader } from './reportPeriod.js';
 
 export const rulesVersion = 'WFC progress 1';
-export const bothQuery = reportQuery.extend({
+export const bothQuery = reportQuery.omit({ layout: true }).extend({
   scope: z.literal('both'),
   category: equipmentReportQuery.shape.category,
   installer: equipmentReportQuery.shape.installer,
@@ -61,7 +61,9 @@ export const bothDetailsQuery = combinedDetails.refine((q) => {
   }
 });
 export type BothDetailsQuery = z.infer<typeof bothDetailsQuery>;
-export const previewSchema = z.union([reportQuery, equipmentReportQuery, bothQuery]);
+export const previewSchema = z
+  .union([reportQuery, equipmentReportQuery, bothQuery])
+  .refine((q) => q.scope !== 'cables' || !q.layout || q.period === 'weekly');
 export const detailSchema = z.union([detailsQuery, equipmentDetailsQuery, bothDetailsQuery]);
 
 export const cableNames = {

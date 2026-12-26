@@ -110,12 +110,13 @@ export function progressReport(view: 'report' | 'details' | 'export' | 'pdf') {
         return;
       }
       const { from, to } = preview.period;
+      const name = result.cables?.weeklyMto ? 'detailed-weekly' : preview.query.scope;
       if (view === 'pdf') {
         const pdf = await reportPdf(result, controller.signal);
-        res.attachment(`WFC-${preview.query.scope}-${from}-${to}.pdf`).send(pdf);
+        res.attachment(`WFC-${name}-${from}-${to}.pdf`).send(pdf);
         return;
       }
-      res.attachment(`WFC-${preview.query.scope}-${from}-${to}.xlsx`);
+      res.attachment(`WFC-${name}-${from}-${to}.xlsx`);
       await writeWorkbook(result, res, controller.signal);
     } catch (error) {
       if (res.destroyed) return;

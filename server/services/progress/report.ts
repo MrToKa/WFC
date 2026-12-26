@@ -1,3 +1,4 @@
+import { weeklyMto } from './weeklyMto.js';
 import { createHash } from 'node:crypto';
 import {
   metrics,
@@ -105,6 +106,9 @@ export function buildCableReport(
   const { from, to, opening, today } = period;
   const detail = 'segment' in query ? query : undefined;
   const filters = reportQuery.strip().parse(query);
+  if (filters.layout && filters.period !== 'weekly')
+    throw new PeriodError('Select a week for MTO.');
+  const mto = filters.layout && !detail ? weeklyMto(period) : undefined;
   const version = createHash('sha256').update(
     JSON.stringify({ projectId, timeZone, period, filters, verifiedFrom }),
   );
@@ -223,9 +227,15 @@ export function buildCableReport(
         output?.issues.push({ ...item, metric, check });
       }
     }
-    if (inOpeningScope) add(initial, snapshot(cable, opening));
+    if (inOpeningScope) {
+      const facts = snapshot(cable, opening);
+      add(initial, facts);
+      mto?.snapshot(cable, at(opening)?.mto, 'opening', facts);
+    }
     if (inClosingScope) {
-      add(closing, snapshot(cable, to));
+      const facts = snapshot(cable, to);
+      add(closing, facts);
+      mto?.snapshot(cable, at(to)?.mto, 'closing', facts);
       if (dates.tested && (!dates.bothEnds || dates.tested < dates.bothEnds))
         issue(
           'Test recorded before both ends',
@@ -272,11 +282,15 @@ export function buildCableReport(
       if (!was && !now) continue;
       if (before?.status === next.status && before.mto === next.mto) continue;
       const effects = zero();
-      if (was !== now) {
+      if (was !== now || (mto && before?.mto !== next.mto)) {
         const facts = snapshot(cable, yesterday);
-        for (const k of metrics) effects[k] = now ? facts[k] : -facts[k];
-        if (now) added++;
-        else removed++;
+        if (was) mto?.transfer(cable, before?.mto, facts, -1);
+        if (now) mto?.transfer(cable, next.mto, facts, 1);
+        if (was !== now) {
+          for (const k of metrics) effects[k] = now ? facts[k] : -facts[k];
+          if (now) added++;
+          else removed++;
+        }
       }
       changeCount++;
       add(changes, effects);
@@ -329,6 +343,7 @@ export function buildCableReport(
         stages.push(stage);
         output.activity.push(row(day, state, stage, 1));
       }
+      mto?.work(cable, state?.mto, day, delta);
       add(work, delta);
       add(bucketAt(day).work, delta);
       if (detail?.segment !== 'work' || day < start || day > end) continue;
@@ -383,6 +398,7 @@ export function buildCableReport(
   const report: CableReport = {
     ...header,
     query: filters,
+    weeklyMto: mto?.finish(),
     coverage,
     reconciled,
     warnings,

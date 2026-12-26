@@ -1397,6 +1397,67 @@ describe.skipIf(process.env.WFC_EQUIPMENT_POSTGRES !== '1')('Equipment HTTP and 
     }
     return book;
   }
+  it('exports and issues a weekly MTO matrix with typed dates, quantities and versioned design lengths', async () => {
+    const id = await cable(1, 'A', 'B');
+    await pool.query(
+      "UPDATE cables SET delivery='2JCP',design_length=90,pull_date='2026-08-10',install_length=74,connected_from='2026-08-13' WHERE id=$1",
+      [id],
+    );
+    await confirmScope(baseline([initial(id, 1)]));
+    const query = { scope: 'cables', period: 'weekly', anchor: '2026-08-10', layout: 'mto' };
+    const q = new URLSearchParams(query);
+    const get = async () => (await scopeRequest('progress/report?' + q)).json();
+    const report = await get();
+    expect(report.weeklyMto.rows[0]).toMatchObject({
+      type: 'Type 1',
+      delivery: '2JCP',
+      plan: 90,
+      week: 74,
+    });
+    expect(report.weeklyMto.rows.at(-1)).toMatchObject({ plan: 1, week: 0.5 });
+    expect(
+      (await scopeRequest('progress/report?' + q.toString().replace('weekly', 'monthly'))).status,
+    ).toBe(400);
+    const url = 'progress/export.xlsx?' + q + '&dataVersion=' + report.dataVersion;
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.load(await (await scopeRequest(url)).arrayBuffer());
+    const sheet = book.worksheets[0];
+    expect(book.worksheets).toHaveLength(1);
+    expect(sheet.name).toBe('Detailed weekly report');
+    expect(sheet.getCell('H4').value).toEqual(new Date('2026-08-10'));
+    expect(sheet.getCell('O5').value).toBe(74);
+    expect(sheet.getCell('K8').value).toBe(0.5);
+    const result = await scopeRequest('progress/issues', 'POST', {
+      query,
+      dataVersion: report.dataVersion,
+    });
+    expect(result.status).toBe(201);
+    const { issue } = await result.json();
+    const archive = async (layout: string) =>
+      (await scopeRequest('progress/issues?scope=cables' + layout)).json();
+    expect((await archive('')).issues).toHaveLength(0);
+    expect((await archive('&layout=mto')).issues[0].id).toBe(issue.id);
+    expect((await scopeRequest('progress/issues/' + issue.id + '/pdf?scope=cables')).status).toBe(
+      404,
+    );
+    const pdf = await scopeRequest('progress/issues/' + issue.id + '/pdf?scope=cables&layout=mto');
+    expect(pdf.headers.get('content-type')).toContain('application/pdf');
+    await pool.query('UPDATE cables SET design_length=91 WHERE id=$1', [id]);
+    expect((await scopeRequest(url)).status).toBe(409);
+    expect((await get()).weeklyMto.rows[0].plan).toBe(91);
+    const scheduled = await scopeRequest('progress/schedules', 'POST', { query });
+    expect(scheduled.status).toBe(201);
+    const { nextOn, id: jobId } = await scheduled.json();
+    expect((await archive('')).schedules).toHaveLength(0);
+    expect((await archive('&layout=mto')).schedules).toHaveLength(1);
+    vi.stubEnv('WFC_PROGRESS_PROJECTS', '');
+    const { runSchedules } = await import('../services/progress/schedules.js');
+    await runSchedules(new Date(nextOn + 'T10:00:00Z'));
+    const auto = (await archive('&layout=mto')).issues[0];
+    expect(auto).toMatchObject({ scheduled: true, query: { layout: 'mto' } });
+    expect((await archive('')).issues).toHaveLength(0);
+    expect((await scopeRequest('progress/schedules/' + jobId, 'DELETE')).status).toBe(204);
+  });
   it('locks issued progress files, rejects stale previews and preserves earlier revisions', async () => {
     const id = await cable(1, 'A', 'B');
     await pool.query("UPDATE cables SET pull_date='2026-04-29',install_length=74 WHERE id=$1", [
@@ -1536,7 +1597,8 @@ describe.skipIf(process.env.WFC_EQUIPMENT_POSTGRES !== '1')('Equipment HTTP and 
     const now = new Date(nextOn + 'T00:01:00Z');
     const read = async (role: UserRole = 'admin') =>
       (await scopeRequest(list, 'GET', undefined, role)).json();
-    await runSchedules(new Date(+now - 120000));
+    // The previous UTC noon is still the previous calendar day in Europe/Sofia.
+    await runSchedules(new Date(+now - 12 * 60 * 60 * 1000));
     const enabled = process.env.WFC_PROGRESS_PROJECTS;
     vi.stubEnv('WFC_PROGRESS_PROJECTS', randomUUID());
     await runSchedules(now);
@@ -1837,7 +1899,7 @@ describe.skipIf(process.env.WFC_EQUIPMENT_POSTGRES !== '1')('Equipment HTTP and 
     expect(
       (await scopeRequest('progress/report?' + q, 'GET', undefined, 'admin', other)).status,
     ).toBe(404);
-    vi.stubEnv('WFC_PROGRESS_PROJECTS', '');
+    vi.stubEnv('WFC_PROGRESS_PROJECTS', other);
     expect((await settings(project)).progressEnabled).toBe(false);
     for (const url of [
       'overview?asOf=2026-04-29',

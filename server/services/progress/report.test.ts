@@ -273,3 +273,84 @@ describe('cable period facts', () => {
     expect(run(daily(day), [], undefined, null).report.coverage.closing).toBe(false);
   });
 });
+
+describe('weekly MTO', () => {
+  const query = { period: 'weekly', anchor: '2026-08-10', layout: 'mto' } as const;
+  const cable = {
+    ...wbb,
+    delivery: 'Supplier',
+    designLength: 80,
+    typeName: 'RE-2X',
+    pullDate: '2026-08-10',
+    connectedFrom: '2026-08-11',
+    connectedTo: '2026-08-16',
+    tested: null,
+  };
+  it('counts each end once, including Sunday, and groups by delivery, MTO and type', () => {
+    const report = run(query, [
+      cable,
+      {
+        ...cable,
+        id: 'b',
+        delivery: null,
+        pullDate: '2026-08-09',
+        connectedFrom: '2026-08-08',
+        connectedTo: '2026-08-10',
+      },
+    ]).report.weeklyMto!;
+    expect(report).toMatchObject({ week: 'CW33 · 2026', previous: 'CW32 · 2026' });
+    expect(report.rows.filter((r) => r.level === 'type')).toHaveLength(4);
+    expect(report.rows.filter((r) => r.level === 'total')).toMatchObject([
+      { activity: 'Pulling', plan: 160, opening: 74, week: 74, closing: 148 },
+      {
+        activity: 'Connection',
+        plan: 2,
+        opening: 0.5,
+        days: [0.5, 0.5, 0, 0, 0, 0, 0.5],
+        week: 1.5,
+        closing: 2,
+      },
+    ]);
+  });
+  it('moves accumulated quantities once, preserving work under the MTO effective on its date', () => {
+    const moved = {
+      ...cable,
+      periods: [first, { ...first, from: '2026-08-12', mto: 'MV' as const }],
+    };
+    const report = run(query, [moved]).report.weeklyMto!;
+    expect(report.rows.filter((r) => r.level === 'type')).toMatchObject([
+      { mto: 'LV', plan: 0, week: 74, changes: -74, closing: 0 },
+      { mto: 'MV', plan: 80, week: 0, changes: 74, closing: 74 },
+      { mto: 'LV', week: 0.5, changes: -0.5, closing: 0 },
+      { mto: 'MV', week: 0.5, changes: 0.5, closing: 1 },
+    ]);
+    expect(run({ ...query, mto: 'MV' }, [moved]).report.weeklyMto?.rows.at(-1)).toMatchObject({
+      plan: 1,
+      week: 0.5,
+      changes: 0.5,
+      closing: 1,
+    });
+  });
+  it('distinguishes missing lengths from zero and leaves future days blank across New Year', () => {
+    const range = { ...query, anchor: '2026-01-01', scope: 'cables' as const };
+    const { report } = buildCableReport(
+      {
+        verifiedFrom: first.from,
+        cables: [{ ...cable, designLength: null, installLength: null, pullDate: '2025-12-30' }],
+      },
+      {
+        query: range,
+        period: reportPeriod(range, '2026-01-01'),
+        timeZone: 'Europe/Sofia',
+        projectId: 'p',
+      },
+    );
+    expect(report.weeklyMto).toMatchObject({ week: 'CW01 · 2026', previous: 'CW52 · 2025' });
+    expect(report.weeklyMto?.rows[0]).toMatchObject({
+      plan: null,
+      week: null,
+      days: [0, null, 0, 0, null, null, null],
+      note: expect.stringContaining('Missing design'),
+    });
+  });
+});

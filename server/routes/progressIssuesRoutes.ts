@@ -35,27 +35,30 @@ function handle(action: (req: Request, res: Response) => Promise<void>) {
     }
   };
 }
-const listQuery = z
-  .object({ scope: archiveScope, page: z.coerce.number().int().min(1).max(1000000).default(1) })
+const archiveQuery = z
+  .object({ scope: archiveScope, layout: z.literal('mto').optional() })
+  .strict();
+const listQuery = archiveQuery
+  .extend({ page: z.coerce.number().int().min(1).max(1000000).default(1) })
   .strict();
 progressIssuesRouter.get(
   '/issues',
   requireProjectExport,
   handle(async (req, res) => {
     const { projectId } = req.params;
-    const { scope, page } = listQuery.parse(req.query);
+    const { scope, layout, page } = listQuery.parse(req.query);
     const { rows } = await pool.query<IssuedReport>(
       `SELECT ${issueColumns} FROM progress_issues WHERE project_id=$1 AND scope=$2
-    ORDER BY issued_at DESC,id LIMIT 11 OFFSET $3`,
-      [projectId, scope, (page - 1) * 10],
+    AND (query->>'layout') IS NOT DISTINCT FROM $3::text ORDER BY issued_at DESC,id LIMIT 11 OFFSET $4`,
+      [projectId, scope, layout ?? null, (page - 1) * 10],
     );
     const schedules = req.canEditProject
       ? (
           await pool.query<ProgressSchedule>(
             `
     SELECT id,query,author,to_char(next_on,'YYYY-MM-DD') AS "nextOn",last_error AS error
-    FROM progress_schedules WHERE project_id=$1 AND scope=$2 ORDER BY next_on,id`,
-            [projectId, scope],
+    FROM progress_schedules WHERE project_id=$1 AND scope=$2 AND (query->>'layout') IS NOT DISTINCT FROM $3::text ORDER BY next_on,id`,
+            [projectId, scope, layout ?? null],
           )
         ).rows
       : [];
@@ -69,16 +72,18 @@ progressIssuesRouter.get(
   handle(async (req, res) => {
     const id = z.string().uuid().parse(req.params.id);
     const file = z.enum(['pdf', 'xlsx']).parse(req.params.file);
-    const scope = archiveScope.parse(req.query.scope);
+    const { scope, layout } = archiveQuery.parse(req.query);
     const {
       rows: [result],
     } = await pool.query(
       `SELECT number,revision,${file} AS content FROM progress_issues
-    WHERE project_id=$1 AND id=$2 AND scope=$3`,
-      [req.params.projectId, id, scope],
+    WHERE project_id=$1 AND id=$2 AND scope=$3 AND (query->>'layout') IS NOT DISTINCT FROM $4::text`,
+      [req.params.projectId, id, scope, layout ?? null],
     );
     if (!result) throw new IssueError(404, 'Issued report not found.');
-    res.attachment(`WFC-${issueLabel(result)}-${scope}.${file}`).send(result.content);
+    res
+      .attachment(`WFC-${issueLabel(result)}-${layout ? 'detailed-weekly' : scope}.${file}`)
+      .send(result.content);
   }),
 );
 

@@ -1,3 +1,4 @@
+import { writeMtoSheet } from './mtoSheet.js';
 import { filterLabel, issueLabel, type IssueStamp } from '../../../shared/progressIssues.js';
 import { finished } from 'node:stream/promises';
 import type { Writable } from 'node:stream';
@@ -372,6 +373,30 @@ export async function writeWorkbook(
     }
     tab.autoFilter = { from: { row: 1, column: 1 }, to: { row: count, column: headers.length } };
     tab.commit();
+  }
+  if (data.cables?.weeklyMto) {
+    const { project, preview, cables } = data;
+    const { period, query } = preview;
+    const label = issue
+      ? [issueLabel(issue), issue.author, issue.issuedAt].join(' · ')
+      : 'Working copy · ' + preview.generatedAt;
+    await writeMtoSheet(
+      book,
+      data.cables.weeklyMto,
+      [
+        project.number,
+        project.name,
+        'Detailed weekly report',
+        data.cables.weeklyMto.week,
+        period.from + ' – ' + period.to,
+        label,
+      ].join('   ·   '),
+      [preview.timeZone, 'Filters · ' + filterLabel(query), ...cables.warnings].join('   ·   '),
+      rulesVersion + '   ·   Data version   ' + preview.dataVersion,
+      signal,
+    );
+    await Promise.race([book.commit(), finished(stream, { readable: false, cleanup: true })]);
+    return;
   }
   await sheet(
     'Summary',

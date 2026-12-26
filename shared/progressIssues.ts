@@ -45,7 +45,7 @@ export function filterLabel(query: PreviewQuery) {
       .filter(
         ([key, value]) =>
           value !== undefined &&
-          !['scope', 'period', 'anchor', 'groupBy', 'from', 'to'].includes(key),
+          !['layout', 'scope', 'period', 'anchor', 'groupBy', 'from', 'to'].includes(key),
       )
       .map(([key, v]) => key + ' = ' + v)
       .join(', ') || 'All'

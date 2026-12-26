@@ -31,7 +31,6 @@ export async function scheduleReport(projectId: string, userId: string, query: P
 }
 
 export async function runSchedules(now = new Date()) {
-  if (!process.env.WFC_PROGRESS_PROJECTS?.trim()) return;
   const due = await pool.query<{ id: string; project_id: string; due: string }>(
     `
     SELECT id,project_id,to_char(next_on,'YYYY-MM-DD') AS due FROM progress_schedules

@@ -1,3 +1,4 @@
+import { mtoRule } from '../../../shared/weeklyMto.js';
 import { createHash } from 'node:crypto';
 import { Writable } from 'node:stream';
 import type { PoolClient } from 'pg';
@@ -124,6 +125,7 @@ export async function issueReport(
       stamp,
       authorId: userId,
       rules: {
+        weeklyMto: data.cables?.weeklyMto && mtoRule,
         calendar: 'Inclusive site dates, ISO weeks, opening at the end of the preceding day.',
         balance: 'Opening + work + documented changes = closing. Operations use effective dates.',
         cables:

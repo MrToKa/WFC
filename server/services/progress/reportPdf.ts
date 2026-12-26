@@ -1,3 +1,10 @@
+import {
+  mtoHeaders,
+  mtoValues,
+  mtoRule,
+  type WeeklyMto,
+  type MtoRow,
+} from '../../../shared/weeklyMto.js';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
@@ -22,14 +29,19 @@ const span = (from: string, to: string) =>
 
 export async function reportPdf(data: Preview, signal: AbortSignal, stamp?: IssueStamp) {
   const { preview, project } = data;
+  const wide = !!data.cables?.weeklyMto;
   const { period, query, timeZone } = preview;
   const label = stamp ? issueLabel(stamp) : 'CURRENT PREVIEW';
   const doc = new PDFDocument({
-    size: 'A4',
+    size: wide ? 'A3' : 'A4',
+    layout: wide ? 'landscape' : 'portrait',
     margin: 0,
     autoFirstPage: false,
     info: {
-      Title: project.number + ' · Installation progress · ' + label,
+      Title:
+        project.number +
+        (wide ? ' · Detailed weekly report · ' : ' · Installation progress · ') +
+        label,
       Author: stamp?.author ?? 'WFC',
     },
   });
@@ -42,7 +54,8 @@ export async function reportPdf(data: Preview, signal: AbortSignal, stamp?: Issu
     doc.once('error', reject);
   });
   const left = 34,
-    width = 527;
+    width = wide ? 1122 : 527;
+  const extra = width - 527;
   let page = 0,
     y = 0;
   function text(
@@ -75,12 +88,12 @@ export async function reportPdf(data: Preview, signal: AbortSignal, stamp?: Issu
     signal.throwIfAborted();
     doc.addPage();
     doc.image(resolve('public', '2jcp.png'), left, 24, { width: 119 });
-    text(label, 290, 27, 271, 13, true, blue, true);
+    text(label, 290 + extra, 27, 271, 13, true, blue, true);
     text(
       (stamp?.scheduled ? 'Scheduled · ' : '') +
         (stamp?.issuedAt ?? preview.generatedAt).replace('T', ' ').slice(0, 16) +
         ' UTC',
-      258,
+      258 + extra,
       46,
       303,
       8,
@@ -90,8 +103,8 @@ export async function reportPdf(data: Preview, signal: AbortSignal, stamp?: Issu
     );
     block(70, 2, blue);
     text(project.number + '   /   ' + project.name, left, 85, width, 11, true);
-    text('Installation progress', left, 106, 335, 22, true);
-    text(domain, left + 314, 110, 213, 17, true, blue, true);
+    text(wide ? 'Detailed weekly report' : 'Installation progress', left, 106, 335, 22, true);
+    text(domain, left + 314 + extra, 110, 213, 17, true, blue, true);
     text(
       span(period.from, period.to) +
         '   ·   ' +
@@ -115,7 +128,7 @@ export async function reportPdf(data: Preview, signal: AbortSignal, stamp?: Issu
       8,
       true,
     );
-    text('Page ' + ++page, 490, 795, 71, 8, true, ink, true);
+    text('Page ' + ++page, 490 + extra, 795, 71, 8, true, ink, true);
     text('Data version   ' + preview.dataVersion, left, 810, width, 7, false, muted);
     y = 188;
   }
@@ -144,8 +157,112 @@ export async function reportPdf(data: Preview, signal: AbortSignal, stamp?: Issu
     draw(columns, true);
     return draw;
   }
+  async function mtoPages(report: WeeklyMto, warnings: string[]) {
+    const headers = ['Cable type', 'MTO', 'Delivery', 'Activity', ...mtoHeaders(report)];
+    const sizes = [189, 99, 102, 97, 62, 70, ...report.days.map(() => 47), 57, 55, 62];
+    function line(values: Value[], level: MtoRow['level'] | 'header', note = '', height = 20) {
+      let x = left;
+      const head = level === 'header';
+      const total = level === 'total';
+      const bold = level !== 'type';
+      const h = head ? 25 : height;
+      values.forEach((value, i) => {
+        const w = sizes[i];
+        const shade =
+          head || total
+            ? ink
+            : bold
+              ? '#DCEAF4'
+              : i === 5
+                ? '#D8EFC5'
+                : i >= 6 && i <= 12
+                  ? '#FFF5A6'
+                  : i === 13
+                    ? '#BDE5F5'
+                    : '#F3F7FA';
+        doc.rect(x, y, w - 0.5, h - 0.5).fill(shade);
+        if (level === 'type' && (i === 0 || i === 2)) {
+          doc
+            .font('body')
+            .fontSize(8)
+            .fillColor(ink)
+            .text(fmt(value), x + 4, y + 5, { width: w - 8, height: h - 7, ellipsis: true });
+        } else
+          text(
+            value,
+            x + 4,
+            y + (head ? 8 : 5),
+            w - 8,
+            head ? 7.5 : 8,
+            bold || i === 13 || i === 15,
+            head || total ? 'white' : ink,
+            i >= 4,
+          );
+        x += w;
+      });
+      y += h;
+      if (note) {
+        text(note, left + 6, y + 2, width - 10, 8, false, '#854C00');
+        y += 15;
+      }
+    }
+    function begin() {
+      start(report.week);
+      text(
+        mtoRule + '   Previous + Week + Scope Δ = To date. Metres include known lengths only.',
+        left,
+        y,
+        width,
+        9,
+        false,
+        muted,
+      );
+      y += 19;
+      for (const warning of warnings) {
+        text(warning, left, y, width, 9, true, '#854C00');
+        y += 17;
+      }
+      line(headers, 'header');
+    }
+    begin();
+    if (!report.rows.length) text('No cables match these filters.', left, y + 10, width);
+    for (const row of report.rows) {
+      doc.font('body').fontSize(8);
+      const height =
+        row.level === 'type'
+          ? Math.min(
+              490,
+              Math.max(
+                20,
+                Math.ceil(doc.heightOfString(row.type, { width: sizes[0] - 8 })) + 10,
+                Math.ceil(doc.heightOfString(row.delivery, { width: sizes[2] - 8 })) + 10,
+              ),
+            )
+          : 20;
+      if (y + height + (row.note ? 15 : 0) > 774) {
+        await setImmediate();
+        begin();
+      }
+      line(
+        [
+          row.type,
+          row.mto,
+          row.delivery,
+          row.activity === 'Pulling' ? 'Pulling · m' : 'Connection · pcs',
+          ...mtoValues(row),
+        ],
+        row.level,
+        row.note,
+        height,
+      );
+    }
+  }
   for (const section of [data.cables, data.equipment]) {
     if (!section) continue;
+    if ('weeklyMto' in section && section.weeklyMto) {
+      await mtoPages(section.weeklyMto, section.warnings);
+      continue;
+    }
     const cable = 'types' in section;
     const domain = cable ? 'Cables' : 'Equipment';
     start(domain);
