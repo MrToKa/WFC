@@ -29,8 +29,11 @@ const register: ManualRegister = {
 };
 
 describe('progress pilot', () => {
-  it('fails closed on absent, wildcard, malformed and partially valid project lists', () => {
-    for (const value of ['', ' ', '*', 'bad', projectId + ',bad', second])
+  it('enables valid projects by default and fails closed on malformed project lists', () => {
+    expect(progressEnabled(projectId, '')).toBe(true);
+    expect(progressEnabled(second, ' ')).toBe(true);
+    expect(progressEnabled('bad', '')).toBe(false);
+    for (const value of ['*', 'bad', projectId + ',bad', second])
       expect(progressEnabled(projectId, value)).toBe(false);
     expect(progressEnabled(projectId, second + ', ' + projectId)).toBe(true);
   });
