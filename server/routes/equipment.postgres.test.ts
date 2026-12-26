@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { Readable } from 'node:stream';
 import { execFileSync } from 'node:child_process';
+import { progressBaseline } from '../operations/progressBaseline.js';
 import { installationProgress } from '../../shared/equipmentProgress.js';
 import { randomUUID } from 'node:crypto';
 import type { Server } from 'node:http';
@@ -1113,6 +1114,79 @@ describe.skipIf(process.env.WFC_EQUIPMENT_POSTGRES !== '1')('Equipment HTTP and 
     );
     return id;
   }
+  it('audits a single current register without changing locked routes or counting versions as work', async () => {
+    const id = await cable(1, 'PT', 'JB');
+    await cable(2, 'PT', 'JB');
+    await pool.query(
+      `UPDATE cables SET mto='LV', pull_date='2026-01-13', install_length=74, design_length=76,
+              connected_to='2026-05-26', connected_from='2026-07-02', tested='2026-08-06'
+       WHERE id=$1`,
+      [id],
+    );
+    await pool.query(
+      `UPDATE cables SET routing='/CANCELED', remarks='On hold' WHERE project_id=$1 AND cable_id=2`,
+      [project],
+    );
+    await pool.query(
+      `INSERT INTO cable_versions (id,cable_id,version_number,change_type,change_source,cable_number,
+                cable_type_id,cable_type_name,created_at)
+       SELECT gen_random_uuid(),id,n,CASE WHEN n=1 THEN 'create' ELSE 'update' END,'import',
+              cable_id,cable_type_id,'Type 1','2026-01-13 23:30:00+00'
+       FROM cables CROSS JOIN generate_series(1,2) n WHERE id=$1`,
+      [id],
+    );
+    await pool.query('INSERT INTO user_project_access(user_id,project_id) VALUES($1,$2)', [
+      accounts.get('technician'),
+      project,
+    ]);
+    await create();
+    const snapshot = async () =>
+      (
+        await pool.query(
+          `SELECT c.routing, r.execution_locked, r.execution_routing, r.revision, v.*
+       FROM cables c JOIN pf_cable_routing_controls r ON r.cable_id=c.id AND r.project_id=c.project_id
+       JOIN cable_versions v ON v.cable_id=c.id WHERE c.id=$1 ORDER BY v.version_number`,
+          [id],
+        )
+      ).rows;
+    const before = await snapshot();
+    expect(before[0]).toMatchObject({ execution_locked: true, execution_routing: 'TR-01' });
+    const read = (projectId: string) => progressBaseline(pool, projectId, 'Europe/Copenhagen');
+    const other = await createProject();
+    expect(await read(other)).toMatchObject({
+      assignments: [],
+      cables: { total: { cables: 0 } },
+      equipment: { history: { active: 0 } },
+    });
+    const result = await read(project);
+    expect(result).toMatchObject({
+      assignments: [{ role: 'technician', assigned: 1 }],
+      cables: {
+        total: { cables: 2, pulled: 1, bothEnds: 1, tested: 1 },
+        byMto: { LV: { cables: 1 }, Unclassified: { cables: 1 } },
+        review: { holdHint: 1, cancellationHint: 1 },
+        pulledMetres: 74,
+        history: {
+          versions: 2,
+          withoutVersions: 1,
+          importVersions: 2,
+          verifiedFrom: null,
+          firstRecordedDay: '2026-01-14',
+          differentDayFromUtc: 2,
+        },
+      },
+      equipment: { history: { active: 1, versions: 1, verifiedFrom: null } },
+    });
+    expect(result.equipment.total).toEqual(
+      (await request('GET', '/progress?asOf=' + result.today)).data.total,
+    );
+    expect(await snapshot()).toEqual(before);
+    await expect(read(randomUUID())).rejects.toThrow('UNKNOWN_PROJECT_OR_TIME_ZONE');
+    await expect(progressBaseline(pool, project, 'not/a/zone')).rejects.toThrow(
+      'UNKNOWN_PROJECT_OR_TIME_ZONE',
+    );
+  });
+
   const section = async (id: string) => (await request('GET', '/cables?itemId=' + id)).data;
   const ends = async (id: string) => (await request('GET', '/cables?ids=' + id)).data[0];
   it('keeps equipment links independent of model and reports each cable end separately', async () => {
