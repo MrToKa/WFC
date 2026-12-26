@@ -49,6 +49,7 @@ RUN npm ci --omit=dev --ignore-scripts \
 
 COPY --from=build /app/server/dist ./server/dist
 COPY --from=build ["/app/Template files", "./Template files"]
+COPY --from=build /app/public/2jcp.png ./public/2jcp.png
 COPY scripts/barrier-verifier-container-check.mjs ./scripts/barrier-verifier-container-check.mjs
 COPY scripts/project-rack-model-index.mjs ./scripts/project-rack-model-index.mjs
 COPY scripts/rack-page-proof.mjs ./scripts/rack-page-proof.mjs

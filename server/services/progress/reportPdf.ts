@@ -74,7 +74,7 @@ export async function reportPdf(data: Preview, signal: AbortSignal, stamp?: Issu
   function start(domain: string) {
     signal.throwIfAborted();
     doc.addPage();
-    doc.image(resolve('Template files', 'report-assets', 'acs-logo.png'), left, 30, { width: 119 });
+    doc.image(resolve('public', '2jcp.png'), left, 24, { width: 119 });
     text(label, 290, 27, 271, 13, true, blue, true);
     text(
       (stamp?.scheduled ? 'Scheduled · ' : '') +
