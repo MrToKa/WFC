@@ -1,5 +1,7 @@
 import { projectTrayPurposesRouter } from './projectTrayPurposesRoutes.js';
 import { equipmentRouter } from './equipmentRoutes.js';
+import { progressOverview } from './progressRoutes.js';
+import { progressTimeZone } from '../services/progress/calendar.js';
 import { projectOverview } from './projectOverview.js';
 import { serveGvlPilotReport } from './gvlPilotReport.js';
 import { randomUUID } from 'crypto';
@@ -38,6 +40,7 @@ const projectsRouter = Router();
 projectsRouter.use(authenticate, loadCurrentUserRole, requireProjectReadOnly);
 projectsRouter.use('/:projectId', requireProjectAccess);
 projectsRouter.get('/:projectId/overview', projectOverview);
+projectsRouter.get('/:projectId/progress/overview', progressOverview);
 projectsRouter.get('/:projectId/gvl-stage5/report', requireAdmin, serveGvlPilotReport);
 const INVALID_TRAY_TEMPLATE_FILE = 'INVALID_TRAY_TEMPLATE_FILE';
 
@@ -594,7 +597,7 @@ projectsRouter.get('/:projectId', async (req: Request, res: Response): Promise<v
 
     const visibleProject = mapProjectRow(project);
     if (!req.isAdmin && req.role !== 'engineer') visibleProject.trayPurposeTemplates = {};
-    res.json({ project: { ...visibleProject, canEdit: req.canEditProject === true } });
+    res.json({ project: { ...visibleProject, progressTimeZone: progressTimeZone(projectId), canEdit: req.canEditProject === true } });
   } catch (error) {
     console.error('Fetch project error', error);
     res.status(500).json({ error: 'Failed to fetch project details' });

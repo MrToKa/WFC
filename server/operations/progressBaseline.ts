@@ -2,7 +2,7 @@ import { pathToFileURL } from 'node:url';
 import { Pool } from 'pg';
 import { z } from 'zod';
 import { equipmentDashboard } from '../services/equipmentDashboard.js';
-import { cableBaseline, type BaselineCable } from '../services/progress/cables.js';
+import { progressFields, cableBaseline, type BaselineCable } from '../services/progress/cables.js';
 
 const parameters = z.tuple([z.string().uuid(), z.string().min(1)]);
 
@@ -26,14 +26,7 @@ export async function progressBaseline(pool: Pool, projectId: string, timeZone: 
     // Keep DATEs as calendar strings even if the host uses a different time zone.
     // No joins to versions, materials or endpoints that could multiply cable counts.
     const { rows } = await db.query<BaselineCable>(
-      `SELECT mto, install_length AS "installLength",
-              to_char(pull_date,'YYYY-MM-DD') AS "pullDate",
-              to_char(connected_from,'YYYY-MM-DD') AS "connectedFrom",
-              to_char(connected_to,'YYYY-MM-DD') AS "connectedTo",
-              to_char(tested,'YYYY-MM-DD') AS tested,
-              concat_ws(' ',routing,remarks) ~* '\\mcancell?ed\\M' AS "cancellationHint",
-              concat_ws(' ',routing,remarks) ~* '\\mon[[:space:]]+hold\\M' AS "holdHint"
-       FROM cables WHERE project_id=$1`,
+      `SELECT ${progressFields} FROM cables WHERE project_id=$1`,
       [projectId],
     );
     const {

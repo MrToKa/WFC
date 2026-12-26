@@ -1,14 +1,24 @@
+import { CableProgress } from './CableProgress';
+import { progressDay, siteDay } from '../../../shared/progressReport';
 import { EquipmentDashboard } from './EquipmentDashboard';
 import { useEffect, useState } from 'react';
-import { Button, Caption1, makeStyles, Spinner, tokens } from '@fluentui/react-components';
+import {
+  Button,
+  Caption1,
+  Field,
+  Input,
+  makeStyles,
+  Spinner,
+  tokens,
+} from '@fluentui/react-components';
 import { ArrowClockwise20Regular } from '@fluentui/react-icons';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { request } from '@/api/http';
 import { ProjectOperations } from '@/components/ProjectOperations';
 import { cableMetrics, trayMetrics, type OverviewData } from '../../../shared/projectOverview';
 
 const useStyles = makeStyles({
-  stack: { display: 'grid', gap: '16px', minWidth: 0 },
+  stack: { display: 'grid', gridTemplateColumns: 'minmax(0,1fr)', gap: '16px', minWidth: 0 },
   header: { display: 'flex', flexWrap: 'wrap', gap: '12px', alignItems: 'center' },
   title: { margin: 0, marginRight: 'auto', fontSize: tokens.fontSizeBase500 },
   label: { margin: '0 0 8px', fontSize: tokens.fontSizeBase400 },
@@ -77,7 +87,28 @@ function Metrics<T extends string>({
   );
 }
 
-export function ProjectOverview({ projectId, token }: { projectId: string; token: string }) {
+export function ProjectOverview({
+  projectId,
+  token,
+  timeZone = 'UTC',
+}: {
+  projectId: string;
+  token: string;
+  timeZone?: string;
+}) {
+  const [params, setParams] = useSearchParams();
+  const today = siteDay(timeZone);
+  const requested = progressDay.safeParse(params.get('asOf'));
+  const date = requested.success && requested.data <= today ? requested.data : today;
+  const changeDay = (day: string) => {
+    const next = new URLSearchParams(params);
+    if (day && day > today) return;
+    if (day && day !== today) next.set('asOf', day);
+    else next.delete('asOf');
+    next.delete('cable.page');
+    next.delete('equipment.page');
+    setParams(next, { replace: true });
+  };
   const styles = useStyles();
   const [revision, refresh] = useState(0);
   const [data, setData] = useState<OverviewData>();
@@ -112,6 +143,27 @@ export function ProjectOverview({ projectId, token }: { projectId: string; token
           Refresh overview
         </Button>
       </div>
+      <section className={styles.stack} aria-label="Installation progress" key={projectId}>
+        <div className={styles.header}>
+          <h2 className={styles.title}>Installation progress</h2>
+          <Caption1>{timeZone}</Caption1>
+          <Field label="As of" orientation="horizontal">
+            <Input
+              type="date"
+              size="small"
+              max={today}
+              value={date}
+              onChange={(_, d) => changeDay(d.value)}
+            />
+          </Field>
+          <Button size="small" onClick={() => changeDay('')}>
+            Today
+          </Button>
+        </div>
+        <CableProgress projectId={projectId} token={token} revision={revision} date={date} />
+        <EquipmentDashboard projectId={projectId} token={token} revision={revision} date={date} />
+      </section>
+      <h2 className={styles.title}>Engineering · current</h2>
       {failed ? (
         <div role="alert">Could not load the project overview. Refresh to try again.</div>
       ) : !current ? (
@@ -119,7 +171,7 @@ export function ProjectOverview({ projectId, token }: { projectId: string; token
       ) : (
         <>
           <section>
-            <h3 className={styles.label}>Cables</h3>
+            <h3 className={styles.label}>Cable routing</h3>
             <Metrics labels={cableMetrics} counts={current.cables} tab="cable-list" />
             <p className={styles.note}>
               A cable can appear in several groups, including both Protected and Needs review.
@@ -149,7 +201,6 @@ export function ProjectOverview({ projectId, token }: { projectId: string; token
           </section>
         </>
       )}
-      <EquipmentDashboard key={projectId} projectId={projectId} token={token} revision={revision} />
       {current && (
         <section className={styles.header}>
           <h3 className={styles.title}>3D network</h3>

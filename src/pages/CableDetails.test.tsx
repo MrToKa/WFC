@@ -1,7 +1,7 @@
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import {
   ApiError,
@@ -142,6 +142,27 @@ beforeEach(() => {
     cableMaterial: material,
     changeLogEntry: logEntry,
   });
+});
+
+it('returns from a progress row to the selected day, filter and page', async () => {
+  const progressSearch = '?asOf=2026-05-26&cable.filter=onlyTo&cable.page=2';
+  function ProjectLocation() {
+    return <span>{useLocation().search}</span>;
+  }
+  render(
+    <FluentProvider theme={webLightTheme}>
+      <MemoryRouter
+        initialEntries={[{ pathname: '/projects/project/cables/cable', state: { progressSearch } }]}
+      >
+        <Routes>
+          <Route path="/projects/:projectId/cables/:cableId" element={<CableDetails />} />
+          <Route path="/projects/project" element={<ProjectLocation />} />
+        </Routes>
+      </MemoryRouter>
+    </FluentProvider>,
+  );
+  fireEvent.click(await screen.findByText('Back to project'));
+  expect(await screen.findByText(progressSearch)).toBeInTheDocument();
 });
 
 it('displays the checked PF length independently of Design and never falls back to a tray estimate', async () => {

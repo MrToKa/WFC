@@ -31,6 +31,7 @@ const item: DashboardMember = {
 };
 it('drills into a dated assembly in Overview and preserves the report day across refresh', async () => {
   vi.mocked(request).mockImplementation(async (path) => {
+    if (path.includes('/progress/overview')) throw Error('Cables unavailable');
     if (path.endsWith('/overview'))
       return {
         projectId: 'p',
@@ -52,7 +53,7 @@ it('drills into a dated assembly in Overview and preserves the report day across
   mount();
   await screen.findByText('Tray capacity');
   const section = within(screen.getByRole('region', { name: 'Equipment progress' }));
-  fireEvent.change(section.getByLabelText('As of'), { target: { value: '2026-04-30' } });
+  fireEvent.change(screen.getByLabelText('As of'), { target: { value: '2026-04-30' } });
   fireEvent.click(await section.findByRole('button', { name: /Installation 0 \/ 1/ }));
   fireEvent.click(await section.findByText(/Assembly TE-TT · Partial/));
   expect(section.getByRole('link', { name: /TT · 01/ })).toHaveAttribute(
@@ -71,7 +72,7 @@ it('drills into a dated assembly in Overview and preserves the report day across
         ),
     ).toHaveLength(2),
   );
-  expect(section.getByLabelText('As of')).toHaveValue('2026-04-30');
+  expect(screen.getByLabelText('As of')).toHaveValue('2026-04-30');
   fireEvent.click(section.getByText('By category'));
   fireEvent.click(section.getByRole('button', { name: 'Instruments · Our process points' }));
   await section.findByText('HP');
@@ -79,6 +80,7 @@ it('drills into a dated assembly in Overview and preserves the report day across
 });
 it('keeps overview available when the dashboard fails and recovers with an empty scope', async () => {
   vi.mocked(request).mockImplementation(async (path) => {
+    if (path.includes('/progress/overview')) throw Error('Cables unavailable');
     if (path.endsWith('/overview'))
       return {
         projectId: 'p',

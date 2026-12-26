@@ -7,6 +7,7 @@ export type ProjectChangeLogEntry = {
 };
 
 export type Project = {
+  progressTimeZone?: string;
   changeLog?: ProjectChangeLogEntry[];
   id: string;
   canEdit?: boolean;

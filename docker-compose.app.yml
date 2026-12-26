@@ -49,6 +49,7 @@ services:
       API_HOST: 0.0.0.0
       API_PORT: 4000
       API_USE_HTTPS: ${API_USE_HTTPS:-false}
+      WFC_PROGRESS_TIME_ZONES: ${WFC_PROGRESS_TIME_ZONES:-}
       DATABASE_URL: ${DATABASE_URL:?Use the existing backend environment}
       JWT_SECRET: ${JWT_SECRET:?Use the existing backend environment}
       CLIENT_ORIGIN: ${CLIENT_ORIGIN:-http://127.0.0.1:5180}

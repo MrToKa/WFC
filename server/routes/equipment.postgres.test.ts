@@ -1180,6 +1180,56 @@ describe.skipIf(process.env.WFC_EQUIPMENT_POSTGRES !== '1')('Equipment HTTP and 
     expect(result.equipment.total).toEqual(
       (await request('GET', '/progress?asOf=' + result.today)).data.total,
     );
+    const overview = (role: UserRole, query: string, id = project) =>
+      fetch(origin + '/api/projects/' + id + '/progress/overview?' + query, {
+        headers: { Authorization: 'Bearer ' + tokens.get(role) },
+      });
+    const details = 'asOf=2026-05-26&metric=connectedFrom&state=remaining&group=Electrical';
+    const response = await overview('technician', details);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toContain('no-store');
+    const data = await response.json();
+    expect(data).toMatchObject({
+      projectId: project,
+      coverage: 'incomplete',
+      total: { cables: 2, pulled: 1, connectedTo: 1, connectedFrom: 0, bothEnds: 0, tested: 0 },
+      filters: { onlyTo: 1, neither: 1, cancellationHint: 1, holdHint: 1 },
+      list: {
+        count: 1,
+        rows: [
+          {
+            id,
+            number: 1,
+            dates: {
+              pulled: '2026-01-13',
+              connectedTo: '2026-05-26',
+              connectedFrom: null,
+              bothEnds: null,
+              tested: null,
+            },
+          },
+        ],
+      },
+    });
+    expect(JSON.stringify(data)).not.toContain('2026-07-02');
+    expect((await overview('technician', details, other)).status).toBe(403);
+    expect((await overview('basic', details)).status).toBe(403);
+    await pool.query('INSERT INTO user_project_access(user_id,project_id) VALUES($1,$2)', [
+      accounts.get('basic'),
+      project,
+    ]);
+    expect((await overview('basic', details)).status).toBe(200);
+    expect((await overview('engineer', details, other)).status).toBe(200);
+    expect((await overview('admin', details, randomUUID())).status).toBe(404);
+    for (const invalid of [
+      'asOf=2026-02-30',
+      'asOf=9999-12-31',
+      details + '&page=0',
+      details + '&projectId=' + other,
+      'asOf=2026-01-01&state=remaining',
+    ]) {
+      expect((await overview('admin', invalid)).status).toBe(400);
+    }
     expect(await snapshot()).toEqual(before);
     await expect(read(randomUUID())).rejects.toThrow('UNKNOWN_PROJECT_OR_TIME_ZONE');
     await expect(progressBaseline(pool, project, 'not/a/zone')).rejects.toThrow(

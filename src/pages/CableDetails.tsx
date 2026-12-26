@@ -8,7 +8,7 @@ import { ChangeLogTable } from '@/components/ChangeLogTable';
 import { canEditProject, canExportChangeLogs } from '@/utils/permissions';
 import type { ChangeEvent, FormEvent } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   Accordion,
   AccordionHeader,
@@ -438,6 +438,10 @@ export const CableDetails = () => {
     projectId: string;
     cableId: string;
   }>();
+  const progressSearch = useLocation().state?.progressSearch;
+  const backToProject = typeof progressSearch === 'string' && progressSearch.startsWith('?')
+    ? `/projects/${projectId}${progressSearch}`
+    : `/projects/${projectId}?tab=cable-list`;
   const { token, user } = useAuth();
   const { showToast } = useToast();
 
@@ -1319,7 +1323,7 @@ export const CableDetails = () => {
           <div className={styles.headerActions}>
             <Button
               appearance="primary"
-              onClick={() => navigate(projectId ? `/projects/${projectId}?tab=cable-list` : '/')}
+              onClick={() => navigate(projectId ? backToProject : '/')}
             >
               Back to project
             </Button>
@@ -1336,7 +1340,7 @@ export const CableDetails = () => {
         <div className={styles.headerActions}>
           <Button
             appearance="secondary"
-            onClick={() => navigate(`/projects/${projectId}?tab=cable-list`)}
+            onClick={() => navigate(backToProject)}
           >
             Back to project
           </Button>

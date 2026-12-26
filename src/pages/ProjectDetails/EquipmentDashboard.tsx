@@ -1,18 +1,10 @@
 import { useEffect, useState } from 'react';
-import {
-  Button,
-  Caption1,
-  Field,
-  Input,
-  Select,
-  Spinner,
-  makeStyles,
-  tokens,
-} from '@fluentui/react-components';
+import { Button, Caption1, Select, Spinner, tokens } from '@fluentui/react-components';
 import { Link } from 'react-router-dom';
 import { request } from '@/api/http';
 import { equipmentCategories, type EquipmentCategory } from '../../../shared/equipment';
 import {
+  dashboardQuery,
   dashboardMetrics,
   dashboardStates,
   type DashboardMetric,
@@ -21,6 +13,8 @@ import {
   type EquipmentDashboard as Report,
   type ProgressCount,
 } from '../../../shared/equipmentDashboard';
+import { useProgressStyles as useStyles } from './progressStyles';
+import { useProgressParams } from './progressParams';
 import { categoryLabels } from '../Equipment/fields';
 
 const labels: Record<DashboardMetric, string> = {
@@ -37,89 +31,6 @@ const descriptions: Record<DashboardMetric, string> = {
   physical: 'All required points, including work by others',
   clarify: 'Unknown point counts or conflicting dates',
 };
-const useStyles = makeStyles({
-  header: {
-    display: 'flex',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: '8px',
-    marginBottom: '8px',
-  },
-  title: { margin: 0, marginRight: 'auto', fontSize: tokens.fontSizeBase400 },
-  grid: {
-    display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%,190px),1fr))',
-    gap: '8px',
-  },
-  card: {
-    display: 'flex',
-    flexDirection: 'column',
-    alignItems: 'stretch',
-    gap: '8px',
-    padding: '12px',
-    border: '1px solid ' + tokens.colorNeutralStroke2,
-    borderRadius: tokens.borderRadiusMedium,
-    backgroundColor: tokens.colorNeutralBackground1,
-    color: tokens.colorNeutralForeground2,
-    fontFamily: 'inherit',
-    fontSize: tokens.fontSizeBase300,
-    textAlign: 'left',
-    cursor: 'pointer',
-    ':hover': { backgroundColor: tokens.colorNeutralBackground1Hover },
-    '&[aria-pressed=true]': {
-      border: '1px solid ' + tokens.colorBrandStroke1,
-      backgroundColor: tokens.colorBrandBackground2,
-    },
-    ':focus-visible': { outline: '2px solid ' + tokens.colorStrokeFocus2 },
-  },
-  count: {
-    display: 'flex',
-    alignItems: 'baseline',
-    justifyContent: 'space-between',
-    gap: '6px',
-    fontVariantNumeric: 'tabular-nums',
-    color: tokens.colorBrandForeground1,
-  },
-  number: { fontSize: tokens.fontSizeBase500, lineHeight: tokens.lineHeightBase500 },
-  track: {
-    height: '5px',
-    borderRadius: '4px',
-    overflow: 'hidden',
-    backgroundColor: tokens.colorNeutralBackground5,
-  },
-  bar: { height: '100%', backgroundColor: tokens.colorBrandBackground },
-  note: { color: tokens.colorNeutralForeground2, margin: '6px 0' },
-  table: {
-    borderCollapse: 'collapse',
-    width: '100%',
-    textAlign: 'left',
-    '& th, & td': {
-      padding: '5px 8px',
-      borderBottom: '1px solid ' + tokens.colorNeutralStroke2,
-      whiteSpace: 'nowrap',
-    },
-  },
-  link: {
-    textDecoration: 'none',
-    color: tokens.colorBrandForeground1,
-    ':hover': { textDecoration: 'underline' },
-  },
-  line: {
-    display: 'flex',
-    flexWrap: 'wrap',
-    gap: '6px 16px',
-    alignItems: 'baseline',
-    padding: '6px 0',
-    overflowWrap: 'anywhere',
-  },
-  row: {
-    borderBottom: '1px solid ' + tokens.colorNeutralStroke2,
-    padding: '6px 0',
-    '& summary': { cursor: 'pointer', padding: '6px 0' },
-  },
-  warning: { color: tokens.colorPaletteDarkOrangeForeground1 },
-  section: { marginTop: '12px' },
-});
 function ratio({ done, total }: ProgressCount) {
   return done.toLocaleString() + ' / ' + total.toLocaleString();
 }
@@ -192,19 +103,22 @@ function Result({
   );
 }
 type Selection = Pick<DashboardQuery, 'metric' | 'category' | 'state' | 'page'>;
-const today = () => new Date().toLocaleDateString('sv-SE');
+
 export function EquipmentDashboard({
   projectId,
   token,
   revision,
+  date,
 }: {
+  date: string;
   projectId: string;
   token: string;
   revision: number;
 }) {
   const s = useStyles();
-  const [date, setDate] = useState(today);
-  const [selection, select] = useState<Selection>({ page: 1 });
+  const { values, select } = useProgressParams('equipment');
+  const parsed = dashboardQuery.safeParse({ ...values, asOf: date });
+  const selection: Selection = parsed.success ? parsed.data : { page: 1 };
   const { metric, category, state, page } = selection;
   const [result, setResult] = useState<{ key: string; report: Report }>();
   const [failed, setFailed] = useState(false);
@@ -237,20 +151,10 @@ export function EquipmentDashboard({
     select(
       metric === next && category === tab ? { page: 1 } : { metric: next, category: tab, page: 1 },
     );
-  const changeDay = (next: string) => {
-    setDate(next || today());
-    select({ ...selection, page: 1 });
-  };
   return (
     <section aria-label="Equipment progress">
       <div className={s.header}>
         <h3 className={s.title}>Equipment progress</h3>
-        <Field label="As of" orientation="horizontal">
-          <Input type="date" size="small" value={date} onChange={(_, d) => changeDay(d.value)} />
-        </Field>
-        <Button size="small" onClick={() => changeDay(today())}>
-          Today
-        </Button>
       </div>
       {failed ? (
         <div role="alert">
@@ -291,8 +195,7 @@ export function EquipmentDashboard({
                   ) : count.total ? (
                     <>
                       <span className={s.count}>
-                        <strong className={s.number}>{ratio(count)}</strong>
-                        <span>{display}</span>
+                        <strong className={s.number}>{ratio(count)}</strong> <span>{display}</span>
                       </span>
                       <span className={s.track} aria-hidden>
                         <span
