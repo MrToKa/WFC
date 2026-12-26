@@ -342,17 +342,28 @@ describe('Project settings review', () => {
     router.dispose();
   });
 
-  it('keeps model access on Overview without mounting settings or the change tracker', () => {
-    function Overview() {
+  it('shows the dashboard on Overview and keeps project metadata and model controls in Settings', () => {
+    function ProjectView({ settings }: { settings: boolean }) {
       const styles = useProjectDetailsStyles();
-      return <DetailsTab {...fixture} styles={styles} settings={false} overview={<p>Overview summary</p>}
+      return <DetailsTab {...fixture} styles={styles} settings={settings} overview={<p>Overview summary</p>}
+        formattedDates={{ created: 'Created date', updated: 'Updated date' }}
         numericFields={numericFields} onTrayTemplateChange={vi.fn()} />;
     }
-    render(<Overview />);
+    const { rerender } = render(<ProjectView settings={false} />);
     expect(screen.getByText('Overview summary')).toBeVisible();
-    expect(screen.getByRole('region', { name: '3D model' })).toBeVisible();
+    expect(screen.queryByRole('region', { name: '3D model' })).toBeNull();
+    for (const label of ['Created', 'Last updated', 'Description', 'Project manager']) {
+      expect(screen.queryByText(label)).toBeNull();
+    }
     expect(screen.queryByText('Change tracker')).toBeNull();
     expect(screen.queryByText('Connection gap')).toBeNull();
     expect(screen.queryByText('Unsaved changes')).toBeNull();
+
+    rerender(<ProjectView settings />);
+    expect(screen.queryByText('Overview summary')).toBeNull();
+    expect(screen.getByRole('region', { name: '3D model' })).toBeVisible();
+    for (const label of ['Created', 'Last updated', 'Description', 'Project manager']) {
+      expect(screen.getByText(label)).toBeVisible();
+    }
   });
 });
