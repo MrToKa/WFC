@@ -1,3 +1,5 @@
+import { CablePeriodReport } from './ProgressReports/CablePeriodReport';
+import { useProgressParams } from './progressParams';
 import { CableProgress } from './CableProgress';
 import { progressDay, siteDay } from '../../../shared/progressReport';
 import { EquipmentDashboard } from './EquipmentDashboard';
@@ -91,12 +93,15 @@ export function ProjectOverview({
   projectId,
   token,
   timeZone = 'UTC',
+  canReadReports = false,
 }: {
   projectId: string;
   token: string;
   timeZone?: string;
+  canReadReports?: boolean;
 }) {
   const [params, setParams] = useSearchParams();
+  const reports = useProgressParams('report');
   const today = siteDay(timeZone);
   const requested = progressDay.safeParse(params.get('asOf'));
   const date = requested.success && requested.data <= today ? requested.data : today;
@@ -129,11 +134,31 @@ export function ProjectOverview({
     return () => controller.abort();
   }, [projectId, token, revision]);
 
+  if (canReadReports && reports.values.period) {
+    return (
+      <CablePeriodReport
+        key={projectId}
+        projectId={projectId}
+        token={token}
+        date={date}
+        today={today}
+      />
+    );
+  }
+
   const current = data?.projectId === projectId ? data : undefined;
   return (
     <div className={styles.stack}>
       <div className={styles.header}>
         <h2 className={styles.title}>Overview</h2>
+        {canReadReports && (
+          <Button
+            appearance="primary"
+            onClick={() => reports.select({ period: 'daily', anchor: date })}
+          >
+            Progress report
+          </Button>
+        )}
         {current && <Caption1>Updated {new Date(current.updatedAt).toLocaleString()}</Caption1>}
         <Button
           icon={<ArrowClockwise20Regular />}

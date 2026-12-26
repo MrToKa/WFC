@@ -1,6 +1,6 @@
 import { useSearchParams } from 'react-router-dom';
 
-export function useProgressParams(prefix: 'cable' | 'equipment') {
+export function useProgressParams(prefix: 'cable' | 'equipment' | 'report') {
   const [params, setParams] = useSearchParams();
   const values = Object.fromEntries(
     [...params]

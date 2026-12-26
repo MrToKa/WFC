@@ -1,3 +1,11 @@
+import {
+  reportQuery,
+  detailsQuery,
+  type ReportQuery,
+  type DetailsQuery,
+  type CableReport,
+  type CableReportDetails,
+} from '../../shared/cableReport';
 import { request } from './http';
 import {
   progressQuery,
@@ -25,4 +33,29 @@ export async function fetchCableProgress(
   )
     throw Error('Mismatched cable progress');
   return report;
+}
+
+export async function fetchPeriod<T extends ReportQuery | DetailsQuery>(
+  projectId: string,
+  token: string,
+  query: T,
+  signal: AbortSignal,
+) {
+  const details = 'segment' in query;
+  const schema = details ? detailsQuery : reportQuery;
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined) params.set(key, String(value));
+  }
+  const response = await request<T extends DetailsQuery ? CableReportDetails : CableReport>(
+    '/api/projects/' + projectId + '/progress/' + (details ? 'details' : 'report') + '?' + params,
+    { token, signal },
+  );
+  if (
+    response.projectId !== projectId ||
+    JSON.stringify(schema.parse(response.query)) !== JSON.stringify(schema.parse(query)) ||
+    ('dataVersion' in query && query.dataVersion && response.dataVersion !== query.dataVersion)
+  )
+    throw Error('Mismatched report');
+  return response;
 }

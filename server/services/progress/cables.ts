@@ -16,7 +16,7 @@ export type BaselineCable = CableExecutionFacts & {
   onHold?: boolean;
 };
 
-const groups = {
+export const groups = {
   MV: 'Electrical',
   LV: 'Electrical',
   Control: 'Control',

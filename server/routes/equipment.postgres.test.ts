@@ -1275,6 +1275,115 @@ describe.skipIf(process.env.WFC_EQUIPMENT_POSTGRES !== '1')('Equipment HTTP and 
     expect(preview.applied).toBe(false);
     return seedScope(pool, data, preview.digest);
   }
+  it('serves versioned period reports with project access, stable detail pages and corrected work dates', async () => {
+    const first = await cable(1, 'PT', 'JB'),
+      second = await cable(2, 'PT', 'JB');
+    await pool.query(
+      "UPDATE cables SET pull_date='2026-04-30',install_length=74,connected_to='2026-05-01',tested='2026-08-06' WHERE project_id=$1",
+      [project],
+    );
+    await confirmScope(baseline([initial(first, 1), initial(second, 2)]));
+    const query = 'scope=cables&period=monthly&anchor=2026-05-01';
+    const url = 'progress/report?' + query;
+    const details = 'progress/details?' + query + '&segment=work&metric=connectedTo&pageSize=1';
+    for (const role of ['basic', 'technician'] as const) {
+      await pool.query('INSERT INTO user_project_access(user_id,project_id) VALUES ($1,$2)', [
+        accounts.get(role),
+        project,
+      ]);
+      for (const path of [url, details])
+        expect((await scopeRequest(path, 'GET', undefined, role)).status).toBe(403);
+    }
+    for (const invalid of [
+      '&from=2026-04-30',
+      '&groupBy=month',
+      '&scope=both',
+      '&projectId=' + randomUUID(),
+    ])
+      expect((await scopeRequest(url + invalid)).status).toBe(400);
+    expect((await scopeRequest(details + '&bucket=2026-06-05')).status).toBe(400);
+    expect((await scopeRequest(details + '&pageSize=500')).status).toBe(400);
+    const snapshot = async () =>
+      (
+        await pool.query(
+          'SELECT c.*, (SELECT count(*) FROM cable_versions v WHERE v.cable_id=c.id) versions FROM cables c WHERE project_id=$1 ORDER BY id',
+          [project],
+        )
+      ).rows;
+    const before = await snapshot();
+    const res = await scopeRequest(url, 'GET', undefined, 'engineer');
+    expect(res.status).toBe(200);
+    const report = await res.json();
+    expect(report).toMatchObject({
+      projectId: project,
+      coverage: { opening: true, closing: true },
+      totals: {
+        opening: { pulled: 2, pulledMetres: 148 },
+        work: { pulled: 0, connectedTo: 2 },
+        closing: { tested: 0 },
+      },
+      reconciled: true,
+    });
+    const versioned = details + '&dataVersion=' + report.dataVersion;
+    for (const [index, id] of [first, second].entries()) {
+      const page = await scopeRequest(
+        versioned + '&page=' + (index + 1),
+        'GET',
+        undefined,
+        'engineer',
+      );
+      expect(await page.json()).toMatchObject({
+        count: 2,
+        pages: 2,
+        rows: [{ id, day: '2026-05-01', dates: { tested: null }, typeName: 'Type ' + (index + 1) }],
+      });
+    }
+    expect(
+      (await (await scopeRequest(url + '&typeId=' + before[0].cable_type_id)).json()).totals.closing
+        .cables,
+    ).toBe(1);
+    expect(await snapshot()).toEqual(before);
+    expect(
+      (await scopeRequest(versioned, 'GET', undefined, 'admin', await createProject())).status,
+    ).toBe(409);
+    for (let i = 0; i < 2; i++)
+      await pool.query("UPDATE cables SET pull_date='2026-05-01' WHERE id=$1", [first]);
+    expect((await scopeRequest(versioned)).status).toBe(409);
+    expect((await (await scopeRequest(url)).json()).totals.work.pulled).toBe(1);
+    expect(
+      (await (await scopeRequest(url.replace('05-01', '04-01'))).json()).totals.work.pulled,
+    ).toBe(1);
+  });
+  it('keeps period work and signed effects for a deleted cable and agrees with Overview on closing', async () => {
+    const id = await cable(1, 'PT', 'JB');
+    await pool.query("UPDATE cables SET pull_date='2026-05-04',install_length=74 WHERE id=$1", [
+      id,
+    ]);
+    await confirmScope(baseline([initial(id, 1)]));
+    expect((await scopeRequest('cables/' + id, 'DELETE')).ok).toBe(true);
+    const day = (
+      await pool.query(
+        'SELECT removed_on::text AS day FROM project_cable_archives WHERE cable_uuid=$1',
+        [id],
+      )
+    ).rows[0].day;
+    const q = '?scope=cables&period=custom&from=2026-05-01&to=' + day;
+    const report = await (await scopeRequest('progress/report' + q)).json();
+    expect(report).toMatchObject({
+      reconciled: true,
+      totals: {
+        opening: { cables: 1 },
+        work: { pulled: 1 },
+        changes: { pulled: -1, pulledMetres: -74 },
+        closing: { cables: 0 },
+      },
+    });
+    expect(report.totals.closing).toMatchObject((await progress(day)).total);
+    const details = await (await scopeRequest('progress/details' + q + '&segment=work')).json();
+    expect(details.rows).toMatchObject([
+      { id, archived: true, inClosingScope: false, operation: 'pulled', installLength: 74 },
+    ]);
+  });
   it('keeps the approved April denominator after twenty May additions and scopes cancellation, hold and reinstatement', async () => {
     const first = await cable(1, 'PT', 'JB');
     await pool.query("UPDATE cables SET pull_date='2026-04-08', install_length=74 WHERE id=$1", [

@@ -171,6 +171,7 @@ const engineerReadPaths = [
   ...basicProjectReadPaths,
   ...technicianFileReadPaths,
   ...technicianExportPaths,
+  /^\/progress\/(report|details)\/?$/i,
   /^\/cables\/report-summary\/?$/i,
   /^\/(change-orders|internal-ncrs)(\/[0-9a-f-]+(\/export)?)?\/?$/i,
 ];

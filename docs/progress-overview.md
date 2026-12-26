@@ -2,6 +2,8 @@
 
 В **Overview** общият календар **As of** управлява Cable progress и Equipment progress. **Today** избира текущия календарен ден в показаната зона. **Refresh overview** обновява всички секции със запазени филтри. Cable routing, Tray capacity, 3D network и последните промени винаги показват текущи данни.
 
+За Admin и Engineer **Progress report** отваря [отчета за кабели по периоди](progress-cable-report.md) с избраната дата.
+
 ## Часова зона
 
 Преди пилота сверете зоната с отговорника на обекта и [проверката от P00](progress-baseline.md). API чете `WFC_PROGRESS_TIME_ZONES` при стартиране. Стойността е JSON обект с UUID на проекта и IANA зона. Пример за един тестов проект в Дания
