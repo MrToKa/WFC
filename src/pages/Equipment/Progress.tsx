@@ -11,6 +11,7 @@ import {
 } from '../../../shared/equipment';
 import {
   completion,
+  isOwnInstaller,
   installationProgress,
   processProgress,
 } from '../../../shared/equipmentProgress';
@@ -45,7 +46,7 @@ export function Progress({
 }) {
   const styles = useStyles();
   const members = item.assemblyId ? items.filter((i) => i.assemblyId === item.assemblyId) : [item];
-  const ours = members.filter((i) => i.installedBy === 'Us');
+  const ours = members.filter((i) => isOwnInstaller(i.installedBy));
   const installation = installationProgress(members);
   const { physical, ours: points } = processProgress(item.process);
   return (
@@ -134,13 +135,16 @@ export function ProgressEditor({
     <div className={styles.stack}>
       <Subtitle2>Progress</Subtitle2>
       <div className={styles.row}>
-        <Checkbox
-          label={'Installed by · ' + (draft.installedBy ?? 'Others')}
-          checked={draft.installedBy === 'Us'}
-          onChange={(_, d) =>
-            update({ ...draft, effectiveFrom: undefined, installedBy: d.checked ? 'Us' : 'Others' })
-          }
-        />
+        <Field label="Installed by">
+          <Input
+            maxLength={500}
+            placeholder="Others"
+            value={draft.installedBy ?? ''}
+            onChange={(_, d) =>
+              update({ ...draft, effectiveFrom: undefined, installedBy: d.value })
+            }
+          />
+        </Field>
         <Field label="Effective from">
           <Input
             type="date"
@@ -249,16 +253,15 @@ export function ProgressEditor({
                   />
                 </Field>
               ))}
-              <Checkbox
-                label={p.code + ' · Installed by ' + p.installedBy}
-                checked={p.installedBy === 'Us'}
-                onChange={(_, d) =>
-                  patch(p.id, {
-                    effectiveFrom: undefined,
-                    installedBy: d.checked ? 'Us' : 'Others',
-                  })
-                }
-              />
+              <Field label={p.code + ' · Installed by'} required>
+                <Input
+                  maxLength={500}
+                  value={p.installedBy}
+                  onChange={(_, d) =>
+                    patch(p.id, { effectiveFrom: undefined, installedBy: d.value })
+                  }
+                />
+              </Field>
               <Field label={p.code + ' · Effective from'}>
                 <Input
                   type="date"

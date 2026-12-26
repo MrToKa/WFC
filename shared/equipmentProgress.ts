@@ -1,6 +1,10 @@
 import { equipmentKey, pointsOf, type EquipmentItem, type Process } from './equipment.js';
 
-type Work = { installedDate?: string | null; installedBy?: 'Us' | 'Others' };
+export function isOwnInstaller(name?: string) {
+  return /^(us|2jcp)$/i.test(name?.trim() ?? '');
+}
+
+type Work = { installedDate?: string | null; installedBy?: string };
 export function completion(rows: Work[], asOf = '9999-12-31') {
   const dates = rows.flatMap((r) =>
     r.installedDate && r.installedDate <= asOf ? [r.installedDate] : [],
@@ -16,7 +20,7 @@ export function processProgress(process?: Process, asOf?: string) {
   return {
     physical: completion(points, asOf),
     ours: completion(
-      points.filter((p) => p.installedBy === 'Us'),
+      points.filter((p) => isOwnInstaller(p.installedBy)),
       asOf,
     ),
   };
@@ -24,7 +28,7 @@ export function processProgress(process?: Process, asOf?: string) {
 export function installationProgress(items: EquipmentItem[], asOf?: string) {
   const groups = new Map<string, EquipmentItem[]>();
   for (const item of items) {
-    if (item.archived || item.installedBy !== 'Us') continue;
+    if (item.archived || !isOwnInstaller(item.installedBy)) continue;
     const key = item.assemblyId ?? item.id;
     const group = groups.get(key) ?? [];
     group.push(item);

@@ -99,7 +99,10 @@ export const EQUIPMENT_SCHEMA_SQL = `
   CREATE INDEX IF NOT EXISTS equipment_by_support ON equipment_items(project_id,mounted_on_equipment_id)
     WHERE mounted_on_equipment_id IS NOT NULL;
   ALTER TABLE equipment_items ADD COLUMN IF NOT EXISTS installed_date DATE;
-  ALTER TABLE equipment_items ADD COLUMN IF NOT EXISTS installed_by TEXT NOT NULL DEFAULT 'Others' CHECK(installed_by IN ('Us','Others'));
+  ALTER TABLE equipment_items ADD COLUMN IF NOT EXISTS installed_by TEXT NOT NULL DEFAULT 'Others';
+  ALTER TABLE equipment_items DROP CONSTRAINT IF EXISTS equipment_items_installed_by_check;
+  ALTER TABLE equipment_items ALTER COLUMN supplier_id DROP NOT NULL;
+  ALTER TABLE equipment_items ADD COLUMN IF NOT EXISTS supplier_name TEXT;
   CREATE TABLE IF NOT EXISTS equipment_process_points (
     project_id UUID NOT NULL, item_id UUID NOT NULL, id UUID NOT NULL,
     code_key TEXT NOT NULL, position INTEGER NOT NULL, version INTEGER NOT NULL CHECK(version>0),

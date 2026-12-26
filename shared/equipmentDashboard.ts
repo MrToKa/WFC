@@ -28,7 +28,7 @@ export type DashboardPoint = {
   id: string;
   code: string;
   tag?: string;
-  installedBy: 'Us' | 'Others';
+  installedBy: string;
   installedDate?: string;
 };
 export type DashboardMember = {
@@ -39,7 +39,7 @@ export type DashboardMember = {
   orderNo: string;
   element?: string;
   supplierName: string;
-  installedBy: 'Us' | 'Others';
+  installedBy: string;
   installedDate?: string;
   points: DashboardPoint[];
   reasons: string[];

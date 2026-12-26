@@ -102,7 +102,7 @@ function processRows(
             .filter((k) => p[k])
             .map((k) => [k, p[k]]),
         ),
-        installedBy: (p.installedBy ?? prior?.installedBy ?? installer) as 'Us' | 'Others',
+        installedBy: p.installedBy ?? prior?.installedBy ?? installer,
         effectiveFrom:
           p.effectiveFrom ??
           (prior && (!p.installedBy || prior.installedBy === p.installedBy)
@@ -278,7 +278,7 @@ export async function importEquipment(
     list.push(point);
     pointsByRow.set(ref[0].row, list);
   }
-  for (const { row, values: v, errors } of book.rows) {
+  for (const { row, values: v, errors, numberCell } of book.rows) {
     const review: ReviewRow = { row, tag: v.tag ?? '', status: 'New', changes: [], choices: [] };
     result.rows.push(review);
     try {
@@ -316,21 +316,25 @@ export async function importEquipment(
         }
       }
       if (v.number && v.number !== String(old?.number ?? ''))
-        throw Error('No. does not match the selected item.');
+        throw Error(
+          old
+            ? `Cell ${numberCell}: No. ${v.number} does not match the selected equipment (expected ${old.number}). Use the original exported No.`
+            : `Cell ${numberCell}: Clear No. (${v.number}) for new equipment. Leave No., Equipment ID and Record version blank.`,
+        );
       if (old && used.has(old.id)) throw Error('Duplicate row for the same Equipment ID.');
       if (old) {
         used.add(old.id);
         review.status = 'Updated';
         review.id = old.id;
       }
-      const supplier = suppliers.find((s) =>
-        v.supplierName
-          ? key(s.name) === key(v.supplierName)
-          : s.id === (old?.supplierId ?? options.supplierId),
-      );
-      if (!supplier || (!supplier.active && supplier.id !== old?.supplierId))
-        throw Error('Supplied by: choose an active project supplier.');
-      const installer = v.installedBy ?? old?.installedBy ?? (supplier.own ? 'Us' : 'Others');
+      const fallback = options.supplierId
+        ? suppliers.find((s) => s.id === options.supplierId && s.active)
+        : undefined;
+      const supplierName =
+        v.supplierName?.trim() || old?.supplierName || options.supplierName || fallback?.name;
+      if (!supplierName)
+        throw Error('Enter text in Supplied by or provide a default during review.');
+      const installer = v.installedBy?.trim() || old?.installedBy || 'Others';
       const pointRows = pointsByRow.get(row);
       const effective =
         v.effectiveFrom ??
@@ -371,7 +375,8 @@ export async function importEquipment(
         ...v,
         category,
         process,
-        supplierId: supplier.id,
+        supplierId: old?.supplierName === supplierName ? old.supplierId : undefined,
+        supplierName,
         installedBy: installer,
         effectiveFrom: effective,
         clientValues,
@@ -384,8 +389,9 @@ export async function importEquipment(
         number: old?.number ?? 0,
         version: old?.version ?? 0,
         archived: false,
-        supplierName: supplier.name,
+        supplierName,
       };
+      if (!data.supplierId) delete item.supplierId;
       if (v.assemblyCode && (v.assemblyCode.length > 500 || v.assemblyCode.includes('\0')))
         throw Error('Invalid Assembly code.');
       if (v.assembly && !/^(yes|no)$/i.test(v.assembly)) throw Error('Assembly must be Yes or No.');

@@ -106,10 +106,10 @@ export const fieldsFor = (category: EquipmentCategory): TextFieldName[] => [
 ];
 
 export function asInput(item: EquipmentItem): EquipmentInput {
-  const { category, supplierId, tag, orderNo, archived } = item;
+  const { category, supplierName, tag, orderNo, archived } = item;
   const input: EquipmentInput = {
     category,
-    supplierId,
+    supplierName,
     tag,
     orderNo,
     archived,

@@ -211,7 +211,7 @@ describe('Equipment registry', { timeout: 20000 }, () => {
     fireEvent.click(await screen.findByText('0012'));
     fireEvent.click(screen.getByText('Edit'));
     fireEvent.click(screen.getByText('Differential pressure'));
-    fireEvent.click(screen.getByRole('checkbox', { name: 'HP · Installed by Others' }));
+    fireEvent.change(screen.getByLabelText(/HP · Installed by/), { target: { value: '2JCP' } });
     fireEvent.change(screen.getByLabelText('HP · Installed date'), {
       target: { value: '2026-04-30' },
     });
@@ -221,7 +221,7 @@ describe('Equipment registry', { timeout: 20000 }, () => {
         installedBy: 'Others',
         process: {
           points: [
-            { code: 'HP', installedBy: 'Us', installedDate: '2026-04-30' },
+            { code: 'HP', installedBy: '2JCP', installedDate: '2026-04-30' },
             { code: 'LP', installedBy: 'Others' },
           ],
         },
@@ -399,7 +399,7 @@ it('invalidates an Excel preview when a default changes and commits only reviewe
     'p',
     'instruments',
     file,
-    { choices: {}, supplierId: 's' },
+    { choices: {}, supplierName: 's' },
     'reviewed',
   );
 }, 20000);

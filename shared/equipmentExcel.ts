@@ -131,7 +131,7 @@ export function inScope(
   if (scope.cables === 'review' && !count?.review) return false;
   const { q, supplier, support, kind } = scope;
   if (
-    (supplier && supplier !== item.supplierId) ||
+    (supplier && supplier !== item.supplierName && supplier !== item.supplierId) ||
     (kind && kind !== item.equipmentType) ||
     (support && (support === 'none' ? !!item.mountedOnId : item.mountedOnId !== support))
   )
@@ -148,6 +148,7 @@ export function inScope(
 export const importOptions = z.object({
   revision: revisionInput.optional(),
   supplierId: z.string().uuid().optional(),
+  supplierName: z.string().trim().min(1).max(500).optional(),
   effectiveFrom: z.string().date().optional(),
   choices: z.record(z.string(), z.string().max(500)).default({}),
 });

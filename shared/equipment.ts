@@ -25,7 +25,7 @@ const decimal = z
   .regex(/^(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+))?$/, 'Enter a decimal number')
   .max(40)
   .optional();
-const installer = z.enum(['Us', 'Others']);
+const installer = required;
 const date = z
   .string()
   .date()
@@ -115,7 +115,8 @@ const inputSchema = z.object({
   process: process.optional(),
   tag: required,
   orderNo: required,
-  supplierId: z.string().uuid(),
+  supplierId: z.string().uuid().optional(),
+  supplierName: required.optional(),
   archived: z.boolean().optional(),
   element: optional,
   description: text(4000).optional(),

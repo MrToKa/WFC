@@ -24,7 +24,6 @@ import {
   type EquipmentItem,
   type EquipmentCategory,
   type EquipmentList,
-  type EquipmentSupplier,
 } from '@/api/equipment';
 import { useToast } from '@/context/ToastContext';
 import { TablePagination } from '@/pages/ProjectDetails/TablePagination';
@@ -116,18 +115,6 @@ function Registry({ projectId, id, category, archived }: RegistryProps) {
       </div>
     );
   if (!data) return <Spinner label="Loading equipment…" />;
-  const onSupplierSaved = (supplier: EquipmentSupplier) => {
-    setData({
-      ...data,
-      suppliers: [...data.suppliers.filter((s) => s.id !== supplier.id), supplier].sort((a, b) =>
-        a.name.localeCompare(b.name),
-      ),
-      items: data.items.map((row) =>
-        row.supplierId === supplier.id ? { ...row, supplierName: supplier.name } : row,
-      ),
-    });
-    showToast({ title: 'Supplier saved', intent: 'success' });
-  };
   const onSaved = (saved: EquipmentItem) => {
     setAction(undefined);
     showToast({
@@ -160,11 +147,9 @@ function Registry({ projectId, id, category, archived }: RegistryProps) {
           config={data.config}
           directory={data.directory ?? data.items}
           category={props.category}
-          suppliers={data.suppliers}
           projectId={projectId}
           onCancel={() => setAction(undefined)}
           onSaved={onSaved}
-          onSupplierSaved={onSupplierSaved}
         />
       )}
     </>
@@ -327,7 +312,6 @@ function RegisterTable({
   items,
   directory = items,
   canEdit,
-  suppliers,
   open,
   refresh,
   reload,
@@ -452,12 +436,7 @@ function RegisterTable({
                 config={config}
                 refresh={refresh}
               />
-              <ImportExcel
-                projectId={projectId}
-                category={category}
-                suppliers={suppliers}
-                refresh={refresh}
-              />
+              <ImportExcel projectId={projectId} category={category} refresh={refresh} />
             </>
           )}
           <Button onClick={refresh}>Refresh</Button>
@@ -470,9 +449,6 @@ function RegisterTable({
               canExport={canExport}
             />
           )}
-          <Button aria-expanded={history} onClick={() => setHistory(!history)}>
-            Change log
-          </Button>
           {canEdit && (
             <>
               {grouping && marked.length > 0 && (
@@ -492,7 +468,6 @@ function RegisterTable({
                   }}
                 />
               )}
-              <Button onClick={() => open({ mode: 'suppliers' })}>Suppliers</Button>
               {!archived && (
                 <Button
                   appearance="primary"
@@ -521,9 +496,9 @@ function RegisterTable({
           onChange={(_, d) => filter({ supplier: d.value })}
         >
           <option value="">All suppliers</option>
-          {suppliers.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.name}
+          {[...new Set(items.map((item) => item.supplierName))].sort().map((name) => (
+            <option key={name} value={name}>
+              {name}
             </option>
           ))}
         </Select>
@@ -734,6 +709,11 @@ function RegisterTable({
             <Progress item={preview} items={items} compact />
           </Card>
         )}
+      </div>
+      <div>
+        <Button aria-expanded={history} onClick={() => setHistory(!history)}>
+          Change log
+        </Button>
       </div>
       {history && (
         <History config={config} key={reload} category={category} projectId={projectId} />

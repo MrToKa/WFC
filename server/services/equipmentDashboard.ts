@@ -5,7 +5,7 @@ import {
   type EquipmentItem,
   type ProcessPoint,
 } from '../../shared/equipment.js';
-import { completion } from '../../shared/equipmentProgress.js';
+import { completion, isOwnInstaller } from '../../shared/equipmentProgress.js';
 import type {
   DashboardMember,
   DashboardRow,
@@ -150,16 +150,22 @@ export function aggregate(
       const member = { ...item, points: [point] };
       const work = completion([point]);
       record('physical', item.id + ':' + point.id, [member], work);
-      if (point.installedBy === 'Us') record('points', item.id + ':' + point.id, [member], work);
+      if (isOwnInstaller(point.installedBy))
+        record('points', item.id + ':' + point.id, [member], work);
     }
   }
   for (const [id, items] of groups) {
-    record('installation', id, items, completion(items.filter((i) => i.installedBy === 'Us')));
+    record(
+      'installation',
+      id,
+      items,
+      completion(items.filter((i) => isOwnInstaller(i.installedBy))),
+    );
     record(
       'process',
       id,
       items,
-      completion(items.flatMap((i) => i.points.filter((p) => p.installedBy === 'Us'))),
+      completion(items.flatMap((i) => i.points.filter((p) => isOwnInstaller(p.installedBy)))),
     );
   }
   const count = results.length,
@@ -192,7 +198,7 @@ export async function equipmentDashboard(
     [project, query.asOf],
   );
   const members: Member[] = [];
-  for (let i = 0; i < rows.length; ) {
+  for (let i = 0; i < rows.length;) {
     let j = i + 1;
     while (j < rows.length && rows[j].snapshot.id === rows[i].snapshot.id) j++;
     const member = memberAt(rows.slice(i, j), query.asOf);
