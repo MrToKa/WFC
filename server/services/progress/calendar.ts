@@ -11,5 +11,5 @@ const projectZones = new Map(
   ]),
 );
 export function progressTimeZone(projectId: string) {
-  return projectZones.get(projectId.toLowerCase()) ?? 'UTC';
+  return projectZones.get(projectId.toLowerCase()) ?? 'Europe/Sofia';
 }
