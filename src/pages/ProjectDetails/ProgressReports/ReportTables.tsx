@@ -1,3 +1,4 @@
+import { cableNames as names } from '../../../../shared/progressPreview';
 import { useState } from 'react';
 import { Button, Caption1, mergeClasses, Select } from '@fluentui/react-components';
 import { Link, useLocation } from 'react-router-dom';
@@ -10,17 +11,6 @@ import {
 } from '../../../../shared/cableReport';
 import { useReportStyles } from './reportStyles';
 
-const names: Record<Metric, string> = {
-  cables: 'Cable scope',
-  pulled: 'Pulled',
-  pulledMetres: 'Pulled length (m)',
-  missingLengths: 'Pulls without length',
-  connectedFrom: 'Connected FROM',
-  connectedTo: 'Connected TO',
-  terminatedEnds: 'Terminated ends',
-  bothEnds: 'Both ends connected',
-  tested: 'Tested',
-};
 const segments: Record<Segment, string> = {
   opening: 'Opening',
   work: 'Work',

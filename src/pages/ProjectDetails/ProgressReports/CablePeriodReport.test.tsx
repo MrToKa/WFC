@@ -4,7 +4,8 @@ import { FluentProvider, webLightTheme } from '@fluentui/react-components';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
-import { request } from '@/api/http';
+import { request, downloadFile, ApiError } from '@/api/http';
+import { bothDetailsQuery, bothQuery, sectionQueries } from '../../../../shared/progressPreview';
 import { ProjectOverview } from '../ProjectOverview';
 import { buildCableReport } from '../../../../server/services/progress/report';
 import { reportPeriod } from '../../../../shared/reportPeriod';
@@ -13,18 +14,43 @@ import { reportQuery, detailsQuery } from '../../../../shared/cableReport';
 vi.mock('@/api/http', async (original) => ({
   ...(await original<typeof import('@/api/http')>()),
   request: vi.fn(),
+  downloadFile: vi.fn(),
 }));
 vi.mock('@/components/ProjectOperations', () => ({ ProjectOperations: () => null }));
 vi.mock('../CableProgress', () => ({ CableProgress: () => null }));
 vi.mock('../EquipmentDashboard', () => ({ EquipmentDashboard: () => null }));
 
 const today = '2026-12-26';
-function response(path: string) {
+function response(path: string): Record<string, unknown> {
   const u = new URL(path, 'http://localhost');
   const projectId = u.pathname.split('/')[3];
   if (u.pathname.endsWith('/overview'))
     return { projectId, cables: {}, trays: {}, network: {}, recent: [] };
   const isDetails = u.pathname.endsWith('/details');
+  if (u.searchParams.get('scope') === 'both') {
+    const query = (isDetails ? bothDetailsQuery : bothQuery).parse(
+      Object.fromEntries(u.searchParams),
+    );
+    const sections = sectionQueries(query);
+    function part(key: 'cables' | 'equipment') {
+      const params = new URLSearchParams();
+      for (const [k, v] of Object.entries(sections[key]))
+        if (v !== undefined) params.set(k, String(v));
+      return response(u.pathname + '?' + params);
+    }
+    const dataVersion = 'f'.repeat(64);
+    if (isDetails) return { ...part(bothDetailsQuery.parse(query).domain), query, dataVersion };
+    const cables = part('cables');
+    return {
+      projectId,
+      query,
+      cables,
+      equipment: part('equipment'),
+      timeZone: 'UTC',
+      period: cables.period,
+      dataVersion,
+    };
+  }
   if (u.searchParams.get('scope') === 'equipment') {
     const query = (isDetails ? equipmentDetailsQuery : equipmentReportQuery).parse(
       Object.fromEntries(u.searchParams),
@@ -54,7 +80,7 @@ function response(path: string) {
       })),
       { projectId, query, timeZone: 'UTC', period: reportPeriod(query, today) },
     );
-    return isDetails ? result.details : result.report;
+    return isDetails ? result.details! : result.report;
   }
   const query = (isDetails ? detailsQuery : reportQuery).parse(Object.fromEntries(u.searchParams));
   const result = buildCableReport(
@@ -84,7 +110,7 @@ function response(path: string) {
     },
     { projectId, query, timeZone: 'UTC', period: reportPeriod(query, today) },
   );
-  return isDetails ? result.details : result.report;
+  return isDetails ? result.details! : result.report;
 }
 function Location() {
   return <output data-testid="search">{useLocation().search}</output>;
@@ -96,6 +122,7 @@ const project = (id: string, access = true, equipment = false) => (
         projectId={id}
         token="token"
         canReadReports={access}
+        canExportReports={access}
         canReadEquipmentReports={equipment}
       />
       <Location />
@@ -224,6 +251,7 @@ it('limits equipment readers to equipment and keeps physical, work and issue dri
   fireEvent.click(screen.getByText('Progress report'));
   await screen.findByLabelText('Equipment period summary');
   expect(screen.queryByLabelText('Scope')).toBeNull();
+  expect(screen.queryByText('Export Excel')).toBeNull();
   fireEvent.click(screen.getByText('To clarify · 2'));
   expect(await screen.findAllByText('Process connection count unknown')).toHaveLength(2);
   fireEvent.click(screen.getByText('All operations'));
@@ -232,4 +260,59 @@ it('limits equipment readers to equipment and keeps physical, work and issue dri
   await screen.findByLabelText('Equipment period summary');
   expect(screen.queryByLabelText('Report details')).toBeNull();
   expect(vi.mocked(request).mock.calls.some(([path]) => path.includes('scope=cables'))).toBe(false);
+});
+it('keeps Both filters and drill-downs separate and requires a fresh preview after a stale download', async () => {
+  vi.mocked(request)
+    .mockReset()
+    .mockImplementation(async (path) => response(path));
+  vi.mocked(downloadFile).mockReset().mockRejectedValueOnce(new ApiError(409, 'Stale'));
+  render(project('p'));
+  fireEvent.click(screen.getByText('Progress report'));
+  await screen.findByText('Reconciled');
+  change('Scope', 'both');
+  change('Category', 'instruments');
+  change('MTO', 'LV');
+  await screen.findByLabelText('Equipment period summary');
+  fireEvent.click(screen.getByLabelText('Partial Installation 1'));
+  await screen.findByLabelText('Equipment report details');
+  fireEvent.click(screen.getByLabelText('Work Connected FROM 1'));
+  await screen.findByLabelText('Cable report details');
+  expect(screen.queryByLabelText('Equipment report details')).toBeNull();
+  expect(screen.getByTestId('search')).toHaveTextContent('report.domain=cables');
+  fireEvent.click(screen.getByText('Export Excel'));
+  await screen.findByRole('alert');
+  const url = new URL(vi.mocked(downloadFile).mock.calls[0][0], 'http://localhost');
+  expect(Object.fromEntries(url.searchParams)).toEqual({
+    dataVersion: 'f'.repeat(64),
+    period: 'daily',
+    anchor: '2026-07-02',
+    scope: 'both',
+    mto: 'LV',
+    category: 'instruments',
+  });
+  expect(screen.getByText('Export Excel').closest('button')).toBeDisabled();
+  fireEvent.click(screen.getByText('Refresh report'));
+  await screen.findByLabelText('Equipment period summary');
+  expect(screen.getByText('Export Excel').closest('button')).toBeEnabled();
+  change('Installer', 'Others');
+  await screen.findByLabelText('Equipment period summary');
+  expect(screen.queryByLabelText('Report details')).toBeNull();
+});
+it('keeps working cable details available and disables the combined export on partial data', async () => {
+  vi.mocked(request)
+    .mockReset()
+    .mockImplementation(async (path) => {
+      const report = response(path);
+      return path.includes('scope=both')
+        ? { ...report, equipment: undefined, dataVersion: null }
+        : report;
+    });
+  render(project('p'));
+  fireEvent.click(screen.getByText('Progress report'));
+  change('Scope', 'both');
+  await screen.findByText(/Equipment unavailable/);
+  expect(screen.getByText('Export Excel').closest('button')).toBeDisabled();
+  fireEvent.click(screen.getByLabelText('Work Connected FROM 1'));
+  await screen.findByLabelText('Cable report details');
+  expect(screen.queryByLabelText('Equipment period summary')).toBeNull();
 });

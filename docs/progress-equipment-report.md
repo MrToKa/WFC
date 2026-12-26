@@ -1,6 +1,6 @@
 # P04 · Периодичен отчет за оборудване
 
-От [Overview](progress-overview.md) изберете **Progress report → Scope → Equipment**. За назначени Basic и Technician се отваря направо Equipment. Admin и Engineer могат да превключват между Cables и Equipment. При превключване се запазва периодът и се изчистват филтрите на предишния раздел.
+От [Overview](progress-overview.md) изберете **Progress report → Scope → Equipment**. За назначени Basic и Technician се отваря направо Equipment. Admin и Engineer могат да превключват между Cables, Equipment и [Both](progress-export.md). Запазват се периодът и приложимите филтри.
 
 Изборът на ден, ISO седмица, календарен месец или свободен интервал следва [същия календар като кабелите](progress-cable-report.md). **Category** ограничава резултатите до Panels, Instruments, Consumers, Buttons или Others. **Installer** групира изпълнителите по правилото на Equipment Dashboard. Us включва Us и 2JCP, независимо от регистъра на буквите. Others включва останалите имена. В подробностите се вижда действителното име.
 

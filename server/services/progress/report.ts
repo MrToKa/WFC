@@ -3,6 +3,7 @@ import {
   metrics,
   reportQuery,
   type Amounts,
+  type Metric,
   type Effects,
   type DetailRow,
   type ReportQuery,
@@ -82,7 +83,15 @@ function included(state: State, q: ReportQuery) {
 function label(state: State) {
   return state ? state.status + ' · ' + (state.mto ?? 'Unclassified') : 'Outside scope';
 }
+export type CableExport = {
+  inventory: (DetailRow & { stages: CableStage[] })[];
+  activity: DetailRow[];
+  changes: DetailRow[];
+  issues: (DetailRow & { metric: Metric; check: string })[];
+};
+
 type Options = {
+  output?: CableExport;
   projectId: string;
   timeZone: string;
   period: Period;
@@ -90,15 +99,17 @@ type Options = {
 };
 export function buildCableReport(
   register: Register,
-  { projectId, timeZone, period, query }: Options,
+  { projectId, timeZone, period, query, output }: Options,
 ) {
   const { verifiedFrom, cables } = register;
   const { from, to, opening, today } = period;
   const detail = 'segment' in query ? query : undefined;
   const filters = reportQuery.strip().parse(query);
-  const dataVersion = createHash('sha256')
-    .update(JSON.stringify({ projectId, timeZone, period, filters, register }))
-    .digest('hex');
+  const version = createHash('sha256').update(
+    JSON.stringify({ projectId, timeZone, period, filters, verifiedFrom }),
+  );
+  for (const cable of cables) version.update(JSON.stringify(cable));
+  const dataVersion = version.digest('hex');
   const header = {
     projectId,
     timeZone,
@@ -153,6 +164,9 @@ export function buildCableReport(
     const at = (day: string) => membership(cable, day, verifiedFrom);
     const inClosingScope = included(at(to), filters);
     const dates = cableMilestones(cable, to);
+    const stages: CableStage[] = [];
+    const inOpeningScope = included(at(opening), filters);
+    let visible = inClosingScope || inOpeningScope;
     function row(
       day: string,
       state: State,
@@ -172,7 +186,7 @@ export function buildCableReport(
         typeName,
         installLength,
       } = cable;
-      rows.push({
+      const item: DetailRow = {
         id,
         number,
         tag,
@@ -187,22 +201,45 @@ export function buildCableReport(
         inClosingScope,
         installLength,
         mto: state ? state.mto : cable.mto,
-        dates: cableMilestones(cable, detail?.segment === 'opening' ? opening : end),
+        dates: output
+          ? dates
+          : cableMilestones(cable, detail?.segment === 'opening' ? opening : end),
         reason,
         effects,
-      });
+      };
+      if (detail) rows.push(item);
+      return item;
     }
-    function issue(reason: string, day = to) {
+    function issue(
+      reason: string,
+      day = to,
+      metric: Metric = 'cables',
+      check = 'Verify the scope and effective date',
+    ) {
       issueCount++;
-      if (detail?.segment === 'issues') row(day, at(day), 'Review', null, reason);
+      if (output || detail?.segment === 'issues') {
+        visible = true;
+        const item = row(day, at(day), 'Review', null, reason);
+        output?.issues.push({ ...item, metric, check });
+      }
     }
-    if (included(at(opening), filters)) add(initial, snapshot(cable, opening));
+    if (inOpeningScope) add(initial, snapshot(cable, opening));
     if (inClosingScope) {
       add(closing, snapshot(cable, to));
       if (dates.tested && (!dates.bothEnds || dates.tested < dates.bothEnds))
-        issue('Test recorded before both ends', dates.tested);
+        issue(
+          'Test recorded before both ends',
+          dates.tested,
+          'tested',
+          'Check both termination dates and test date',
+        );
       if (dates.pulled && cable.installLength === null)
-        issue('Missing installation length', dates.pulled);
+        issue(
+          'Missing installation length',
+          dates.pulled,
+          'pulledMetres',
+          'Confirm the installed length in metres',
+        );
       if (cable.cancellationHint) issue('Possible cancellation');
       if (cable.holdHint && at(to)?.status !== 'onHold') issue('Possible hold');
     }
@@ -245,12 +282,13 @@ export function buildCableReport(
       add(changes, effects);
       add(bucketAt(next.from).changes, effects);
       if (
-        detail?.segment === 'changes' &&
+        (output || detail?.segment === 'changes') &&
         next.from >= start &&
         next.from <= end &&
         (!metric || effects[metric] !== 0)
-      )
-        row(
+      ) {
+        visible = true;
+        const item = row(
           next.from,
           now ? next : before,
           label(before) + ' → ' + label(next),
@@ -258,6 +296,8 @@ export function buildCableReport(
           next.reason,
           effects,
         );
+        output?.changes.push(item);
+      }
     }
     // A provisional row can disappear at the first verified register. Keep the
     // boundary in running balances, never classify it as a cancellation.
@@ -276,10 +316,19 @@ export function buildCableReport(
       const state = at(day);
       if (!included(state, filters)) {
         if (!filters.status && !filters.mto && stage !== 'bothEnds')
-          issue('Work outside scope · ' + stage, day);
+          issue(
+            'Work outside scope · ' + stage,
+            day,
+            stage,
+            'Verify the operation date against the scope history',
+          );
         continue;
       }
       const delta = operation(stage, cable.installLength);
+      if (output) {
+        stages.push(stage);
+        output.activity.push(row(day, state, stage, 1));
+      }
       add(work, delta);
       add(bucketAt(day).work, delta);
       if (detail?.segment !== 'work' || day < start || day > end) continue;
@@ -292,6 +341,8 @@ export function buildCableReport(
       )
         row(day, state, stage, metric === 'pulledMetres' ? cable.installLength : 1);
     }
+    if (output && (visible || stages.length))
+      output.inventory.push({ ...row(to, at(to), 'Inventory', 1), stages });
   }
 
   const running = { ...initial };

@@ -14,7 +14,16 @@ import {
   type CableReport,
   type CableReportDetails,
 } from '../../shared/cableReport';
-import { request } from './http';
+import { downloadFile, request } from './http';
+import {
+  bothQuery,
+  bothDetailsQuery,
+  sectionQueries,
+  type BothDetailsQuery,
+  type BothQuery,
+  type BothReport,
+  type PreviewQuery,
+} from '../../shared/progressPreview';
 import {
   progressQuery,
   type CableProgressReport,
@@ -43,14 +52,24 @@ export async function fetchCableProgress(
   return report;
 }
 
-export type PeriodQuery = ReportQuery | DetailsQuery | EquipmentReportQuery | EquipmentDetailsQuery;
-export type PeriodResponse<T extends PeriodQuery> = T extends EquipmentDetailsQuery
-  ? EquipmentReportDetails
-  : T extends EquipmentReportQuery
-    ? EquipmentReport
-    : T extends DetailsQuery
-      ? CableReportDetails
-      : CableReport;
+export type PeriodQuery =
+  | BothQuery
+  | BothDetailsQuery
+  | ReportQuery
+  | DetailsQuery
+  | EquipmentReportQuery
+  | EquipmentDetailsQuery;
+export type PeriodResponse<T extends PeriodQuery> = T extends BothDetailsQuery
+  ? EquipmentReportDetails | CableReportDetails
+  : T extends BothQuery
+    ? BothReport
+    : T extends EquipmentDetailsQuery
+      ? EquipmentReportDetails
+      : T extends EquipmentReportQuery
+        ? EquipmentReport
+        : T extends DetailsQuery
+          ? CableReportDetails
+          : CableReport;
 export async function fetchPeriod<T extends PeriodQuery>(
   projectId: string,
   token: string,
@@ -59,13 +78,17 @@ export async function fetchPeriod<T extends PeriodQuery>(
 ) {
   const details = 'segment' in query;
   const schema =
-    query.scope === 'equipment'
+    query.scope === 'both'
       ? details
-        ? equipmentDetailsQuery
-        : equipmentReportQuery
-      : details
-        ? detailsQuery
-        : reportQuery;
+        ? bothDetailsQuery
+        : bothQuery
+      : query.scope === 'equipment'
+        ? details
+          ? equipmentDetailsQuery
+          : equipmentReportQuery
+        : details
+          ? detailsQuery
+          : reportQuery;
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(query)) {
     if (value !== undefined) params.set(key, String(value));
@@ -80,5 +103,46 @@ export async function fetchPeriod<T extends PeriodQuery>(
     ('dataVersion' in query && query.dataVersion && response.dataVersion !== query.dataVersion)
   )
     throw Error('Mismatched report');
+  if (query.scope === 'both') {
+    const sections = sectionQueries(query);
+    if ('domain' in query) {
+      // The tables use the same domain-specific query shape in all scopes.
+      response.query = sections[query.domain];
+    } else {
+      const both = response as BothReport;
+      for (const key of ['cables', 'equipment'] as const) {
+        const part = both[key];
+        if (
+          part &&
+          (part.projectId !== projectId ||
+            part.timeZone !== both.timeZone ||
+            part.period.from !== both.period.from ||
+            part.period.to !== both.period.to ||
+            JSON.stringify(
+              (key === 'cables' ? reportQuery : equipmentReportQuery).parse(part.query),
+            ) !== JSON.stringify(sections[key]))
+        )
+          throw Error('Mismatched report section');
+      }
+      if ((!both.cables || !both.equipment) && both.dataVersion) throw Error('Incomplete report');
+    }
+  }
   return response;
+}
+
+export function exportPeriod(
+  projectId: string,
+  token: string,
+  query: PreviewQuery,
+  dataVersion: string,
+  signal: AbortSignal,
+) {
+  const params = new URLSearchParams({ dataVersion });
+  for (const [key, value] of Object.entries(query)) if (value !== undefined) params.set(key, value);
+  return downloadFile(
+    '/api/projects/' + projectId + '/progress/export.xlsx?' + params,
+    token,
+    'Could not export the report.',
+    signal,
+  );
 }

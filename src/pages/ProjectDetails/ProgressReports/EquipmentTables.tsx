@@ -1,3 +1,4 @@
+import { equipmentNames as names } from '../../../../shared/progressPreview';
 import { useState } from 'react';
 import { Button, Caption1, Select, mergeClasses } from '@fluentui/react-components';
 import { Link, useLocation } from 'react-router-dom';
@@ -12,14 +13,6 @@ import type { Segment } from '../../../../shared/reportPeriod';
 import { categoryLabels } from '../../Equipment/fields';
 import { useReportStyles } from './reportStyles';
 
-const names = {
-  installation: 'Installation',
-  process: 'Process connections',
-  points: 'Our process points',
-  physical: 'Physical points',
-  members: 'Member installations',
-  clarify: 'To clarify',
-};
 const segments = {
   opening: 'Opening',
   work: 'Work',

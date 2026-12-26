@@ -1,4 +1,5 @@
-import type { Pool } from 'pg';
+import type { PoolClient } from 'pg';
+import { readRows } from './readRows.js';
 import { pointsOf, type EquipmentItem } from '../../../shared/equipment.js';
 import { memberAt, type Member, type EquipmentVersion } from '../equipmentDashboard.js';
 
@@ -11,8 +12,9 @@ export type ItemHistory = {
 
 // Load all versions, including corrections entered after the selected period.
 // Aggregate the two timelines independently to avoid multiplying versions by memberships.
-export async function readEquipmentHistory(db: Pick<Pool, 'query'>, projectId: string) {
-  const { rows } = await db.query<ItemHistory>(
+export async function readEquipmentHistory(db: PoolClient, signal: AbortSignal, projectId: string) {
+  const rows = await readRows<ItemHistory>(
+    db,
     `
     WITH history AS (
       SELECT item_id AS id,jsonb_agg(jsonb_build_object(
@@ -32,6 +34,7 @@ export async function readEquipmentHistory(db: Pick<Pool, 'query'>, projectId: s
     FROM projects p LEFT JOIN history h ON true LEFT JOIN periods m ON m.item_id=h.id
     WHERE p.id=$1 ORDER BY h.id`,
     [projectId],
+    signal,
   );
   if (!rows.length) return undefined;
   return rows[0].id ? rows : [];

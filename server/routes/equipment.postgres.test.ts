@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { Readable } from 'node:stream';
+import { Readable, Writable } from 'node:stream';
 import { execFileSync } from 'node:child_process';
 import { initializeCableScope } from '../services/progress/scopeSchema.js';
 import { scopeTemplate, seedScope } from '../operations/progressScope.js';
@@ -582,6 +582,12 @@ describe.skipIf(process.env.WFC_EQUIPMENT_POSTGRES !== '1')('Equipment HTTP and 
         closing: { installation: { total: 2, done: 2 } },
       },
     });
+    const book = await exported(q + '&dataVersion=' + period.dataVersion);
+    const activity = book.getWorksheet('Activity')!;
+    expect(activity.getColumn(8).values.filter((v) => v === 'Physical')).toHaveLength(4);
+    expect(activity.getColumn(8).values.filter((v) => v === 'Derived')).toHaveLength(2);
+    expect(book.getWorksheet('Equipment')!.rowCount).toBe(3);
+    expect(book.getWorksheet('Changes')!.rowCount).toBe(1 + period.totals.changeCount);
     const details = await scopeRequest(
       'progress/details?' +
         q +
@@ -1373,6 +1379,209 @@ describe.skipIf(process.env.WFC_EQUIPMENT_POSTGRES !== '1')('Equipment HTTP and 
     expect(preview.applied).toBe(false);
     return seedScope(pool, data, preview.digest);
   }
+  async function exported(path: string, role: UserRole = 'admin') {
+    const res = await scopeRequest('progress/export.xlsx?' + path, 'GET', undefined, role);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-disposition')).toContain('.xlsx');
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.load(await res.arrayBuffer());
+    for (const sheet of book.worksheets) {
+      expect(sheet.autoFilter).toBeTruthy();
+      expect(sheet.views[0]).toMatchObject({ state: 'frozen', ySplit: 1 });
+    }
+    return book;
+  }
+  it('rolls back a failed section without inventing zeros or granting a combined version', async () => {
+    await cable(1, 'A', 'B');
+    const history = await import('../services/progress/equipmentHistory.js');
+    const spy = vi.spyOn(history, 'readEquipmentHistory').mockImplementationOnce(async (db) => {
+      await db.query('SELECT 1 / 0');
+      return undefined;
+    });
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const path = 'progress/report?scope=both&period=daily&anchor=2026-04-29';
+      const report = await (await scopeRequest(path)).json();
+      expect(report.cables.totals.closing.cables).toBe(1);
+      expect(report.equipment).toBeUndefined();
+      expect(report.dataVersion).toBeNull();
+      const retry = await (await scopeRequest(path)).json();
+      expect(retry.dataVersion).toBeTruthy();
+      expect(retry.cables.dataVersion).toBe(report.cables.dataVersion);
+    } finally {
+      spy.mockRestore();
+      log.mockRestore();
+    }
+  });
+  it('reads past the cursor boundary, releases the snapshot and stops writing on cancellation', async () => {
+    const first = await cable(1, 'A', 'B');
+    await pool.query(
+      `INSERT INTO cables(id,project_id,cable_id,cable_type_id,tag)
+      SELECT gen_random_uuid(),project_id,n,cable_type_id,'W-'||n
+      FROM cables CROSS JOIN generate_series(2,513) n WHERE id=$1`,
+      [first],
+    );
+    const { loadPreview } = await import('../services/progress/preview.js');
+    const { writeWorkbook } = await import('../services/progress/workbook.js');
+    const ctrl = new AbortController();
+    const result = await loadPreview(
+      project,
+      { scope: 'cables', period: 'daily', anchor: '2026-04-29' },
+      true,
+      ctrl.signal,
+    );
+    expect(result?.cableRows?.inventory).toHaveLength(513);
+    expect(pool.idleCount).toBe(pool.totalCount);
+    const sink = new Writable({
+      write(_chunk, _encoding, done) {
+        done();
+      },
+    });
+    try {
+      const writing = writeWorkbook(result!, sink, ctrl.signal);
+      setImmediate(() => ctrl.abort());
+      await expect(writing).rejects.toMatchObject({ name: 'AbortError' });
+    } finally {
+      sink.destroy();
+    }
+  });
+  it('exports Both across all pages with typed dates, literal tags and independent counts bound to the preview', async () => {
+    const first = await cable(1, 'PT', 'JB');
+    await pool.query(
+      `INSERT INTO cables(id,project_id,cable_id,cable_type_id,tag)
+      SELECT gen_random_uuid(),project_id,n,cable_type_id,'W-'||n
+      FROM cables CROSS JOIN generate_series(2,27) n WHERE id=$1`,
+      [first],
+    );
+    const ids = (
+      await pool.query('SELECT id,cable_id FROM cables WHERE project_id=$1 ORDER BY cable_id', [
+        project,
+      ])
+    ).rows;
+    await confirmScope(baseline(ids.map((r) => initial(r.id, r.cable_id))));
+    await pool.query(
+      `UPDATE cables SET tag=CASE WHEN cable_id=1 THEN '=H1+2' ELSE tag END,
+       pull_date='2026-04-29',install_length=CASE WHEN cable_id<27 THEN 74 END,
+       tested='2026-08-06',connected_from='2026-04-29',connected_to='2026-04-30' WHERE project_id=$1`,
+      [project],
+    );
+    expect(
+      (
+        await request('POST', '', {
+          ...input('PT'),
+          installedBy: 'Us',
+          effectiveFrom: '2026-04-01',
+          installedDate: '2026-04-29',
+          process: {
+            status: 'required',
+            points: [
+              { id: randomUUID(), code: 'HP', installedBy: 'Us', installedDate: '2026-04-30' },
+            ],
+          },
+        })
+      ).status,
+    ).toBe(201);
+    const q =
+      'scope=both&period=custom&from=2026-04-29&to=2026-04-30&category=instruments&status=active';
+    const report = await (await scopeRequest('progress/report?' + q)).json();
+    expect(report.cables.totals.work.pulled).toBe(27);
+    expect(report.equipment.totals.work).toMatchObject({
+      members: 1,
+      installation: 1,
+      process: 1,
+      physical: 1,
+      points: 1,
+    });
+    const params = q + '&dataVersion=' + report.dataVersion;
+    const details = 'progress/details?' + params + '&segment=work';
+    for (const invalid of ['', '&domain=equipment&metric=pulled', '&domain=cables&state=Complete'])
+      expect((await scopeRequest(details + invalid)).status).toBe(400);
+    const rows = [];
+    for (const page of [1, 2]) {
+      const result = await (
+        await scopeRequest(details + '&domain=cables&metric=pulled&page=' + page)
+      ).json();
+      expect(result).toMatchObject({ pages: 2, count: 27, dataVersion: report.dataVersion });
+      rows.push(...result.rows);
+    }
+    expect((await (await scopeRequest(details + '&domain=equipment')).json()).count).toBe(2);
+    const book = await exported(params, 'engineer');
+    expect(book.worksheets.map((s) => s.name)).toEqual([
+      'Summary',
+      'Breakdown',
+      'Cables',
+      'Equipment',
+      'Process points',
+      'Activity',
+      'Changes',
+      'To clarify',
+    ]);
+    const cables = book.getWorksheet('Cables')!;
+    expect(cables.rowCount).toBe(28);
+    expect(cables.getColumn(19).values.slice(2).sort()).toEqual(rows.map((r) => r.id).sort());
+    const tag = cables.getColumn(2).values.indexOf('=H1+2');
+    expect(cables.getRow(tag).getCell(2).type).toBe(ExcelJS.ValueType.String);
+    expect(cables.getRow(tag).getCell(7).value).toEqual(new Date('2026-04-29'));
+    expect(cables.getRow(tag).getCell(10).value).toBeNull();
+    expect(cables.getRow(tag).getCell(11).value).toBe(74);
+    const summary = book.getWorksheet('Summary')!;
+    expect(summary.getCell('E3').value).toBe(report.cables.totals.work.pulled);
+    expect(summary.getCell('J3').value).toBe(1);
+    expect(
+      book
+        .getWorksheet('Activity')!
+        .getColumn(8)
+        .values.filter((v) => v === 'Physical'),
+    ).toHaveLength(83);
+    expect(book.getWorksheet('Equipment')!.rowCount).toBe(2);
+    expect(book.getWorksheet('Process points')!.getCell('B2').value).toBe('HP');
+    expect(book.getWorksheet('To clarify')!.rowCount).toBe(1 + report.cables.totals.issueCount);
+    const url = 'progress/export.xlsx?' + params;
+    for (const invalid of [
+      q,
+      q + '&dataVersion=bad',
+      params + '&page=2',
+      params + '&dataVersion=' + report.dataVersion,
+    ])
+      expect((await scopeRequest('progress/export.xlsx?' + invalid)).status).toBe(400);
+    expect((await scopeRequest(url, 'GET', undefined, 'admin', await createProject())).status).toBe(
+      409,
+    );
+    expect((await scopeRequest(url + '&installer=Us')).status).toBe(409);
+    await request('POST', '', { ...input('PT2'), effectiveFrom: '2026-04-01' });
+    expect((await scopeRequest(url)).status).toBe(409);
+    expect((await scopeRequest(details + '&domain=cables')).status).toBe(409);
+    const newer = await (await scopeRequest('progress/report?' + q)).json();
+    await pool.query('UPDATE cables SET pull_date=null WHERE id=$1', [first]);
+    expect((await scopeRequest(url.replace(report.dataVersion, newer.dataVersion))).status).toBe(
+      409,
+    );
+  });
+  it('enforces export roles, assignment and scope even on empty reports', async () => {
+    const query = 'period=daily&anchor=2026-05-02&scope=equipment';
+    const { dataVersion } = await (await scopeRequest('progress/report?' + query)).json();
+    const params = query + '&dataVersion=' + dataVersion;
+    const path = 'progress/export.xlsx?' + params;
+    for (const role of ['basic', 'technician'] as const) {
+      expect((await scopeRequest(path, 'GET', undefined, role)).status).toBe(403);
+      await pool.query('INSERT INTO user_project_access(user_id,project_id) VALUES ($1,$2)', [
+        accounts.get(role),
+        project,
+      ]);
+      for (const invalid of [
+        path + '&scope=both',
+        path.replace('equipment', 'both'),
+        path.replace('equipment', 'cables'),
+        'progress/report?' + query.replace('equipment', 'both'),
+        'progress/details?' + query.replace('equipment', 'both') + '&domain=equipment&segment=work',
+      ])
+        expect((await scopeRequest(invalid, 'GET', undefined, role)).status).toBe(403);
+    }
+    expect((await scopeRequest(path, 'GET', undefined, 'basic')).status).toBe(403);
+    const book = await exported(params, 'technician');
+    expect(book.getWorksheet('Cables')).toBeUndefined();
+    expect(book.getWorksheet('Activity')!.rowCount).toBe(1);
+  });
   it('serves versioned period reports with project access, stable detail pages and corrected work dates', async () => {
     const first = await cable(1, 'PT', 'JB'),
       second = await cable(2, 'PT', 'JB');
@@ -1476,6 +1685,12 @@ describe.skipIf(process.env.WFC_EQUIPMENT_POSTGRES !== '1')('Equipment HTTP and 
         closing: { cables: 0 },
       },
     });
+    const book = await exported(q.slice(1) + '&dataVersion=' + report.dataVersion);
+    expect(book.getWorksheet('Equipment')).toBeUndefined();
+    expect(book.getWorksheet('Process points')).toBeUndefined();
+    expect(book.getWorksheet('Cables')!.getCell('Q2').value).toBe(false);
+    expect(book.getWorksheet('Activity')!.getCell('I2').value).toBe(false);
+    expect(book.getWorksheet('Changes')!.rowCount).toBe(1 + report.totals.changeCount);
     expect(report.totals.closing).toMatchObject((await progress(day)).total);
     const details = await (await scopeRequest('progress/details' + q + '&segment=work')).json();
     expect(details.rows).toMatchObject([

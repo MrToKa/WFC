@@ -94,12 +94,14 @@ export function ProjectOverview({
   token,
   timeZone = 'UTC',
   canReadReports = false,
+  canExportReports = false,
   canReadEquipmentReports = false,
 }: {
   projectId: string;
   token: string;
   timeZone?: string;
   canReadReports?: boolean;
+  canExportReports?: boolean;
   canReadEquipmentReports?: boolean;
 }) {
   const [params, setParams] = useSearchParams();
@@ -141,6 +143,7 @@ export function ProjectOverview({
     return (
       <PeriodReport
         canReadCables={canReadReports}
+        canExport={canExportReports}
         key={projectId}
         projectId={projectId}
         token={token}

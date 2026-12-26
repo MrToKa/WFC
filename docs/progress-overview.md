@@ -2,7 +2,7 @@
 
 В **Overview** общият календар **As of** управлява Cable progress и Equipment progress. **Today** избира текущия календарен ден в показаната зона. **Refresh overview** обновява всички секции със запазени филтри. Cable routing, Tray capacity, 3D network и последните промени винаги показват текущи данни.
 
-При **Progress report** Admin и Engineer избират между [кабели](progress-cable-report.md) и [оборудване](progress-equipment-report.md). За назначени Basic и Technician е достъпен отчетът за оборудване. Началният ден е избраната дата от Overview.
+При **Progress report** Admin и Engineer избират [кабели](progress-cable-report.md), [оборудване](progress-equipment-report.md) или [Both с експорт в Excel](progress-export.md). За назначени Basic и Technician е достъпен отчетът за оборудване. Началният ден е избраната дата от Overview.
 
 ## Часова зона
 

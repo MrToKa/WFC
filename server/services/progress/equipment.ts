@@ -155,7 +155,15 @@ function changeReason(before?: Entry, after?: Entry) {
   return reasons.length ? [...new Set(reasons)].join(', ') : undefined;
 }
 
+export type EquipmentExport = {
+  inventory: Map<string, EquipmentReportRow & { installation?: Entry; process?: Entry }>;
+  activity: EquipmentReportRow[];
+  changes: EquipmentReportRow[];
+  issues: EquipmentReportRow[];
+};
+
 type Options = {
+  output?: EquipmentExport;
   projectId: string;
   timeZone: string;
   period: Period;
@@ -163,7 +171,7 @@ type Options = {
 };
 export function buildEquipmentReport(
   items: ItemHistory[],
-  { projectId, timeZone, period, query }: Options,
+  { projectId, timeZone, period, query, output }: Options,
 ) {
   const filters = equipmentReportQuery.strip().parse(query);
   const detail = 'segment' in query ? query : undefined;
@@ -189,11 +197,31 @@ export function buildEquipmentReport(
   apply(opening, first, 1);
   apply(closing, last, 1);
   const rows: EquipmentReportRow[] = [];
+  // Keep the latest matching snapshot of removed items and points as well.
+  // Readiness belongs to the unit, physical work belongs to the member.
+  function remember(entries: Frame, day: string) {
+    if (!output) return;
+    for (const [key, entry] of entries) {
+      const row = { ...entry, day, inClosingScope: last.has(key) };
+      if (entry.metric === 'members') {
+        const unit = entry.assemblyId ?? entry.id;
+        output.inventory.set(key, {
+          ...row,
+          installation: entries.get('installation:' + unit),
+          process: entries.get('process:' + unit),
+        });
+      } else if (entry.metric === 'physical') output.inventory.set(key, row);
+      else if (entry.metric === 'clarify' && entries === last) output.issues.push(row);
+    }
+  }
+  remember(first, period.opening);
   function append(key: string, entry: Entry, day: string, change?: EquipmentReportRow['change']) {
     if (detail?.metric && detail.metric !== entry.metric) return;
     if (detail?.state && detail.state !== entry.state) return;
     if (selected && (day < selected.from || day > selected.to)) return;
-    rows.push({ ...entry, day, change, inClosingScope: last.has(key) });
+    const row = { ...entry, day, change, inClosingScope: last.has(key) };
+    if (output) (change ? output.changes : output.activity).push(row);
+    else rows.push(row);
   }
   if (detail && detail.segment !== 'work' && detail.segment !== 'changes') {
     const day = detail.segment === 'opening' ? period.opening : (selected?.to ?? period.to);
@@ -223,6 +251,7 @@ export function buildEquipmentReport(
     while (index < events.length && events[index][0] <= range.to) {
       const [day, changed] = events[index++];
       const { before, after } = update(day, changed);
+      remember(after, day);
       apply(running, before, -1);
       apply(running, after, 1);
       for (const key of new Set([...before.keys(), ...after.keys()])) {
@@ -244,19 +273,21 @@ export function buildEquipmentReport(
         }
         if (reason || done) {
           totals.changeCount++;
-          if (detail?.segment === 'changes')
+          if (output || detail?.segment === 'changes')
             append(key, row, day, { reason: reason ?? 'Completion date changed', done, total });
         }
         if (
           work &&
-          detail?.segment === 'work' &&
-          (detail.metric || metric === 'members' || metric === 'physical')
+          ((output && metric !== 'points') ||
+            (detail?.segment === 'work' &&
+              (detail.metric || metric === 'members' || metric === 'physical')))
         )
           append(key, row, day);
       }
     }
     return { ...bucket, closing: structuredClone(running) };
   });
+  remember(last, period.to);
   const reconciled = equipmentMeasures.every(
     (k) =>
       opening[k].done + totals.work[k] + totals.changes[k] === closing[k].done &&

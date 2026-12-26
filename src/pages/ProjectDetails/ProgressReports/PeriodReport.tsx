@@ -1,9 +1,16 @@
+import {
+  bothQuery,
+  bothDetailsQuery,
+  type BothDetailsQuery,
+  type PreviewQuery,
+} from '../../../../shared/progressPreview';
+import { ExportReport } from './ExportReport';
 import { equipmentCategories } from '../../../../shared/equipment';
 import {
   equipmentReportQuery,
   equipmentDetailsQuery,
   type EquipmentMeasure,
-  type EquipmentReportQuery,
+  type EquipmentReport,
   type EquipmentDetailsQuery,
   type EquipmentReportDetails,
 } from '../../../../shared/equipmentReport';
@@ -26,7 +33,7 @@ import {
   type CableReportDetails,
   type Segment,
   type Metric,
-  type ReportQuery,
+  type CableReport,
   type DetailsQuery,
 } from '../../../../shared/cableReport';
 import { type PeriodInput } from '../../../../shared/reportPeriod';
@@ -40,6 +47,7 @@ type Props = {
   date: string;
   today: string;
   canReadCables: boolean;
+  canExport: boolean;
 };
 function useReport<T extends PeriodQuery>(
   projectId: string,
@@ -74,38 +82,62 @@ function isEquipmentList(
 ): result is EquipmentReportDetails {
   return result.query.scope === 'equipment';
 }
-export function PeriodReport({ projectId, token, date, today, canReadCables }: Props) {
+export function PeriodReport({ projectId, token, date, today, canReadCables, canExport }: Props) {
   const s = useReportStyles();
   const { values: v, select } = useProgressParams('report');
   const [revision, reload] = useState(0);
   const ref = useRef<HTMLElement>(null);
-  const scope = v.scope ?? (canReadCables ? 'cables' : 'equipment');
+  const scope = canReadCables ? (v.scope ?? 'cables') : 'equipment';
   const equipment = scope === 'equipment';
-  const parsed = (equipment ? equipmentReportQuery : reportQuery)
+  const both = scope === 'both';
+  const parsed = (both ? bothQuery : equipment ? equipmentReportQuery : reportQuery)
     .strip()
     .safeParse({ ...v, scope });
-  const query = parsed.success && (equipment || canReadCables) ? parsed.data : undefined;
-  const result = useReport<ReportQuery | EquipmentReportQuery>(projectId, token, query, revision);
+  const query = parsed.success ? parsed.data : undefined;
+  const result = useReport<PreviewQuery>(projectId, token, query, revision);
   const report = result?.data;
   const period = report?.period;
+  const cables =
+    report && ('types' in report ? report : 'cables' in report ? report.cables : undefined);
+  const items =
+    report && ('totals' in report ? ('types' in report ? undefined : report) : report.equipment);
+  const domain = both ? v.domain : scope;
+  const section = domain === 'equipment' ? items : domain === 'cables' ? cables : undefined;
+  const combined = both && !!report?.dataVersion;
   const detail =
-    report && v.segment
-      ? (equipment ? equipmentDetailsQuery : detailsQuery).safeParse({
-          ...v,
-          scope,
-          dataVersion: report.dataVersion,
+    section && v.segment
+      ? (combined
+          ? bothDetailsQuery
+          : domain === 'equipment'
+            ? equipmentDetailsQuery
+            : detailsQuery
+        ).safeParse({
+          ...(combined ? query : section.query),
+          domain,
+          segment: v.segment,
+          metric: v.metric,
+          bucket: v.bucket,
+          page: v.page,
+          pageSize: v.pageSize,
+          ...(v.state !== undefined && { state: v.state }),
+          dataVersion: combined ? report.dataVersion : section.dataVersion,
         })
       : undefined;
-  const list = useReport<DetailsQuery | EquipmentDetailsQuery>(
+  const list = useReport<DetailsQuery | EquipmentDetailsQuery | BothDetailsQuery>(
     projectId,
     token,
     detail?.success ? detail.data : undefined,
     revision,
   );
   const retry = () => reload((r) => r + 1);
-  const filters = equipment
-    ? { scope, category: v.category, installer: v.installer }
-    : { scope, mto: v.mto, typeId: v.typeId, status: v.status };
+  function scopeFilters(scope: string) {
+    return {
+      scope,
+      ...(scope !== 'cables' && { category: v.category, installer: v.installer }),
+      ...(scope !== 'equipment' && { mto: v.mto, typeId: v.typeId, status: v.status }),
+    };
+  }
+  const filters = scopeFilters(scope);
   const dates = { period: v.period, anchor: v.anchor, from: v.from, to: v.to, groupBy: v.groupBy };
   const update = (patch: Record<string, string | undefined>) =>
     select({ ...dates, ...filters, ...patch });
@@ -122,15 +154,13 @@ export function PeriodReport({ projectId, token, date, today, canReadCables }: P
         : { anchor }),
     });
   }
-  const inspect = (
-    segment: Segment,
-    metric?: Metric | EquipmentMeasure,
-    bucket?: string,
-    state?: string,
-  ) => select({ ...filters, ...dates, segment, metric, bucket, state });
+  const inspect =
+    (domain: 'cables' | 'equipment') =>
+    (segment: Segment, metric?: Metric | EquipmentMeasure, bucket?: string, state?: string) =>
+      select({ ...filters, ...dates, domain, segment, metric, bucket, state });
   useEffect(() => {
     if (v.segment) ref.current?.scrollIntoView?.({ block: 'nearest' });
-  }, [v.segment, v.metric, v.bucket, v.page, list?.data]);
+  }, [domain, v.segment, v.metric, v.bucket, v.page, list?.data]);
   function failure(message: string) {
     return (
       <div role="alert" className={s.warning}>
@@ -141,25 +171,104 @@ export function PeriodReport({ projectId, token, date, today, canReadCables }: P
       </div>
     );
   }
+  function renderSection(key: 'cables' | 'equipment', part?: CableReport | EquipmentReport) {
+    const label = key === 'cables' ? 'Cables' : 'Equipment';
+    if (!part) return failure(label + ' unavailable. Refresh both sections to export.');
+    return (
+      <section aria-label={label + ' report section'} className={s.root}>
+        {(both || part.coverage.verifiedFrom || (part.reconciled && part.coverage.opening)) && (
+          <div className={s.line}>
+            {both && <h2 className={s.title}>{label}</h2>}
+            {part.coverage.verifiedFrom && (
+              <span className={s.note}>Verified from {part.coverage.verifiedFrom}</span>
+            )}
+            {part.reconciled && part.coverage.opening && (
+              <span className={s.positive}>Reconciled</span>
+            )}
+          </div>
+        )}
+        {!!part.warnings.length && (
+          <div role="note" className={s.warning}>
+            {part.warnings.map((w) => (
+              <div key={w}>{w}</div>
+            ))}
+          </div>
+        )}
+        {'types' in part ? (
+          <Summary report={part} inspect={inspect(key)} />
+        ) : (
+          <EquipmentSummary report={part} inspect={inspect(key)} />
+        )}
+        {v.segment && domain === key && (
+          <section aria-label="Report details" className={s.card} ref={ref}>
+            <div className={s.caption}>
+              <strong className={s.titleSmall}>Details{both ? ' · ' + label : ''}</strong>
+              <Button size="small" onClick={() => update({})}>
+                Close details
+              </Button>
+            </div>
+            {!detail?.success ? (
+              failure('Invalid detail selection.')
+            ) : list?.error ? (
+              failure(list.error)
+            ) : list?.data ? (
+              isEquipmentList(list.data) ? (
+                <EquipmentDetails
+                  details={list.data}
+                  page={(page) => select({ ...v, page })}
+                  filterState={(state) => select({ ...v, page: 1, state })}
+                />
+              ) : (
+                <DetailTable details={list.data} page={(page) => select({ ...v, page })} />
+              )
+            ) : (
+              <Spinner size="small" label="Loading details" />
+            )}
+          </section>
+        )}
+
+        {'types' in part ? (
+          <Breakdown report={part} inspect={inspect(key)} />
+        ) : (
+          <EquipmentBreakdown report={part} inspect={inspect(key)} />
+        )}
+      </section>
+    );
+  }
   const custom = v.period === 'custom';
   return (
     <section
-      aria-label={equipment ? 'Equipment progress report' : 'Cable progress report'}
+      aria-label={
+        both
+          ? 'Combined progress report'
+          : equipment
+            ? 'Equipment progress report'
+            : 'Cable progress report'
+      }
       className={s.root}
     >
       <div className={s.line}>
         <Button icon={<ArrowLeft20Regular />} appearance="subtle" onClick={() => select({})}>
           Back to overview
         </Button>
-        <h2 className={s.title}>Progress report · {equipment ? 'Equipment' : 'Cables'}</h2>
+        <h2 className={s.title}>
+          Progress report · {both ? 'Cables & equipment' : equipment ? 'Equipment' : 'Cables'}
+        </h2>
         <Button icon={<ArrowClockwise20Regular />} onClick={retry}>
           Refresh report
         </Button>
+        {canExport && report && (
+          <ExportReport key={report.dataVersion ?? 'partial'} report={report} token={token} />
+        )}
       </div>
       <div className={s.filters}>
         {canReadCables && (
           <Field label="Scope">
-            <Select value={scope} onChange={(_, d) => select({ ...dates, scope: d.value })}>
+            <Select
+              value={scope}
+              onChange={(_, d) => select({ ...dates, ...scopeFilters(d.value) })}
+            >
+              <option value="both">Both</option>
               <option value="cables">Cables</option>
               <option value="equipment">Equipment</option>
             </Select>
@@ -209,7 +318,7 @@ export function PeriodReport({ projectId, token, date, today, canReadCables }: P
             </Select>
           </Field>
         )}
-        {equipment ? (
+        {(equipment || both) && (
           <>
             <Field label="Category">
               <Select
@@ -235,7 +344,8 @@ export function PeriodReport({ projectId, token, date, today, canReadCables }: P
               </Select>
             </Field>
           </>
-        ) : (
+        )}
+        {!equipment && (
           <>
             <Field label="MTO">
               <Select
@@ -256,17 +366,14 @@ export function PeriodReport({ projectId, token, date, today, canReadCables }: P
                 onChange={(_, d) => update({ typeId: d.value || undefined })}
               >
                 <option value="">All types</option>
-                {v.typeId &&
-                  !(report && 'types' in report && report.types.some((t) => t.id === v.typeId)) && (
-                    <option value={v.typeId}>Selected type</option>
-                  )}
-                {report &&
-                  'types' in report &&
-                  report.types.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name}
-                    </option>
-                  ))}
+                {v.typeId && !(cables && cables.types.some((t) => t.id === v.typeId)) && (
+                  <option value={v.typeId}>Selected type</option>
+                )}
+                {cables?.types.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
               </Select>
             </Field>
             <Field label="Status">
@@ -310,60 +417,10 @@ export function PeriodReport({ projectId, token, date, today, canReadCables }: P
               disabled={!period.next}
               onClick={() => move(period.next)}
             />
-            <span className={s.note}>
-              {report.timeZone}
-              {report.coverage.verifiedFrom
-                ? ' · Verified from ' + report.coverage.verifiedFrom
-                : ''}
-            </span>
-            {report.reconciled && report.coverage.opening && (
-              <span className={s.positive}>Reconciled</span>
-            )}
+            <span className={s.note}>{report.timeZone}</span>
           </div>
-          {!!report.warnings.length && (
-            <div role="note" className={s.warning}>
-              {report.warnings.map((w) => (
-                <div key={w}>{w}</div>
-              ))}
-            </div>
-          )}
-          {'types' in report ? (
-            <Summary report={report} inspect={inspect} />
-          ) : (
-            <EquipmentSummary report={report} inspect={inspect} />
-          )}
-          {v.segment && (
-            <section aria-label="Report details" className={s.card} ref={ref}>
-              <div className={s.caption}>
-                <strong className={s.titleSmall}>Details</strong>
-                <Button size="small" onClick={() => update({})}>
-                  Close details
-                </Button>
-              </div>
-              {!detail?.success ? (
-                failure('Invalid detail selection.')
-              ) : list?.error ? (
-                failure(list.error)
-              ) : list?.data ? (
-                isEquipmentList(list.data) ? (
-                  <EquipmentDetails
-                    details={list.data}
-                    page={(page) => select({ ...v, page })}
-                    filterState={(state) => select({ ...v, page: 1, state })}
-                  />
-                ) : (
-                  <DetailTable details={list.data} page={(page) => select({ ...v, page })} />
-                )
-              ) : (
-                <Spinner size="small" label="Loading details" />
-              )}
-            </section>
-          )}
-          {'types' in report ? (
-            <Breakdown report={report} inspect={inspect} />
-          ) : (
-            <EquipmentBreakdown report={report} inspect={inspect} />
-          )}
+          {!equipment && renderSection('cables', cables)}
+          {(equipment || both) && renderSection('equipment', items)}
         </>
       )}
     </section>

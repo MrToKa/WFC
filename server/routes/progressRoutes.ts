@@ -1,10 +1,7 @@
-import { equipmentReportQuery, equipmentDetailsQuery } from '../../shared/equipmentReport.js';
-import { readEquipmentHistory } from '../services/progress/equipmentHistory.js';
-import { buildEquipmentReport } from '../services/progress/equipment.js';
-import { reportQuery, detailsQuery } from '../../shared/cableReport.js';
-import { PeriodError, reportPeriod } from '../../shared/reportPeriod.js';
-import { buildCableReport } from '../services/progress/report.js';
-import { readReportRegister } from '../services/progress/reportData.js';
+import { previewSchema, detailSchema } from '../../shared/progressPreview.js';
+import { PeriodError, detailFields } from '../../shared/reportPeriod.js';
+import { loadPreview } from '../services/progress/preview.js';
+import { writeWorkbook } from '../services/progress/workbook.js';
 import { z } from 'zod';
 import { scopeChange } from '../../shared/cableScope.js';
 import { changeScope, readScope } from '../services/progress/scope.js';
@@ -72,53 +69,57 @@ export async function cableScope(req: Request, res: Response): Promise<void> {
   }
 }
 
-export function progressReport(view: 'report' | 'details') {
+export function progressReport(view: 'report' | 'details' | 'export') {
   return async (req: Request, res: Response): Promise<void> => {
     const { projectId } = req.params;
-    const timeZone = progressTimeZone(projectId);
-    const schema =
-      req.query.scope === 'equipment'
-        ? view === 'details'
-          ? equipmentDetailsQuery
-          : equipmentReportQuery
-        : view === 'details'
-          ? detailsQuery
-          : reportQuery;
-    const parsed = schema.safeParse(req.query);
+    const exporting = view === 'export';
+    const { dataVersion, ...filters } = req.query;
+    const parsed =
+      view === 'details'
+        ? detailSchema.safeParse(req.query)
+        : previewSchema.safeParse(exporting ? filters : req.query);
     res.setHeader('Cache-Control', 'private, no-store');
-    if (!parsed.success) {
-      res.status(400).json({ error: 'Select a valid report period, filters and detail segment.' });
+    if (
+      !parsed.success ||
+      (exporting && !detailFields.dataVersion.unwrap().safeParse(dataVersion).success)
+    ) {
+      res.status(400).json({ error: 'Select a valid report period, filters and preview version.' });
       return;
     }
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    res.once('close', cancel);
     try {
-      const query = parsed.data;
-      const period = reportPeriod(query, siteDay(timeZone));
-      const result = await loadPeriod();
+      const result = await loadPreview(projectId, parsed.data, exporting, controller.signal);
       if (res.destroyed) return;
       if (!result) {
         res.status(404).json({ error: 'Project not found' });
         return;
       }
-      async function loadPeriod() {
-        if (query.scope === 'equipment') {
-          const items = await readEquipmentHistory(pool, projectId);
-          if (items && !res.destroyed)
-            return buildEquipmentReport(items, { projectId, timeZone, period, query });
-        } else {
-          const register = await readReportRegister(pool, projectId, period);
-          if (register && !res.destroyed)
-            return buildCableReport(register, { projectId, timeZone, period, query });
-        }
-      }
-      const { report, details } = result;
-      if (details?.query.dataVersion && details.query.dataVersion !== report.dataVersion) {
+      const { preview, details } = result;
+      if (dataVersion && dataVersion !== preview.dataVersion) {
         res.status(409).json({ error: 'The register changed. Refresh the report.' });
         return;
       }
-      res.json(details ?? report);
+      if (!exporting) {
+        res.json(details ?? preview);
+        return;
+      }
+      const { from, to } = preview.period;
+      res.attachment(`WFC-${preview.query.scope}-${from}-${to}.xlsx`);
+      await writeWorkbook(result, res, controller.signal);
     } catch (error) {
+      if (res.destroyed) return;
+      if (res.headersSent) {
+        res.destroy();
+        return;
+      }
+      res.removeHeader('Content-Disposition');
+      res.removeHeader('Content-Type');
       if (error instanceof PeriodError) res.status(400).json({ error: error.message });
       else res.status(500).json({ error: 'Could not load the progress report.' });
+    } finally {
+      res.off('close', cancel);
     }
   };
 }

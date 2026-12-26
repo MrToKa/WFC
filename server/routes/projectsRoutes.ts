@@ -16,6 +16,7 @@ import {
   authenticate,
   requireAdmin,
   requireProjectEdit,
+  requireProjectExport,
   loadCurrentUserRole,
   requireProjectAccess,
   requireProjectReadOnly,
@@ -43,6 +44,7 @@ projectsRouter.use('/:projectId', requireProjectAccess);
 projectsRouter.get('/:projectId/overview', projectOverview);
 projectsRouter.get('/:projectId/progress/overview', progressOverview);
 projectsRouter.get('/:projectId/progress/report', progressReport('report'));
+projectsRouter.get('/:projectId/progress/export.xlsx', requireProjectExport, progressReport('export'));
 projectsRouter.get('/:projectId/progress/details', progressReport('details'));
 projectsRouter.get('/:projectId/progress/cables/:cableId/scope', cableScope);
 projectsRouter.patch('/:projectId/progress/cables/:cableId/scope', requireProjectEdit, cableScope);
