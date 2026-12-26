@@ -26,6 +26,7 @@ const stages: Record<CableStage, string> = {
   tested: 'Tested',
 };
 const labels: Record<CableFilter, string> = {
+  onHold: 'Confirmed on hold',
   onlyFrom: 'Only FROM',
   onlyTo: 'Only TO',
   neither: 'Neither end',
@@ -34,7 +35,7 @@ const labels: Record<CableFilter, string> = {
   testBeforeBothEnds: 'Test before both ends',
   pulledWithoutLength: 'Pulled without length',
   cancellationHint: 'Possible cancellation',
-  holdHint: 'On hold',
+  holdHint: 'On hold flag',
 };
 type Props = { projectId: string; token: string; revision: number; date: string };
 
@@ -94,7 +95,15 @@ export function CableProgress({ projectId, token, revision, date }: Props) {
       <div className={s.header}>
         <h3 className={s.title}>Cable progress</h3>
         {report && !failed && (
-          <Caption1>{report.total.cables.toLocaleString()} cables in current register</Caption1>
+          <Caption1>
+            {report.total.cables.toLocaleString()}
+            {report.coverage === 'verified'
+              ? ' cables in scope on ' + date
+              : report.coverage === 'current'
+                ? ' cables in current scope'
+                : ' cables in provisional scope'}
+            {report.verifiedFrom && ' · Verified from ' + report.verifiedFrom}
+          </Caption1>
         )}
       </div>
       {failed ? (
@@ -108,8 +117,8 @@ export function CableProgress({ projectId, token, revision, date }: Props) {
         <>
           {historical && (
             <div className={s.warningBox} role="note">
-              Incomplete cable history. Work through {date} is shown against the current register.
-              Historical scope and percentages are unavailable.
+              Incomplete cable history. Work through {date} uses available records only. Historical
+              scope and percentages are unavailable.
             </div>
           )}
           <div className={s.grid}>
@@ -205,9 +214,7 @@ export function CableProgress({ projectId, token, revision, date }: Props) {
           </details>
           <details className={s.disclosure}>
             <summary>To clarify</summary>
-            <p className={s.note}>
-              Route and remark flags refer to the current register. Flagged cables stay in scope.
-            </p>
+            <p className={s.note}>Route and remark flags alone do not change reporting scope.</p>
             {quickFilters(reviewFilters)}
           </details>
           {(metric || filter) && (
@@ -299,14 +306,19 @@ export function CableProgress({ projectId, token, revision, date }: Props) {
                           <tr key={row.id}>
                             <td>{row.number}</td>
                             <th scope="row">
-                              <Link
-                                className={s.link}
-                                to={'/projects/' + projectId + '/cables/' + row.id}
-                                state={{ progressSearch: search }}
-                                title="Open current cable details"
-                              >
-                                {row.tag || 'Cable #' + row.number}
-                              </Link>
+                              {row.archived ? (
+                                <span>{row.tag || 'Cable #' + row.number} · Archived</span>
+                              ) : (
+                                <Link
+                                  className={s.link}
+                                  to={'/projects/' + projectId + '/cables/' + row.id}
+                                  state={{ progressSearch: search }}
+                                  title="Open current cable details"
+                                >
+                                  {row.tag || 'Cable #' + row.number}
+                                </Link>
+                              )}
+                              {row.onHold && <span> · On hold</span>}
                             </th>
                             <td>{row.revision || '—'}</td>
                             <td>{row.group}</td>

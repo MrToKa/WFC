@@ -1,6 +1,7 @@
+import { scopeContext } from '../services/progress/scope.js';
 import { projectTrayPurposesRouter } from './projectTrayPurposesRoutes.js';
 import { equipmentRouter } from './equipmentRoutes.js';
-import { progressOverview } from './progressRoutes.js';
+import { progressOverview, cableScope } from './progressRoutes.js';
 import { progressTimeZone } from '../services/progress/calendar.js';
 import { projectOverview } from './projectOverview.js';
 import { serveGvlPilotReport } from './gvlPilotReport.js';
@@ -41,6 +42,8 @@ projectsRouter.use(authenticate, loadCurrentUserRole, requireProjectReadOnly);
 projectsRouter.use('/:projectId', requireProjectAccess);
 projectsRouter.get('/:projectId/overview', projectOverview);
 projectsRouter.get('/:projectId/progress/overview', progressOverview);
+projectsRouter.get('/:projectId/progress/cables/:cableId/scope', cableScope);
+projectsRouter.patch('/:projectId/progress/cables/:cableId/scope', requireProjectEdit, cableScope);
 projectsRouter.get('/:projectId/gvl-stage5/report', requireAdmin, serveGvlPilotReport);
 const INVALID_TRAY_TEMPLATE_FILE = 'INVALID_TRAY_TEMPLATE_FILE';
 
@@ -940,6 +943,7 @@ projectsRouter.post(
     try {
       client = await pool.connect();
       await client.query('BEGIN');
+      await scopeContext(client, projectId, req.userId, 'clear');
 
       const projectResult = await client.query<{ id: string }>(
         `SELECT id FROM projects WHERE id = $1`,

@@ -1,3 +1,5 @@
+import { withTransaction } from '../utils/transaction.js';
+import { scopeContext } from '../services/progress/scope.js';
 import { scopedCables } from '../services/equipmentCables.js';
 import { EquipmentError } from '../services/equipmentError.js';
 import { clearRouteObstacleRemarks } from '../pathfinder/obstacleRemarks.js';
@@ -2347,6 +2349,7 @@ cablesRouter.post('/', authenticate, async (req: Request, res: Response): Promis
   try {
     client = await pool.connect();
     await client.query('BEGIN');
+    await scopeContext(client, projectId, req.userId, 'manual');
     await client.query('SELECT id FROM projects WHERE id=$1 FOR NO KEY UPDATE', [projectId]);
 
     const typeResult = await client.query<CableTypeRow>(
@@ -2562,6 +2565,7 @@ cablesRouter.patch(
     try {
       client = await pool.connect();
       await client.query('BEGIN');
+      await scopeContext(client, projectId, req.userId, 'manual');
 
       await client.query('SELECT id FROM projects WHERE id=$1 FOR NO KEY UPDATE',[projectId]);
       const existingCable = await findProjectCableVersionSourceById(client, projectId, cableId,true);
@@ -3475,14 +3479,17 @@ cablesRouter.delete(
     }
 
     try {
-      const result = await pool.query(
-        `
-          DELETE FROM cables
-          WHERE id = $1
-            AND project_id = $2;
-        `,
-        [cableId, projectId],
-      );
+      const result = await withTransaction(async (client) => {
+        await scopeContext(client, projectId, req.userId, 'delete');
+        return client.query(
+          `
+            DELETE FROM cables
+            WHERE id = $1
+              AND project_id = $2;
+          `,
+          [cableId, projectId],
+        );
+      });
 
       if (result.rowCount === 0) {
         res.status(404).json({ error: 'Cable not found' });
@@ -3823,6 +3830,7 @@ cablesRouter.post(
     try {
       client = await pool.connect();
       await client.query('BEGIN');
+      await scopeContext(client, projectId, req.userId, 'import');
       await client.query('SELECT id FROM projects WHERE id=$1 FOR NO KEY UPDATE', [projectId]);
 
       const typeKeys = Array.from(new Set(prepared.flatMap((row) => row.typeKey ? [row.typeKey] : [])));

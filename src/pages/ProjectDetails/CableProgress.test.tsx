@@ -37,7 +37,7 @@ function response(path: string) {
       id === 'empty'
         ? []
         : [
-            cable,
+            { ...cable, archived: id === 'verified' },
             {
               ...cable,
               id: 'id2',
@@ -54,6 +54,7 @@ function response(path: string) {
       progressQuery.parse(Object.fromEntries(url.searchParams)),
       'UTC',
       today,
+      id === 'verified' ? '2026-04-01' : null,
     );
   }
   if (url.pathname.endsWith('/equipment/progress'))
@@ -81,7 +82,7 @@ it('shares a day, hides historical percentages and drills into remaining ends wi
     .mockClear()
     .mockImplementation(async (path) => response(path));
   render(view('p'));
-  await cables().findByText('2 cables in current register');
+  await cables().findByText('2 cables in current scope');
   expect(cables().getByRole('button', { name: /Pulled 1 \/ 2 50%/ })).toBeInTheDocument();
   expect(screen.getAllByLabelText('As of')).toHaveLength(1);
   fireEvent.change(screen.getByLabelText('As of'), { target: { value: '2026-05-26' } });
@@ -153,7 +154,18 @@ it('isolates a mismatched report and retries independently', async () => {
   fireEvent.click(retry);
   await cables().findByText('To clarify');
   fireEvent.click(cables().getByText('To clarify'));
-  fireEvent.click(cables().getByRole('button', { name: 'On hold · 1' }));
+  fireEvent.click(cables().getByRole('button', { name: 'On hold flag · 1' }));
   await cables().findByText('WBB2');
   expect(cables().queryByText('WBB1')).toBeNull();
+});
+
+it('shows verified historical percentages without linking to a deleted cable', async () => {
+  vi.mocked(request).mockImplementation(async (path) => response(path));
+  render(view('verified'));
+  await cables().findByText(/2 cables in current scope/);
+  fireEvent.change(screen.getByLabelText('As of'), { target: { value: '2026-05-26' } });
+  await cables().findByText(/2 cables in scope on 2026-05-26 · Verified from 2026-04-01/);
+  fireEvent.click(cables().getByRole('button', { name: /Pulled 1 \/ 2 50%/ }));
+  await cables().findByText('WBB1 · Archived');
+  expect(cables().queryByRole('link', { name: /WBB1/ })).toBeNull();
 });

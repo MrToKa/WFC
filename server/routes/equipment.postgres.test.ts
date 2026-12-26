@@ -1,6 +1,8 @@
 // @vitest-environment node
 import { Readable } from 'node:stream';
 import { execFileSync } from 'node:child_process';
+import { initializeCableScope } from '../services/progress/scopeSchema.js';
+import { scopeTemplate, seedScope } from '../operations/progressScope.js';
 import { progressBaseline } from '../operations/progressBaseline.js';
 import { installationProgress } from '../../shared/equipmentProgress.js';
 import { randomUUID } from 'node:crypto';
@@ -1237,6 +1239,361 @@ describe.skipIf(process.env.WFC_EQUIPMENT_POSTGRES !== '1')('Equipment HTTP and 
     );
   });
 
+  async function scopeRequest(
+    path: string,
+    method = 'GET',
+    body?: unknown,
+    role: UserRole = 'admin',
+    projectId = project,
+  ) {
+    return fetch(origin + '/api/projects/' + projectId + '/' + path, {
+      method,
+      headers: { Authorization: 'Bearer ' + tokens.get(role), 'Content-Type': 'application/json' },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  }
+  async function progress(day: string, options = '') {
+    const response = await scopeRequest('progress/overview?asOf=' + day + options);
+    expect(response.status).toBe(200);
+    return response.json();
+  }
+  const baseline = (cables: unknown[]) => ({
+    projectId: project,
+    verifiedFrom: '2026-04-01',
+    revision: 'Checked R04',
+    actorId: accounts.get('admin'),
+    cables,
+  });
+  const initial = (id: string, number: number, from = '2026-04-01') => ({
+    id,
+    number,
+    tag: 'W-' + number,
+    periods: [{ from, status: 'active', mto: null }],
+  });
+  async function confirmScope(data: unknown) {
+    const preview = await seedScope(pool, data);
+    expect(preview.applied).toBe(false);
+    return seedScope(pool, data, preview.digest);
+  }
+  it('keeps the approved April denominator after twenty May additions and scopes cancellation, hold and reinstatement', async () => {
+    const first = await cable(1, 'PT', 'JB');
+    await pool.query("UPDATE cables SET pull_date='2026-04-08', install_length=74 WHERE id=$1", [
+      first,
+    ]);
+    const items = [initial(first, 1)];
+    for (let n = 2; n <= 21; n++) items.push(initial(await cable(n, 'A', 'B'), n, '2026-05-01'));
+    const data = baseline(items);
+    const preview = await seedScope(pool, data);
+    expect(preview).toMatchObject({ opening: 1, closing: 21, applied: false });
+    expect((await progress('2026-04-30')).coverage).toBe('incomplete');
+    await expect(seedScope(pool, data, 'wrong')).rejects.toThrow('Preview changed');
+    expect((await seedScope(pool, data, preview.digest)).applied).toBe(true);
+    await expect(seedScope(pool, data)).rejects.toThrow('already exists');
+    expect(await progress('2026-04-30')).toMatchObject({
+      coverage: 'verified',
+      total: { cables: 1, pulled: 1 },
+    });
+    expect((await progress('2026-03-31')).coverage).toBe('incomplete');
+    expect((await progress('2026-05-01')).total.cables).toBe(21);
+    const path = 'progress/cables/' + first + '/scope';
+    const current = await (await scopeRequest(path)).json();
+    const update = {
+      expectedEvent: current.eventId,
+      status: 'cancelled',
+      reason: 'Change order 7',
+      effectiveOn: '2026-05-02',
+    };
+    expect((await scopeRequest(path, 'PATCH', update, 'basic')).status).toBe(403);
+    expect((await scopeRequest(path, 'PATCH', update, 'engineer')).status).toBe(403);
+    expect((await scopeRequest(path, 'PATCH', update, 'admin', await createProject())).status).toBe(
+      404,
+    );
+    expect((await scopeRequest(path, 'PATCH', { ...update, reason: ' ' })).status).toBe(400);
+    const cancelled = await scopeRequest(path, 'PATCH', update);
+    expect(cancelled.status).toBe(200);
+    expect((await scopeRequest(path, 'PATCH', update)).status).toBe(409);
+    expect((await progress('2026-05-02')).total).toMatchObject({ cables: 20, pulled: 0 });
+    const held = await scopeRequest(path, 'PATCH', {
+      ...update,
+      expectedEvent: (await cancelled.json()).eventId,
+      status: 'onHold',
+      effectiveOn: '2026-05-04',
+    });
+    expect(held.status).toBe(200);
+    expect(await progress('2026-05-04', '&filter=onHold')).toMatchObject({
+      total: { cables: 21 },
+      list: { count: 1, rows: [{ id: first, onHold: true }] },
+    });
+    const active = await scopeRequest(path, 'PATCH', {
+      ...update,
+      expectedEvent: (await held.json()).eventId,
+      status: 'active',
+      effectiveOn: '2026-05-05',
+    });
+    expect(active.status).toBe(200);
+    expect((await progress('2026-05-05')).filters.onHold).toBe(0);
+    expect((await progress('2026-04-30')).total.cables).toBe(1);
+    expect(
+      (await pool.query('SELECT routing FROM cables WHERE id=$1', [first])).rows[0].routing,
+    ).toBe('TR-01');
+  });
+
+  it.each(['cable', 'type', 'clear'] as const)(
+    'archives facts and versions atomically on %s removal',
+    async (mode) => {
+      const id = await cable(1, 'PT', 'JB');
+      const type = (
+        await pool.query(
+          `UPDATE cables SET pull_date='2026-04-12',install_length=74 WHERE id=$1 RETURNING cable_type_id`,
+          [id],
+        )
+      ).rows[0].cable_type_id;
+      await pool.query(
+        `INSERT INTO cable_versions (id,cable_id,version_number,change_type,change_source,cable_number,cable_type_id,cable_type_name)
+      SELECT gen_random_uuid(),$1,n,'update','manual',1,$2,'Type 1' FROM generate_series(1,2) n`,
+        [id, type],
+      );
+      await confirmScope(baseline([initial(id, 1)]));
+      const db = await pool.connect();
+      try {
+        await db.query('BEGIN');
+        await db.query('DELETE FROM cables WHERE id=$1', [id]);
+        expect(
+          (await db.query('SELECT 1 FROM project_cable_archives WHERE cable_uuid=$1', [id]))
+            .rowCount,
+        ).toBe(1);
+        await db.query('ROLLBACK');
+      } finally {
+        db.release();
+      }
+      expect(
+        (await pool.query('SELECT 1 FROM project_cable_archives WHERE cable_uuid=$1', [id]))
+          .rowCount,
+      ).toBe(0);
+      const result =
+        mode === 'clear'
+          ? await scopeRequest('clear-data', 'POST', { cableTypes: true })
+          : await scopeRequest(mode === 'type' ? 'cable-types/' + type : 'cables/' + id, 'DELETE');
+      expect(result.ok).toBe(true);
+      const archive = (
+        await pool.query(
+          `SELECT actor_id,versions,snapshot,removed_on::text AS day
+      FROM project_cable_archives WHERE cable_uuid=$1`,
+          [id],
+        )
+      ).rows[0];
+      expect(archive.actor_id).toBe(accounts.get('admin'));
+      expect(archive.versions.map((v: { version_number: number }) => v.version_number)).toEqual([
+        1, 2,
+      ]);
+      expect(archive.snapshot.install_length).toBe(74);
+      expect(
+        (await pool.query('SELECT 1 FROM cable_versions WHERE cable_id=$1', [id])).rowCount,
+      ).toBe(0);
+      expect(await progress('2026-04-30', '&metric=pulled&state=completed')).toMatchObject({
+        coverage: 'verified',
+        total: { cables: 1, pulled: 1 },
+        list: { count: 1, rows: [{ id, archived: true, dates: { pulled: '2026-04-12' } }] },
+      });
+      expect((await progress(archive.day)).total.cables).toBe(0);
+      await pool.query('DELETE FROM projects WHERE id=$1', [project]);
+      for (const table of [
+        'project_cable_scope_events',
+        'project_cable_archives',
+        'project_cable_scope_baselines',
+      ])
+        expect(
+          (await pool.query('SELECT 1 FROM ' + table + ' WHERE project_id=$1', [project])).rowCount,
+        ).toBe(0);
+    },
+  );
+
+  it('records Excel inserts only on commit and preserves a cancelled status through MTO changes and replays', async () => {
+    const id = await cable(1, 'PT', 'JB');
+    await confirmScope(baseline([initial(id, 1)]));
+    await initializeCableScope(pool);
+    async function upload(mto: string, preview = false) {
+      const book = new ExcelJS.Workbook();
+      book.addWorksheet('Cables').addRows([
+        ['Cable Id', 'Type', 'Tag', 'MTO'],
+        [2, 'Type 1', 'W-2', mto],
+      ]);
+      const body = new FormData();
+      body.append(
+        'file',
+        new Blob([new Uint8Array(await book.xlsx.writeBuffer())], {
+          type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        }),
+        'scope.xlsx',
+      );
+      const result = await fetch(
+        origin + '/api/projects/' + project + '/cables/import?preview=' + preview,
+        {
+          method: 'POST',
+          headers: { Authorization: 'Bearer ' + tokens.get('admin') },
+          body,
+        },
+      );
+      const data = await result.json();
+      expect(result.status, JSON.stringify(data)).toBe(200);
+      return data.summary;
+    }
+    const imports = async () =>
+      (
+        await pool.query(
+          "SELECT * FROM project_cable_scope_events WHERE project_id=$1 AND source='import' ORDER BY event_id",
+          [project],
+        )
+      ).rows;
+    await upload('LV', true);
+    expect(await imports()).toHaveLength(0);
+    expect((await upload('LV')).inserted).toBe(1);
+    expect((await upload('LV')).unchanged).toBe(1);
+    const entries = await imports();
+    expect(entries).toMatchObject([
+      { actor_id: accounts.get('admin'), status: 'active', mto: 'LV' },
+    ]);
+    const path = 'progress/cables/' + entries[0].cable_uuid + '/scope';
+    const current = await (await scopeRequest(path)).json();
+    expect((await progress(current.today)).total.cables).toBe(2);
+    expect((await progress('2026-04-30')).total.cables).toBe(1);
+    expect(
+      (
+        await scopeRequest(path, 'PATCH', {
+          status: 'cancelled',
+          expectedEvent: current.eventId,
+          effectiveOn: current.today,
+          reason: 'Rev 3',
+        })
+      ).ok,
+    ).toBe(true);
+    expect((await upload('MV')).updated).toBe(1);
+    expect(await imports()).toMatchObject([{ mto: 'LV' }, { mto: 'MV', status: 'cancelled' }]);
+    expect((await progress(current.today)).total.cables).toBe(1);
+    expect(
+      (
+        await pool.query(
+          'SELECT status FROM project_cable_scope_periods WHERE project_id=$1 AND cable_uuid=$2',
+          [project, entries[0].cable_uuid],
+        )
+      ).rows,
+    ).toEqual([{ status: 'cancelled' }]);
+  });
+
+  it('starts a new history for copied register rows and deletes live project data with its project', async () => {
+    const id = await cable(1, 'PT', 'JB');
+    await confirmScope(baseline([initial(id, 1)]));
+    const copy = await createProject(),
+      type = randomUUID(),
+      copyId = randomUUID();
+    await pool.query("INSERT INTO cable_types(id,project_id,name) VALUES($1,$2,'Type 1')", [
+      type,
+      copy,
+    ]);
+    await pool.query(
+      'INSERT INTO cables(id,project_id,cable_id,cable_type_id,tag) SELECT $1,$2,cable_id,$3,tag FROM cables WHERE id=$4',
+      [copyId, copy, type, id],
+    );
+    const db = await pool.connect();
+    try {
+      const template = await scopeTemplate(db, copy);
+      expect(template).toMatchObject({
+        verifiedFrom: null,
+        cables: [{ id: copyId, number: 1, periods: [{ status: 'active' }] }],
+      });
+      expect(template.cables[0].periods[0].from).not.toBe('2026-04-01');
+    } finally {
+      db.release();
+    }
+    const overview = await scopeRequest(
+      'progress/overview?asOf=2026-04-30',
+      'GET',
+      undefined,
+      'admin',
+      copy,
+    );
+    expect(await overview.json()).toMatchObject({ coverage: 'incomplete', verifiedFrom: null });
+    await pool.query('DELETE FROM projects WHERE id=$1', [copy]);
+    expect(
+      (await pool.query('SELECT 1 FROM project_cable_scope_events WHERE project_id=$1', [copy]))
+        .rowCount,
+    ).toBe(0);
+    expect(await progress('2026-04-30')).toMatchObject({
+      coverage: 'verified',
+      total: { cables: 1 },
+    });
+  });
+
+  it('requires a start for legacy removals and retains same-day removals without inventing a day in scope', async () => {
+    const old = await cable(1, 'PT', 'JB');
+    // Simulate the register before the capture trigger was installed.
+    await pool.query(
+      'DELETE FROM project_cable_scope_events WHERE project_id=$1 AND cable_uuid=$2',
+      [project, old],
+    );
+    const addedToday = await cable(2, 'PT', 'JB');
+    await pool.query('DELETE FROM cables WHERE project_id=$1', [project]);
+    const db = await pool.connect();
+    try {
+      const { cables } = await scopeTemplate(db, project);
+      const legacy = cables.find((c) => c.id === old)!;
+      const transient = cables.find((c) => c.id === addedToday)!;
+      expect(legacy.periods).toMatchObject([{ from: null }, { status: 'removed' }]);
+      expect(transient.periods).toMatchObject([{ status: 'removed' }]);
+      await expect(
+        seedScope(pool, baseline([{ ...legacy, periods: legacy.periods.slice(1) }, transient])),
+      ).rejects.toThrow('Missing scope before removal');
+      const checked = { ...legacy, periods: [...initial(old, 1).periods, legacy.periods[1]] };
+      await confirmScope(baseline([checked, transient]));
+      expect((await progress('2026-04-30')).total.cables).toBe(1);
+    } finally {
+      db.release();
+    }
+  });
+
+  it('verifies a complete revision, rejects stale previews and recovers a documented pre-migration archive', async () => {
+    const id = await cable(1, 'PT', 'JB');
+    const first = initial(id, 1);
+    await expect(seedScope(pool, baseline([]))).rejects.toThrow('Missing UUID');
+    await expect(seedScope(pool, baseline([first, first]))).rejects.toThrow('Duplicate');
+    await expect(
+      seedScope(pool, baseline([{ ...first, periods: [...first.periods, ...first.periods] }])),
+    ).rejects.toThrow('period order');
+    const recovered = {
+      ...initial(randomUUID(), 2),
+      periods: [...first.periods, { from: '2026-05-15', status: 'removed', mto: null }],
+      archive: {
+        revision: '01',
+        from_location: 'A',
+        to_location: 'B',
+        install_length: 51,
+        pull_date: '2026-04-23',
+        connected_from: null,
+        connected_to: null,
+        tested: null,
+      },
+    };
+    const data = baseline([first, recovered]);
+    const preview = await seedScope(pool, data);
+    await pool.query("UPDATE cables SET mto='MV' WHERE id=$1", [id]);
+    await pool.query('UPDATE cables SET mto=NULL WHERE id=$1', [id]);
+    await expect(seedScope(pool, data, preview.digest)).rejects.toThrow('Preview changed');
+    await confirmScope(data);
+    expect((await progress('2026-04-30')).total).toMatchObject({ cables: 2, pulled: 1 });
+    expect((await progress('2026-05-15')).total).toMatchObject({ cables: 1, pulled: 0 });
+    await pool.query("UPDATE cables SET mto='Control' WHERE id=$1", [id]);
+    expect((await progress('2026-05-15')).groups.Unclassified.cables).toBe(1);
+    const current = await (await scopeRequest('progress/cables/' + id + '/scope')).json();
+    expect((await progress(current.today)).groups.Control.cables).toBe(1);
+    expect(
+      (
+        await pool.query(
+          `SELECT 1 FROM project_cable_scope_periods WHERE project_id=$1 AND valid_from>=valid_until`,
+          [project],
+        )
+      ).rowCount,
+    ).toBe(0);
+  });
   const section = async (id: string) => (await request('GET', '/cables?itemId=' + id)).data;
   const ends = async (id: string) => (await request('GET', '/cables?ids=' + id)).data[0];
   it('keeps equipment links independent of model and reports each cable end separately', async () => {

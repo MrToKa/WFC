@@ -18,6 +18,7 @@ export const cableGroups = [
 ] as const;
 export type CableGroup = (typeof cableGroups)[number];
 export const remainingFilters = [
+  'onHold',
   'onlyFrom',
   'onlyTo',
   'neither',
@@ -60,6 +61,8 @@ export const progressQuery = z
 export type ProgressQuery = z.infer<typeof progressQuery>;
 export type CableCounts = Record<CableStage | 'cables', number>;
 export type CableProgressRow = {
+  archived: boolean;
+  onHold: boolean;
   id: string;
   number: number;
   tag: string | null;
@@ -74,7 +77,8 @@ export type CableProgressReport = {
   projectId: string;
   query: ProgressQuery;
   timeZone: string;
-  coverage: 'current' | 'incomplete';
+  coverage: 'current' | 'verified' | 'incomplete';
+  verifiedFrom: string | null;
   total: CableCounts;
   groups: Record<CableGroup, CableCounts>;
   filters: Record<CableFilter, number>;

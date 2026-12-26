@@ -13,6 +13,7 @@ export type BaselineCable = CableExecutionFacts & {
   mto: CableMtoValue | null;
   cancellationHint: boolean;
   holdHint: boolean;
+  onHold?: boolean;
 };
 
 const groups = {
@@ -65,6 +66,7 @@ function summarize<T extends BaselineCable>(
   const missing = { pullDate: 0, connectedFrom: 0, connectedTo: 0, tested: 0 };
   const future = { ...missing };
   const filters = {
+    onHold: 0,
     onlyFrom: 0,
     onlyTo: 0,
     neither: 0,
@@ -105,6 +107,7 @@ function summarize<T extends BaselineCable>(
       pulledWithoutLength: !!pulled && cable.installLength === null,
       cancellationHint: cable.cancellationHint,
       holdHint: cable.holdHint,
+      onHold: !!cable.onHold,
     };
     if (pulled && cable.installLength !== null)
       pulledMetres = (pulledMetres ?? 0) + cable.installLength;
@@ -133,18 +136,42 @@ export const progressFields = `mto, install_length AS "installLength",
               concat_ws(' ',routing,remarks) ~* '\\mcancell?ed\\M' AS "cancellationHint",
               concat_ws(' ',routing,remarks) ~* '\\mon[[:space:]]+hold\\M' AS "holdHint"`;
 
-export type ProgressCable = BaselineCable &
-  Pick<CableProgressRow, 'id' | 'number' | 'tag' | 'revision' | 'fromLocation' | 'toLocation'>;
+export type ProgressCable = BaselineCable & { archived?: boolean } & Pick<
+    CableProgressRow,
+    'id' | 'number' | 'tag' | 'revision' | 'fromLocation' | 'toLocation'
+  >;
 
-export async function readProgressCables(db: Pick<Pool, 'query'>, projectId: string) {
-  // One snapshot and one row per UUID, including when a cable has multiple versions.
-  const { rows } = await db.query<ProgressCable>(
-    `SELECT id, cable_id AS number, tag, revision, from_location AS "fromLocation",
-            to_location AS "toLocation", ${progressFields}
-     FROM cables WHERE project_id=$1`,
-    [projectId],
+export async function readProgressCables(db: Pick<Pool, 'query'>, projectId: string, asOf: string) {
+  // Read coverage, membership and facts in the same statement. An empty project
+  // still returns its coverage. Before verification keep the provisional P01 view.
+  const { rows } = await db.query<ProgressCable & { verifiedFrom: string | null }>(
+    `WITH coverage AS (
+       SELECT p.id,b.verified_from FROM projects p LEFT JOIN project_cable_scope_baselines b
+         ON b.project_id=p.id WHERE p.id=$1
+     ), register AS (
+       SELECT c.*,false AS archived FROM cables c WHERE project_id=$1
+       UNION ALL
+       SELECT c.*,true FROM project_cable_archives a
+         CROSS JOIN LATERAL jsonb_populate_record(NULL::cables,a.snapshot) c
+       WHERE a.project_id=$1 AND a.removed_on>$2::date
+     ), scoped AS (
+       SELECT c.id,c.cable_id AS number,c.tag,c.revision,c.from_location AS "fromLocation",
+              c.to_location AS "toLocation",c.archived,coalesce(s.status='onHold',false) AS "onHold",
+              CASE WHEN s.event_id IS NULL THEN c.mto ELSE s.mto END AS mto,
+              c.install_length,c.pull_date,c.connected_from,c.connected_to,c.tested,c.routing,c.remarks
+       FROM register c CROSS JOIN coverage b
+       LEFT JOIN project_cable_scope_periods s ON s.project_id=$1 AND s.cable_uuid=c.id
+         AND s.valid_from<=$2::date AND (s.valid_until IS NULL OR s.valid_until>$2::date)
+       WHERE s.status IN ('active','onHold') OR
+         (s.event_id IS NULL AND (b.verified_from IS NULL OR b.verified_from>$2::date))
+     )
+     SELECT to_char(b.verified_from,'YYYY-MM-DD') AS "verifiedFrom",s.id,s.number,s.tag,s.revision,
+            s."fromLocation",s."toLocation",s.archived,s."onHold",${progressFields}
+     FROM coverage b LEFT JOIN scoped s ON true`,
+    [projectId, asOf],
   );
-  return rows;
+  if (!rows.length) return undefined;
+  return { verifiedFrom: rows[0].verifiedFrom, cables: rows[0].id ? rows : [] };
 }
 
 export function cableProgress(
@@ -153,6 +180,7 @@ export function cableProgress(
   query: ProgressQuery,
   timeZone: string,
   today: string,
+  verifiedFrom: string | null = null,
 ): CableProgressReport {
   const { asOf, metric, state, group, filter } = query;
   const matches: CableProgressRow[] = [];
@@ -172,6 +200,8 @@ export function cableProgress(
       toLocation,
       mto,
       group: bucket,
+      archived: !!cable.archived,
+      onHold: !!cable.onHold,
       dates,
     });
   });
@@ -179,7 +209,9 @@ export function cableProgress(
     projectId,
     timeZone,
     query,
-    coverage: asOf === today ? 'current' : 'incomplete',
+    verifiedFrom,
+    coverage:
+      asOf === today ? 'current' : verifiedFrom && asOf >= verifiedFrom ? 'verified' : 'incomplete',
     total,
     groups: { ...byGroup, MV: byMto.MV, LV: byMto.LV },
     filters,

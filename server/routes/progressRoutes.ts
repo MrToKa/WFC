@@ -1,3 +1,7 @@
+import { z } from 'zod';
+import { scopeChange } from '../../shared/cableScope.js';
+import { changeScope, readScope } from '../services/progress/scope.js';
+import { withTransaction } from '../utils/transaction.js';
 import type { Request, Response } from 'express';
 import { progressQuery, siteDay } from '../../shared/progressReport.js';
 import { pool } from '../db.js';
@@ -17,16 +21,46 @@ export async function progressOverview(req: Request, res: Response): Promise<voi
     return;
   }
   try {
-    const rows = await readProgressCables(pool, projectId);
-    if (
-      !rows.length &&
-      !(await pool.query('SELECT 1 FROM projects WHERE id=$1', [projectId])).rowCount
-    ) {
+    const result = await readProgressCables(pool, projectId, query.data.asOf);
+    if (!result) {
       res.status(404).json({ error: 'Project not found' });
       return;
     }
-    if (!res.destroyed) res.json(cableProgress(projectId, rows, query.data, timeZone, today));
+    if (!res.destroyed)
+      res.json(
+        cableProgress(projectId, result.cables, query.data, timeZone, today, result.verifiedFrom),
+      );
   } catch {
     res.status(500).json({ error: 'Could not load cable progress.' });
+  }
+}
+
+export async function cableScope(req: Request, res: Response): Promise<void> {
+  const { projectId, cableId } = req.params;
+  res.setHeader('Cache-Control', 'private, no-store');
+  if (!z.string().uuid().safeParse(cableId).success) {
+    res.status(400).json({ error: 'Invalid cable ID' });
+    return;
+  }
+  try {
+    if (req.method !== 'PATCH') {
+      const scope = await readScope(pool, projectId, cableId);
+      if (!scope) res.status(404).json({ error: 'Cable not found' });
+      else res.json(scope);
+      return;
+    }
+    const change = scopeChange.safeParse(req.body);
+    if (!change.success) {
+      res
+        .status(400)
+        .json({ error: 'A status, effective date, reason and current version are required.' });
+      return;
+    }
+    const result = await withTransaction((db) =>
+      changeScope(db, projectId, cableId, req.userId!, change.data),
+    );
+    res.status(result.status).json(result.body);
+  } catch {
+    res.status(500).json({ error: 'Cable scope unavailable.' });
   }
 }

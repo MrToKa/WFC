@@ -61,6 +61,7 @@ import {
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 
+import { CableScopePanel } from './ProjectDetails/CableScopePanel';
 import { CableDialog, type CableDialogField } from './ProjectDetails/CableDialog';
 import { ChangeOrderMaterialDialog } from './ProjectDetails/ChangeOrderMaterialDialog';
 import { useProjectDetailsData } from './ProjectDetails/hooks/useProjectDetailsData';
@@ -1395,6 +1396,13 @@ export const CableDetails = () => {
       <div className={styles.layout}>
         <Card appearance="outline" className={styles.card}>
           <Title3>Cable</Title3>
+          {token && <CableScopePanel
+            key={details.cable.id}
+            projectId={projectId}
+            cableId={details.cable.id}
+            token={token}
+            editable={canManageMaterials}
+          />}
           <div className={styles.cardGrid}>
             <div className={styles.field}>
               <Caption1 className={styles.label}>Cable ID</Caption1>

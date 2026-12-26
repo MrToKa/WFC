@@ -55,6 +55,12 @@ export async function progressBaseline(pool: Pool, projectId: string, timeZone: 
          ON v.project_id=i.project_id AND v.item_id=i.id WHERE i.project_id=$1`,
       [projectId, timeZone],
     );
+    const {
+      rows: [baseline],
+    } = await db.query(
+      `SELECT to_char(verified_from,'YYYY-MM-DD') AS day FROM project_cable_scope_baselines WHERE project_id=$1`,
+      [projectId],
+    );
     const { total, categories } = await equipmentDashboard(db, projectId, {
       asOf: site.today,
       page: 1,
@@ -71,7 +77,10 @@ export async function progressBaseline(pool: Pool, projectId: string, timeZone: 
       timeZone,
       ...site,
       assignments,
-      cables: { ...cableBaseline(rows, site.today), history: { ...history, verifiedFrom: null } },
+      cables: {
+        ...cableBaseline(rows, site.today),
+        history: { ...history, verifiedFrom: baseline?.day ?? null },
+      },
       equipment: { total, categories, history: { ...equipmentHistory, verifiedFrom: null } },
     };
   } finally {
