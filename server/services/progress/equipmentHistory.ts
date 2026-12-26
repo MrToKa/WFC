@@ -10,12 +10,7 @@ export type ItemHistory = {
   memberships: Membership[];
 };
 
-// Load all versions, including corrections entered after the selected period.
-// Aggregate the two timelines independently to avoid multiplying versions by memberships.
-export async function readEquipmentHistory(db: PoolClient, signal: AbortSignal, projectId: string) {
-  const rows = await readRows<ItemHistory>(
-    db,
-    `
+export const equipmentHistorySql = `
     WITH history AS (
       SELECT item_id AS id,jsonb_agg(jsonb_build_object(
         'day',to_char(changed_at AT TIME ZONE 'UTC','YYYY-MM-DD'),
@@ -32,10 +27,12 @@ export async function readEquipmentHistory(db: PoolClient, signal: AbortSignal, 
     )
     SELECT h.id,h.versions,coalesce(m.memberships,'[]') AS memberships
     FROM projects p LEFT JOIN history h ON true LEFT JOIN periods m ON m.item_id=h.id
-    WHERE p.id=$1 ORDER BY h.id`,
-    [projectId],
-    signal,
-  );
+    WHERE p.id=$1 ORDER BY h.id`;
+
+// Load all versions, including corrections entered after the selected period.
+// Aggregate the two timelines independently to avoid multiplying versions by memberships.
+export async function readEquipmentHistory(db: PoolClient, signal: AbortSignal, projectId: string) {
+  const rows = await readRows<ItemHistory>(db, equipmentHistorySql, [projectId], signal);
   if (!rows.length) return undefined;
   return rows[0].id ? rows : [];
 }

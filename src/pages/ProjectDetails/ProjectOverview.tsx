@@ -93,6 +93,7 @@ export function ProjectOverview({
   projectId,
   token,
   timeZone = 'UTC',
+  progressEnabled,
   canReadReports = false,
   canExportReports = false,
   canReadEquipmentReports = false,
@@ -100,6 +101,7 @@ export function ProjectOverview({
   projectId: string;
   token: string;
   timeZone?: string;
+  progressEnabled: boolean;
   canReadReports?: boolean;
   canExportReports?: boolean;
   canReadEquipmentReports?: boolean;
@@ -138,7 +140,7 @@ export function ProjectOverview({
     return () => controller.abort();
   }, [projectId, token, revision]);
 
-  const reportAccess = canReadReports || canReadEquipmentReports;
+  const reportAccess = progressEnabled && (canReadReports || canReadEquipmentReports);
   if (reportAccess && reports.values.period) {
     return (
       <PeriodReport
@@ -181,27 +183,36 @@ export function ProjectOverview({
           Refresh overview
         </Button>
       </div>
-      <section className={styles.stack} aria-label="Installation progress" key={projectId}>
-        <div className={styles.header}>
-          <h2 className={styles.title}>Installation progress</h2>
-          <Caption1>{timeZone}</Caption1>
-          <Field label="As of" orientation="horizontal">
-            <Input
-              type="date"
-              size="small"
-              max={today}
-              value={date}
-              onChange={(_, d) => changeDay(d.value)}
+      {progressEnabled && (
+        <>
+          <section className={styles.stack} aria-label="Installation progress" key={projectId}>
+            <div className={styles.header}>
+              <h2 className={styles.title}>Installation progress</h2>
+              <Caption1>{timeZone}</Caption1>
+              <Field label="As of" orientation="horizontal">
+                <Input
+                  type="date"
+                  size="small"
+                  max={today}
+                  value={date}
+                  onChange={(_, d) => changeDay(d.value)}
+                />
+              </Field>
+              <Button size="small" onClick={() => changeDay('')}>
+                Today
+              </Button>
+            </div>
+            <CableProgress projectId={projectId} token={token} revision={revision} date={date} />
+            <EquipmentDashboard
+              projectId={projectId}
+              token={token}
+              revision={revision}
+              date={date}
             />
-          </Field>
-          <Button size="small" onClick={() => changeDay('')}>
-            Today
-          </Button>
-        </div>
-        <CableProgress projectId={projectId} token={token} revision={revision} date={date} />
-        <EquipmentDashboard projectId={projectId} token={token} revision={revision} date={date} />
-      </section>
-      <h2 className={styles.title}>Engineering · current</h2>
+          </section>
+          <h2 className={styles.title}>Engineering · current</h2>
+        </>
+      )}
       {failed ? (
         <div role="alert">Could not load the project overview. Refresh to try again.</div>
       ) : !current ? (
@@ -209,7 +220,7 @@ export function ProjectOverview({
       ) : (
         <>
           <section>
-            <h3 className={styles.label}>Cable routing</h3>
+            <h3 className={styles.label}>{progressEnabled ? 'Cable routing' : 'Cables'}</h3>
             <Metrics labels={cableMetrics} counts={current.cables} tab="cable-list" />
             <p className={styles.note}>
               A cable can appear in several groups, including both Protected and Needs review.
@@ -238,6 +249,14 @@ export function ProjectOverview({
             </p>
           </section>
         </>
+      )}
+      {!progressEnabled && (
+        <EquipmentDashboard
+          key={projectId}
+          projectId={projectId}
+          token={token}
+          revision={revision}
+        />
       )}
       {current && (
         <section className={styles.header}>

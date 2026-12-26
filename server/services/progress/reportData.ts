@@ -18,17 +18,7 @@ export type ReportCable = ProgressCable & {
 };
 export type Register = { verifiedFrom: string | null; cables: ReportCable[] };
 
-// A single snapshot for the whole interval. Aggregate membership before joining
-// to the facts, so neither version counts nor the number of days multiply rows.
-export async function readReportRegister(
-  db: PoolClient,
-  signal: AbortSignal,
-  projectId: string,
-  range: Range,
-): Promise<Register | undefined> {
-  const rows = await readRows<ReportCable & { verifiedFrom: string | null }>(
-    db,
-    `
+export const reportRegisterSql = `
     WITH history AS (
       SELECT cable_uuid,jsonb_agg(jsonb_build_object('from',to_char(valid_from,'YYYY-MM-DD'),
         'status',status,'mto',mto,'reason',reason) ORDER BY valid_from) AS periods
@@ -50,7 +40,19 @@ export async function readReportRegister(
     FROM projects p LEFT JOIN project_cable_scope_baselines b ON b.project_id=p.id
     LEFT JOIN facts f ON true LEFT JOIN history h ON h.cable_uuid=f.id
     LEFT JOIN cable_types t ON t.project_id=p.id AND t.id=f."typeId"
-    WHERE p.id=$1 ORDER BY f.id`,
+    WHERE p.id=$1 ORDER BY f.id`;
+
+// A single snapshot for the whole interval. Aggregate membership before joining
+// to the facts, so neither version counts nor the number of days multiply rows.
+export async function readReportRegister(
+  db: PoolClient,
+  signal: AbortSignal,
+  projectId: string,
+  range: Range,
+): Promise<Register | undefined> {
+  const rows = await readRows<ReportCable & { verifiedFrom: string | null }>(
+    db,
+    reportRegisterSql,
     [projectId, range.from, range.to],
     signal,
   );

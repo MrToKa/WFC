@@ -13,6 +13,7 @@
     "server:start": "tsx --tsconfig server/tsconfig.json server/index.ts",
     "progress:baseline": "tsx --tsconfig server/tsconfig.json server/operations/progressBaseline.ts",
     "progress:scope": "tsx --tsconfig server/tsconfig.json server/operations/progressScope.ts",
+    "progress:pilot": "tsx --tsconfig server/tsconfig.json server/operations/progressPilot.ts",
     "server:build": "tsc -p server/tsconfig.json && node scripts/copy-model-verifier.mjs && node scripts/copy-pathfinder-contracts.mjs",
     "build": "npm run viewer:prepare && vite build",
     "preview": "vite preview",

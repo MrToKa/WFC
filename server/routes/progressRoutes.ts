@@ -90,7 +90,10 @@ export function progressReport(view: 'report' | 'details' | 'export') {
     const cancel = () => controller.abort();
     res.once('close', cancel);
     try {
-      const result = await loadPreview(projectId, parsed.data, exporting, controller.signal);
+      const result = await withTransaction(async (db) => {
+        await db.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
+        return loadPreview(db, projectId, parsed.data, exporting, controller.signal);
+      });
       if (res.destroyed) return;
       if (!result) {
         res.status(404).json({ error: 'Project not found' });

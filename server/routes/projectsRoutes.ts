@@ -1,3 +1,4 @@
+import { progressEnabled } from '../services/progress/rollout.js';
 import { scopeContext } from '../services/progress/scope.js';
 import { projectTrayPurposesRouter } from './projectTrayPurposesRoutes.js';
 import { equipmentRouter } from './equipmentRoutes.js';
@@ -38,10 +39,19 @@ import { pathfinderRouter } from './pathfinderRoutes.js';
 import { cadDesignRouter } from '../cadDesign/routes.js';
 import { cadDesignEnabled } from '../cadDesign/configuration.js';
 
+function progressSettings(id: string) {
+  return { progressEnabled: progressEnabled(id), progressTimeZone: progressTimeZone(id) };
+}
+
 const projectsRouter = Router();
 projectsRouter.use(authenticate, loadCurrentUserRole, requireProjectReadOnly);
 projectsRouter.use('/:projectId', requireProjectAccess);
 projectsRouter.get('/:projectId/overview', projectOverview);
+projectsRouter.use('/:projectId/progress', (req, res, next) => {
+  res.setHeader('Cache-Control', 'private, no-store');
+  if (progressEnabled(req.params.projectId)) next();
+  else res.status(404).json({ error: 'Progress reports are disabled for this project.' });
+});
 projectsRouter.get('/:projectId/progress/overview', progressOverview);
 projectsRouter.get('/:projectId/progress/report', progressReport('report'));
 projectsRouter.get('/:projectId/progress/export.xlsx', requireProjectExport, progressReport('export'));
@@ -604,7 +614,8 @@ projectsRouter.get('/:projectId', async (req: Request, res: Response): Promise<v
 
     const visibleProject = mapProjectRow(project);
     if (!req.isAdmin && req.role !== 'engineer') visibleProject.trayPurposeTemplates = {};
-    res.json({ project: { ...visibleProject, progressTimeZone: progressTimeZone(projectId), canEdit: req.canEditProject === true } });
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({ project: { ...visibleProject, ...progressSettings(projectId), canEdit: req.canEditProject === true } });
   } catch (error) {
     console.error('Fetch project error', error);
     res.status(500).json({ error: 'Failed to fetch project details' });
@@ -711,7 +722,7 @@ projectsRouter.post(
         return createdProject;
       });
 
-      res.status(201).json({ project: { ...mapProjectRow(projectRow), canEdit: true } });
+      res.status(201).json({ project: { ...mapProjectRow(projectRow), ...progressSettings(projectRow.id), canEdit: true } });
     } catch (error) {
       if (error instanceof Error && error.message === INVALID_TRAY_TEMPLATE_FILE) {
         res.status(400).json({
@@ -896,7 +907,7 @@ projectsRouter.patch(
         return;
       }
 
-      res.json({ project: { ...mapProjectRow(projectRow), canEdit: true } });
+      res.json({ project: { ...mapProjectRow(projectRow), ...progressSettings(projectRow.id), canEdit: true } });
     } catch (error) {
       if (error instanceof Error && error.message === INVALID_TRAY_TEMPLATE_FILE) {
         res.status(400).json({

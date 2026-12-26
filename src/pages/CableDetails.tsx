@@ -1396,7 +1396,7 @@ export const CableDetails = () => {
       <div className={styles.layout}>
         <Card appearance="outline" className={styles.card}>
           <Title3>Cable</Title3>
-          {token && <CableScopePanel
+          {token && project?.id === projectId && project.progressEnabled && <CableScopePanel
             key={details.cable.id}
             projectId={projectId}
             cableId={details.cable.id}

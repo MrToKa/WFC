@@ -71,7 +71,7 @@ function response(path: string) {
 const view = (id: string) => (
   <MemoryRouter>
     <FluentProvider theme={webLightTheme}>
-      <ProjectOverview projectId={id} token="token" />
+      <ProjectOverview progressEnabled projectId={id} token="token" />
     </FluentProvider>
   </MemoryRouter>
 );
@@ -168,4 +168,38 @@ it('shows verified historical percentages without linking to a deleted cable', a
   fireEvent.click(cables().getByRole('button', { name: /Pulled 1 \/ 2 50%/ }));
   await cables().findByText('WBB1 · Archived');
   expect(cables().queryByRole('link', { name: /WBB1/ })).toBeNull();
+});
+
+it('restores the original equipment calendar and ignores old report links outside the pilot', async () => {
+  vi.mocked(request)
+    .mockReset()
+    .mockImplementation(async (path) => response(path));
+  render(
+    <MemoryRouter initialEntries={['/?report.period=weekly&report.scope=both&asOf=2026-03-01']}>
+      <FluentProvider theme={webLightTheme}>
+        <ProjectOverview
+          projectId="p"
+          token="token"
+          progressEnabled={false}
+          canReadReports
+          canExportReports
+        />
+      </FluentProvider>
+    </MemoryRouter>,
+  );
+  await screen.findByText('Tray capacity');
+  expect(screen.queryByText('Progress report')).toBeNull();
+  expect(screen.queryByText('Installation progress')).toBeNull();
+  const section = within(screen.getByRole('region', { name: 'Equipment progress' }));
+  const day = section.getByLabelText('As of');
+  expect(day).toHaveValue(new Date().toLocaleDateString('sv-SE'));
+  fireEvent.change(day, { target: { value: '2026-04-29' } });
+  await waitFor(() =>
+    expect(
+      vi
+        .mocked(request)
+        .mock.calls.some(([path]) => path.includes('/equipment/progress?asOf=2026-04-29')),
+    ).toBe(true),
+  );
+  expect(vi.mocked(request).mock.calls.some(([path]) => path.includes('/progress/'))).toBe(false);
 });

@@ -13,7 +13,7 @@ const mount = () =>
   render(
     <MemoryRouter>
       <FluentProvider theme={webDarkTheme}>
-        <ProjectOverview projectId="p" token="token" />
+        <ProjectOverview progressEnabled projectId="p" token="token" />
       </FluentProvider>
     </MemoryRouter>,
   );

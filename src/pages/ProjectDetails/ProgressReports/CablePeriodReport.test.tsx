@@ -119,6 +119,7 @@ const project = (id: string, access = true, equipment = false) => (
   <MemoryRouter initialEntries={['/?asOf=2026-07-02&cable.filter=onlyTo']}>
     <FluentProvider theme={webLightTheme}>
       <ProjectOverview
+        progressEnabled
         projectId={id}
         token="token"
         canReadReports={access}

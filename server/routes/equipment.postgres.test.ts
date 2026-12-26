@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { Readable, Writable } from 'node:stream';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { initializeCableScope } from '../services/progress/scopeSchema.js';
 import { scopeTemplate, seedScope } from '../operations/progressScope.js';
 import { progressBaseline } from '../operations/progressBaseline.js';
@@ -114,13 +114,18 @@ describe.skipIf(process.env.WFC_EQUIPMENT_POSTGRES !== '1')('Equipment HTTP and 
     }
   }, 40000);
 
-  async function createProject() {
+  async function createProject(enabled = true) {
     const id = randomUUID();
     await pool.query(
       `INSERT INTO projects(id,project_number,name,customer)
                       VALUES ($1,$2,'Equipment test','Fixture')`,
       [id, `EQ-${id}`],
     );
+    if (enabled)
+      vi.stubEnv(
+        'WFC_PROGRESS_PROJECTS',
+        [process.env.WFC_PROGRESS_PROJECTS, id].filter(Boolean).join(','),
+      );
     return id;
   }
 
@@ -143,6 +148,7 @@ describe.skipIf(process.env.WFC_EQUIPMENT_POSTGRES !== '1')('Equipment HTTP and 
   }
 
   beforeEach(async () => {
+    vi.stubEnv('WFC_PROGRESS_PROJECTS', '');
     project = await createProject();
     const supplier = await request('POST', '/suppliers', { name: 'ACS' });
     expect(supplier.status).toBe(201);
@@ -1391,6 +1397,294 @@ describe.skipIf(process.env.WFC_EQUIPMENT_POSTGRES !== '1')('Equipment HTTP and 
     }
     return book;
   }
+  it('returns a review protocol instead of approving equal counts with divergent dates or tags', async () => {
+    const id = await cable(1, 'A', 'B');
+    await pool.query("UPDATE cables SET pull_date='2026-04-30',install_length=74 WHERE id=$1", [
+      id,
+    ]);
+    await confirmScope(baseline([initial(id, 1)]));
+    const input = {
+      kind: 'test',
+      source: '<b>reference</b>',
+      projectId: project,
+      timeZone: 'UTC',
+      daily: '2026-04-30',
+      weekly: '2026-04-30',
+      monthly: '2026-04-30',
+      custom: { from: '2026-04-29', to: '2026-05-01' },
+      operations: [{ id, tag: '=W-2', day: '2026-04-29', operation: 'pulled', length: 76 }],
+    };
+    const run = (...flags: string[]) =>
+      spawnSync(
+        process.execPath,
+        ['--import', 'tsx', 'server/operations/progressPilot.ts', '-', ...flags],
+        { input: JSON.stringify(input), encoding: 'utf8', timeout: 15000 },
+      );
+    const result = run();
+    expect(result.status).toBe(2);
+    const report = JSON.parse(result.stdout);
+    expect(report.status).toBe('REVIEW');
+    expect(report.siteReview.signature).toBeNull();
+    expect(report.periods[0].differences[0].reason).toBe('ONLY_WFC');
+    expect(report.periods[1]).toMatchObject({
+      actualCount: 1,
+      manualCount: 1,
+      matched: false,
+      differences: [
+        {
+          reason: 'MISMATCH',
+          manual: [{ id, tag: '=W-2', length: 76 }],
+          wfc: [{ id, tag: 'W-1', length: 74 }],
+        },
+      ],
+    });
+    const md = run('--markdown');
+    expect(md.status).toBe(2);
+    expect(md.stdout).toContain('Има отклонения');
+    expect(md.stdout).toContain('=W-2');
+    expect(md.stdout).toContain('Причина и решение');
+  }, 35000);
+  it('rehearses the progress pilot on a restored copy with 10000 cables and 1003 equipment items', async () => {
+    const first = await cable(1, 'PT', 'JB');
+    // Keep an independent expected ledger. SQL only supplies identities, never
+    // calculated work, dates or counters for the comparison.
+    await pool.query(
+      `INSERT INTO cables(id,project_id,cable_id,cable_type_id,tag)
+      SELECT gen_random_uuid(),project_id,n,cable_type_id,'W-'||n
+      FROM cables CROSS JOIN generate_series(2,10000) n WHERE id=$1`,
+      [first],
+    );
+    await pool.query(
+      `UPDATE cables SET pull_date='2026-04-28',install_length=74,
+      connected_from=CASE WHEN cable_id<=5000 THEN DATE '2026-04-29' END,
+      connected_to=CASE WHEN cable_id<=2500 THEN DATE '2026-04-30' END,
+      tested=CASE WHEN cable_id<=1000 THEN DATE '2026-05-01' END WHERE project_id=$1`,
+      [project],
+    );
+    await pool.query(
+      `INSERT INTO cable_versions (id,cable_id,version_number,change_type,change_source,cable_number,cable_type_id,cable_type_name)
+      SELECT gen_random_uuid(),id,1,'create','import',cable_id,cable_type_id,'Type 1' FROM cables WHERE id=$1`,
+      [first],
+    );
+    const cables = (
+      await pool.query(
+        'SELECT id,cable_id AS number FROM cables WHERE project_id=$1 ORDER BY cable_id',
+        [project],
+      )
+    ).rows;
+    const operations: unknown[] = [];
+    for (const { id, number } of cables) {
+      const base = { id, tag: 'W-' + number };
+      operations.push({ ...base, operation: 'pulled', day: '2026-04-28', length: 74 });
+      if (number < 5001)
+        operations.push({ ...base, operation: 'connectedFrom', day: '2026-04-29' });
+      if (number < 2501) operations.push({ ...base, operation: 'connectedTo', day: '2026-04-30' });
+      if (number < 1001) operations.push({ ...base, operation: 'tested', day: '2026-05-01' });
+    }
+    await pool.query(
+      `INSERT INTO equipment_components(project_id,id,tag_key)
+      SELECT $1,gen_random_uuid(),'m-'||n FROM generate_series(1,1000) n`,
+      [project],
+    );
+    await pool.query(
+      `INSERT INTO equipment_items(project_id,id,component_id,category,number,tag,order_no,order_key,element_key,version,installed_by,installed_date)
+      SELECT $1,id,id,'consumers',substr(tag_key,3)::int,upper(tag_key),'A','a','',1,'Us','2026-04-27'
+      FROM equipment_components WHERE project_id=$1`,
+      [project],
+    );
+    const motors = await pool.query(
+      `INSERT INTO equipment_item_versions(project_id,item_id,version,operation_id,actor_id,actor_name,changed_at,snapshot)
+      SELECT project_id,id,1,gen_random_uuid(),$2,'Pilot','2026-04-01',
+      jsonb_build_object('id',id,'projectId',project_id,'category',category,'number',number,'tag',tag,'orderNo',order_no,'supplierName','Test','installedBy',installed_by,'installedDate',installed_date,'effectiveFrom','2026-04-01','version',1,'archived',false)
+      FROM equipment_items WHERE project_id=$1 RETURNING item_id AS id,snapshot->>'number' AS number`,
+      [project, accounts.get('admin')],
+    );
+    for (const { id, number } of motors.rows)
+      operations.push({
+        id,
+        tag: 'M-' + number,
+        operation: 'members',
+        day: '2026-04-27',
+        installer: 'Us',
+      });
+    const instruments = [];
+    for (const [tag, day] of [
+      ['TE', '2026-04-29'],
+      ['TT', '2026-04-30'],
+      ['PT', '2026-04-29'],
+    ]) {
+      const points =
+        tag === 'PT'
+          ? [
+              { id: randomUUID(), code: 'HP', installedBy: 'Us', installedDate: '2026-04-30' },
+              { id: randomUUID(), code: 'LP', installedBy: 'Vendor', installedDate: '2026-05-02' },
+            ]
+          : [];
+      const item = await request('POST', '', {
+        ...input(tag),
+        effectiveFrom: '2026-04-01',
+        installedDate: day,
+        installedBy: 'Us',
+        process: points.length
+          ? { status: 'required', points }
+          : { status: 'na', reason: 'No process connection' },
+      });
+      expect(item.status, JSON.stringify(item.data)).toBe(201);
+      const { id } = item.data;
+      if (tag !== 'PT') instruments.push(item.data);
+      operations.push({ id, tag, operation: 'members', day, installer: 'Us' });
+      for (const point of points)
+        operations.push({
+          id,
+          tag,
+          operation: 'physical',
+          day: point.installedDate,
+          installer: point.installedBy,
+          pointId: point.id,
+          code: point.code,
+        });
+    }
+    const group = await request('POST', '/assemblies', {
+      category: 'instruments',
+      code: 'PAIR',
+      effective: '2026-04-10',
+      members: instruments.map((i) => i.id),
+      reviewed: instruments,
+    });
+    expect(group.status).toBe(200);
+    const locked = async (db: Pool) =>
+      (
+        await db.query(
+          `SELECT c.routing,r.execution_locked,r.execution_routing,r.revision,v.*
+      FROM cables c JOIN pf_cable_routing_controls r ON r.cable_id=c.id AND r.project_id=c.project_id
+      JOIN cable_versions v ON v.cable_id=c.id WHERE c.id=$1`,
+          [first],
+        )
+      ).rows;
+    const before = await locked(pool);
+    expect(before[0]).toMatchObject({ execution_locked: true, execution_routing: 'TR-01' });
+    // Only the disposable container owned by this test can be a restore target.
+    const run = (...args: string[]) => docker('exec', container!, ...args);
+    run('pg_dump', '-U', 'postgres', '-Fc', '-f', '/pilot.dump', 'equipment_test');
+    run('createdb', '-U', 'postgres', 'pilot_copy');
+    run('pg_restore', '-U', 'postgres', '--exit-on-error', '-d', 'pilot_copy', '/pilot.dump');
+    const url = new URL(pool.options.connectionString!);
+    url.pathname = '/pilot_copy';
+    const { Pool: CopyPool } = await import('pg');
+    const copy = new CopyPool({ connectionString: url.href });
+    try {
+      expect(await locked(copy)).toEqual(before);
+      const counts = async (db: Pool) => {
+        const audit = await progressBaseline(db, project, 'Europe/Copenhagen');
+        return { cables: audit.cables.total, equipment: audit.equipment.total };
+      };
+      const current = await counts(pool);
+      expect(await counts(copy)).toEqual(current);
+      await initializeCableScope(copy);
+      const revision = baseline(cables.map((c) => initial(c.id, c.number, '2026-03-01')));
+      const plan = { ...revision, verifiedFrom: '2026-03-01' };
+      const preview = await seedScope(copy, plan);
+      expect((await seedScope(copy, plan, preview.digest)).applied).toBe(true);
+      expect(await counts(copy)).toEqual(current);
+      await copy.query('ANALYZE');
+      const manual = {
+        projectId: project,
+        timeZone: 'Europe/Copenhagen',
+        kind: 'test',
+        source: 'P06 independent test ledger',
+        daily: '2026-04-30',
+        weekly: '2026-04-30',
+        monthly: '2026-04-30',
+        custom: { from: '2026-04-29', to: '2026-05-02' },
+        operations,
+      };
+      const protocol = JSON.parse(
+        execFileSync(
+          process.execPath,
+          ['--import', 'tsx', 'server/operations/progressPilot.ts', '-', '--explain'],
+          {
+            encoding: 'utf8',
+            input: JSON.stringify(manual),
+            env: { ...process.env, DATABASE_URL: url.href },
+            timeout: 90000,
+            maxBuffer: 16000000,
+          },
+        ),
+      );
+      expect(protocol.status).toBe('MATCH');
+      expect(protocol.periods.map((p: { actualCount: number }) => p.actualCount)).toEqual([
+        2502, 19505, 18504, 8505,
+      ]);
+      expect(protocol.periods[1].weekDays).toHaveLength(7);
+      expect(protocol.periods[1].equipment.totals.work).toMatchObject({
+        members: 1003,
+        installation: 1002,
+        physical: 2,
+        points: 1,
+        process: 1,
+      });
+      expect(protocol.periods[2].cables.totals.work.pulledMetres).toBe(740000);
+      expect(protocol.plans.cables.rows).toBe(10000);
+      expect(protocol.plans.equipment.rows).toBe(1003);
+      expect(protocol.workbook.bytes).toBeGreaterThan(0);
+      expect(await locked(copy)).toEqual(before);
+      expect(await counts(copy)).toEqual(current);
+      if (process.env.WFC_PILOT_EVIDENCE) {
+        const { writeFile } = await import('node:fs/promises');
+        await writeFile(
+          process.env.WFC_PILOT_EVIDENCE,
+          JSON.stringify(
+            {
+              ...protocol,
+              checks: {
+                restored: true,
+                lockedRouteAndVersionUnchanged: true,
+                baselineCountsUnchanged: true,
+              },
+              current,
+            },
+            null,
+            2,
+          ) + '\n',
+          { flag: 'wx' },
+        );
+      }
+    } finally {
+      await copy.end();
+    }
+  }, 150000);
+  it('scopes the pilot to assigned UUIDs and rolls back UI and API without disabling archive protection', async () => {
+    const other = await createProject(false);
+    const id = await cable(1, 'A', 'B');
+    const settings = async (id: string) =>
+      (await (await scopeRequest('?compact=1', 'GET', undefined, 'admin', id)).json()).project;
+    expect((await settings(project)).progressEnabled).toBe(true);
+    expect((await settings(other)).progressEnabled).toBe(false);
+    const q = 'scope=both&period=daily&anchor=2026-04-29';
+    const report = await (await scopeRequest('progress/report?' + q)).json();
+    expect(report.dataVersion).toBeTruthy();
+    expect(
+      (await scopeRequest('progress/report?' + q, 'GET', undefined, 'admin', other)).status,
+    ).toBe(404);
+    vi.stubEnv('WFC_PROGRESS_PROJECTS', '');
+    expect((await settings(project)).progressEnabled).toBe(false);
+    for (const url of [
+      'overview?asOf=2026-04-29',
+      'report?' + q,
+      'details?' + q + '&segment=work&domain=cables',
+      'export.xlsx?' + q + '&dataVersion=' + report.dataVersion,
+      'cables/' + id + '/scope',
+    ])
+      expect((await scopeRequest('progress/' + url)).status).toBe(404);
+    expect((await scopeRequest('progress/cables/' + id + '/scope', 'PATCH', {})).status).toBe(404);
+    expect((await request('GET', '/progress?asOf=2026-04-29')).status).toBe(200);
+    expect((await scopeRequest('cables/' + id, 'DELETE')).ok).toBe(true);
+    expect(
+      (await pool.query('SELECT 1 FROM project_cable_archives WHERE cable_uuid=$1', [id])).rowCount,
+    ).toBe(1);
+    vi.stubEnv('WFC_PROGRESS_PROJECTS', other + ', ' + project.toUpperCase());
+    expect((await scopeRequest('progress/report?' + q)).status).toBe(200);
+  });
   it('rolls back a failed section without inventing zeros or granting a combined version', async () => {
     await cable(1, 'A', 'B');
     const history = await import('../services/progress/equipmentHistory.js');
@@ -1424,12 +1718,17 @@ describe.skipIf(process.env.WFC_EQUIPMENT_POSTGRES !== '1')('Equipment HTTP and 
     const { loadPreview } = await import('../services/progress/preview.js');
     const { writeWorkbook } = await import('../services/progress/workbook.js');
     const ctrl = new AbortController();
-    const result = await loadPreview(
-      project,
-      { scope: 'cables', period: 'daily', anchor: '2026-04-29' },
-      true,
-      ctrl.signal,
-    );
+    const { withTransaction } = await import('../utils/transaction.js');
+    const result = await withTransaction(async (db) => {
+      await db.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
+      return loadPreview(
+        db,
+        project,
+        { scope: 'cables', period: 'daily', anchor: '2026-04-29' },
+        true,
+        ctrl.signal,
+      );
+    });
     expect(result?.cableRows?.inventory).toHaveLength(513);
     expect(pool.idleCount).toBe(pool.totalCount);
     const sink = new Writable({

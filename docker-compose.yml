@@ -85,6 +85,7 @@ services:
       NODE_ENV: production
       API_HOST: 0.0.0.0
       API_PORT: 4000
+      WFC_PROGRESS_PROJECTS: ${WFC_PROGRESS_PROJECTS:-}
       WFC_PROGRESS_TIME_ZONES: ${WFC_PROGRESS_TIME_ZONES:-}
       DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-wfc_app}
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}

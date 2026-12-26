@@ -1,5 +1,13 @@
 import { useEffect, useState } from 'react';
-import { Button, Caption1, Select, Spinner, tokens } from '@fluentui/react-components';
+import {
+  Button,
+  Caption1,
+  Field,
+  Input,
+  Select,
+  Spinner,
+  tokens,
+} from '@fluentui/react-components';
 import { Link } from 'react-router-dom';
 import { request } from '@/api/http';
 import { equipmentCategories, type EquipmentCategory } from '../../../shared/equipment';
@@ -108,15 +116,22 @@ export function EquipmentDashboard({
   projectId,
   token,
   revision,
-  date,
+  date: sharedDate,
 }: {
-  date: string;
+  date?: string;
   projectId: string;
   token: string;
   revision: number;
 }) {
   const s = useStyles();
   const { values, select } = useProgressParams('equipment');
+  const localToday = () => new Date().toLocaleDateString('sv-SE');
+  const [localDate, setLocalDate] = useState(localToday);
+  const date = sharedDate ?? localDate;
+  function changeDay(value: string) {
+    setLocalDate(value || localToday());
+    select({ ...values, page: 1 });
+  }
   const parsed = dashboardQuery.safeParse({ ...values, asOf: date });
   const selection: Selection = parsed.success ? parsed.data : { page: 1 };
   const { metric, category, state, page } = selection;
@@ -155,6 +170,21 @@ export function EquipmentDashboard({
     <section aria-label="Equipment progress">
       <div className={s.header}>
         <h3 className={s.title}>Equipment progress</h3>
+        {!sharedDate && (
+          <>
+            <Field label="As of" orientation="horizontal">
+              <Input
+                type="date"
+                size="small"
+                value={date}
+                onChange={(_, d) => changeDay(d.value)}
+              />
+            </Field>
+            <Button size="small" onClick={() => changeDay('')}>
+              Today
+            </Button>
+          </>
+        )}
       </div>
       {failed ? (
         <div role="alert">
