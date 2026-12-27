@@ -2041,6 +2041,8 @@ describe.skipIf(process.env.WFC_EQUIPMENT_POSTGRES !== '1')('Equipment HTTP and 
     expect(book.worksheets.map((s) => s.name)).toEqual([
       'Summary',
       'Breakdown',
+      'Cable details',
+      'Equipment details',
       'Cables',
       'Equipment',
       'Process points',
@@ -2048,6 +2050,10 @@ describe.skipIf(process.env.WFC_EQUIPMENT_POSTGRES !== '1')('Equipment HTTP and 
       'Changes',
       'To clarify',
     ]);
+    const cableDetails = book.getWorksheet('Cable details')!;
+    expect(cableDetails.getColumn(4).values.filter((v) => v === 'Pulled')).toHaveLength(27);
+    expect(cableDetails.getColumn(3).values).toContain('=H1+2');
+    expect(book.getWorksheet('Equipment details')!.getColumn(2).values).toContain('Installation');
     const cables = book.getWorksheet('Cables')!;
     expect(cables.rowCount).toBe(28);
     expect(cables.getColumn(19).values.slice(2).sort()).toEqual(rows.map((r) => r.id).sort());

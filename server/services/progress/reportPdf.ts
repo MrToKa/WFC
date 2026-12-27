@@ -1,3 +1,4 @@
+import { cableDetails, cableFields, equipmentDetails, equipmentFields } from './workDetails.js';
 import {
   mtoHeaders,
   mtoValues,
@@ -257,6 +258,136 @@ export async function reportPdf(data: Preview, signal: AbortSignal, stamp?: Issu
       );
     }
   }
+  async function workTables(domain: string) {
+    const cable = domain === 'Cables';
+    const rows = cable
+      ? cableDetails(data.cableRows?.activity ?? [])
+      : equipmentDetails(data.equipmentRows?.activity ?? []);
+    const widths = cable ? [55, 109, 75, 92, 64, 65, 67] : [55, 89, 80, 141, 111, 51];
+    const headers = cable
+      ? [
+          'Day / No.',
+          'Tag / Type',
+          'MTO / Qty',
+          'FROM → TO',
+          'Pulled / m',
+          'FROM / TO',
+          'Test / In scope',
+        ]
+      : [
+          'Day',
+          'Unit / Category',
+          'State',
+          'Member · installer · date',
+          'Process points',
+          'In scope',
+        ];
+    const day = (value?: string | null) => (value ? date(value) : '—');
+    const counts = new Map<string, number>();
+    for (const row of rows) {
+      const key = 'operation' in row ? row.operation : row.metric;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    function heading(measure: string, count: number) {
+      y += 12;
+      text('Details  ·  Work  ·  ' + measure + ' (' + count + ')', left, y, width, 12, true);
+      text('Scope at period close', left + width - 115, y + 4, 115, 8, false, muted, true);
+      y += 22;
+      block(y, 20, ink);
+      let x = left;
+      headers.forEach((value, i) => {
+        text(value, x + 4, y + 5, widths[i] - 8, 7.5, true, '#FFFFFF');
+        x += widths[i];
+      });
+      y += 20;
+    }
+    function wrap(value: string, i: number) {
+      const lines: string[] = [];
+      const available = widths[i] - 9;
+      for (const paragraph of value.split('\n')) {
+        let line = '';
+        for (const word of paragraph.split(/\s+/)) {
+          if (line && doc.widthOfString(line + ' ' + word) > available) {
+            lines.push(line);
+            line = '';
+          }
+          if (line) line += ' ';
+          if (doc.widthOfString(word) <= available) line += word;
+          else
+            for (const char of word) {
+              if (doc.widthOfString(line + char) > available) {
+                lines.push(line);
+                line = '';
+              }
+              line += char;
+            }
+        }
+        lines.push(line);
+      }
+      return lines;
+    }
+    if (!rows.length) {
+      if (y + 55 > 774) start(domain);
+      text('Details', left, y + 12, width, 13, true);
+      text('No work recorded for this period.', left, y + 35, width);
+    }
+    let previous = '';
+    for (const [index, row] of rows.entries()) {
+      let cells: string[], measure: string, key: string;
+      if ('operation' in row) {
+        const f = cableFields(row);
+        key = row.operation;
+        measure = f.measure;
+        cells = [
+          day(row.day) + '\n#' + row.number,
+          f.tag + '\n' + (row.typeName ?? '—'),
+          f.mto + '\nQty ' + fmt(row.quantity),
+          f.route,
+          day(row.dates.pulled) + '\n' + fmt(row.installLength),
+          day(row.dates.connectedFrom) + '\n' + day(row.dates.connectedTo),
+          day(row.dates.tested) + '\n' + f.scope,
+        ];
+      } else {
+        const f = equipmentFields(row);
+        key = row.metric;
+        measure = f.measure;
+        cells = [
+          day(row.day),
+          f.unit + '\n' + f.category,
+          f.state + '\n' + day(row.date),
+          f.members,
+          f.points || '—',
+          f.scope,
+        ];
+      }
+      doc.font('body').fontSize(7.5);
+      const columns = cells.map(wrap);
+      const lines = Math.max(...columns.map((c) => c.length));
+      let offset = 0;
+      while (offset < lines) {
+        let needsHeader = previous !== key;
+        if (y + (needsHeader ? 54 : 0) + 8 + 10 * Math.min(lines - offset, 50) > 774) {
+          await setImmediate();
+          start(domain);
+          needsHeader = true;
+        }
+        if (needsHeader) heading(measure, counts.get(key)!);
+        previous = key;
+        const take = Math.min(lines - offset, Math.floor((774 - y - 8) / 10));
+        block(y, 8 + take * 10, index % 2 ? '#EFF5F9' : '#F9FBFD');
+        let x = left;
+        columns.forEach((column, i) => {
+          column
+            .slice(offset, offset + take)
+            .forEach((line, j) => text(line, x + 4, y + 4 + j * 10, widths[i] - 8, 7.5));
+          x += widths[i];
+        });
+        y += 8 + take * 10;
+        offset += take;
+      }
+    }
+  }
+
   for (const section of [data.cables, data.equipment]) {
     if (!section) continue;
     if ('weeklyMto' in section && section.weeklyMto) {
@@ -371,6 +502,7 @@ export async function reportPdf(data: Preview, signal: AbortSignal, stamp?: Issu
         ]);
       else if ('installation' in w) draw([range, ...equipmentMeasures.map((k) => w[k])]);
     }
+    await workTables(domain);
   }
   doc.end();
   return result;

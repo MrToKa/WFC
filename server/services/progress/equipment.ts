@@ -278,7 +278,7 @@ export function buildEquipmentReport(
         }
         if (
           work &&
-          ((output && metric !== 'points') ||
+          (output ||
             (detail?.segment === 'work' &&
               (detail.metric || metric === 'members' || metric === 'physical')))
         )

@@ -214,6 +214,11 @@ export function PeriodReport({
         ) : (
           <EquipmentSummary report={part} inspect={inspect(key)} />
         )}
+        {'types' in part && part.weeklyMto ? null : 'types' in part ? (
+          <Breakdown report={part} inspect={inspect(key)} />
+        ) : (
+          <EquipmentBreakdown report={part} inspect={inspect(key)} />
+        )}
         {v.segment && domain === key && (
           <section aria-label="Report details" className={s.card} ref={ref}>
             <div className={s.caption}>
@@ -240,12 +245,6 @@ export function PeriodReport({
               <Spinner size="small" label="Loading details" />
             )}
           </section>
-        )}
-
-        {'types' in part && part.weeklyMto ? null : 'types' in part ? (
-          <Breakdown report={part} inspect={inspect(key)} />
-        ) : (
-          <EquipmentBreakdown report={part} inspect={inspect(key)} />
         )}
       </section>
     );

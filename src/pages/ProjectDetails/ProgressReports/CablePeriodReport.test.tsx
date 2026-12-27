@@ -162,6 +162,10 @@ it('opens on the chosen date, filters and pages through periods without reloadin
   expect(within(early).queryByText('2026-07-02')).toBeNull();
   fireEvent.click(screen.getByLabelText('Work Terminated ends 2'));
   const details = await screen.findByRole('table', { name: 'Cable report details' });
+  expect(
+    screen.getByLabelText('Cable closing breakdown').compareDocumentPosition(details) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
   expect(within(details).getAllByRole('link', { name: 'WBB1' })).toHaveLength(2);
   expect(within(details).queryByText('2026-08-06')).toBeNull();
   expect(screen.getByTestId('search')).toHaveTextContent('report.metric=terminatedEnds');
@@ -225,6 +229,10 @@ it('switches scope on the same day and drills into partial assemblies without fu
   expect(screen.queryByText(/%/)).toBeNull();
   fireEvent.click(screen.getByLabelText('Partial Installation 1'));
   const details = await screen.findByLabelText('Equipment report details');
+  expect(
+    screen.getByLabelText('Equipment breakdown').compareDocumentPosition(details) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
   expect(within(details).getByText('Assembly PAIR', { exact: false })).toBeInTheDocument();
   expect(within(details).getByRole('link', { name: 'TE · 01' })).toHaveAttribute(
     'href',

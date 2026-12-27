@@ -1,3 +1,4 @@
+import { cableDetails, cableFields, equipmentDetails, equipmentFields } from './workDetails.js';
 import { writeMtoSheet } from './mtoSheet.js';
 import { filterLabel, issueLabel, type IssueStamp } from '../../../shared/progressIssues.js';
 import { finished } from 'node:stream/promises';
@@ -215,6 +216,43 @@ function* equipment({ equipmentRows }: Preview, points: boolean) {
     }
   }
 }
+function* cableWork(data: Preview) {
+  for (const r of cableDetails(data.cableRows!.activity)) {
+    const f = cableFields(r);
+    yield [
+      date(r.day),
+      r.number,
+      f.tag,
+      f.measure,
+      r.quantity,
+      f.mto,
+      r.typeName,
+      f.scope,
+      f.route,
+      date(r.dates.pulled),
+      r.installLength,
+      date(r.dates.connectedFrom),
+      date(r.dates.connectedTo),
+      date(r.dates.tested),
+    ];
+  }
+}
+function* equipmentWork(data: Preview) {
+  for (const r of equipmentDetails(data.equipmentRows!.activity)) {
+    const f = equipmentFields(r);
+    yield [
+      date(r.day),
+      f.measure,
+      f.unit,
+      f.category,
+      f.state,
+      date(r.date),
+      f.members,
+      f.points,
+      f.scope,
+    ];
+  }
+}
 function* activity({ cableRows, equipmentRows }: Preview) {
   for (const r of cableRows?.activity ?? []) {
     const k = r.operation as Metric;
@@ -236,7 +274,7 @@ function* activity({ cableRows, equipmentRows }: Preview) {
   }
   for (const r of equipmentRows?.activity ?? []) {
     const k = r.metric;
-    if (k === 'clarify') continue;
+    if (k === 'clarify' || k === 'points') continue;
     const m = r.members[0],
       p = k === 'physical' ? m.points[0] : undefined;
     const installer = p?.installedBy ?? (k === 'members' ? m.installedBy : undefined);
@@ -335,7 +373,14 @@ export async function writeWorkbook(
           ? 68
           : h.includes('ID') || h === 'UUID'
             ? 40
-            : ['Warnings', 'Reason', 'Check', 'Filters'].includes(h)
+            : [
+                  'Warnings',
+                  'Reason',
+                  'Check',
+                  'Filters',
+                  'Member · installer · date',
+                  'Process points',
+                ].includes(h)
               ? 55
               : ['Tag', 'Object', 'Measure', 'Operation', 'Instrument', 'Project'].includes(h)
                 ? 32
@@ -359,6 +404,17 @@ export async function writeWorkbook(
       );
       row.eachCell((cell, i) => {
         const h = headers[i - 1];
+        if (name.endsWith(' details') && typeof cell.value === 'string') {
+          cell.alignment = { wrapText: true, vertical: 'top' };
+          const lines = cell.value
+            .split('\n')
+            .reduce(
+              (n, line) =>
+                n + Math.max(1, Math.ceil(line.length / ((tab.getColumn(i).width ?? 18) - 3))),
+              0,
+            );
+          row.height = Math.min(400, Math.max(row.height || 18, lines * 16));
+        }
         if (cell.value instanceof Date)
           cell.numFmt =
             h === 'Generated UTC' || h === 'Issued UTC' ? 'yyyy-mm-dd hh:mm:ss' : 'yyyy-mm-dd';
@@ -458,6 +514,43 @@ export async function writeWorkbook(
     ],
     breakdown(data),
   );
+  if (data.cableRows)
+    await sheet(
+      'Cable details',
+      [
+        'Day',
+        'No.',
+        'Tag',
+        'Item',
+        'Qty',
+        'MTO',
+        'Type',
+        'In closing scope',
+        'FROM → TO',
+        'Pulled',
+        'Length (m)',
+        'FROM date',
+        'TO date',
+        'Tested',
+      ],
+      cableWork(data),
+    );
+  if (data.equipmentRows)
+    await sheet(
+      'Equipment details',
+      [
+        'Day',
+        'Measure',
+        'Unit',
+        'Category',
+        'State',
+        'Completed',
+        'Member · installer · date',
+        'Process points',
+        'In closing scope',
+      ],
+      equipmentWork(data),
+    );
   if (data.cableRows)
     await sheet(
       'Cables',
