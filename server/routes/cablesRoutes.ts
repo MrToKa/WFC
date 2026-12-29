@@ -1,3 +1,4 @@
+import { projectCableList } from '../authorization/fields.js';
 import { clearRouteObstacleRemarks } from '../pathfinder/obstacleRemarks.js';
 import { readCableObstacleLinks } from '../pathfinder/cableObstacleLinks.js';
 import { createHash, randomUUID } from 'crypto';
@@ -2286,7 +2287,7 @@ cablesRouter.get('/', async (req: Request, res: Response): Promise<void> => {
       selectedIds ? [projectId, selectedIds] : [projectId],
     );
 
-    res.json({ cables: await mapCableRowsWithAutoLength(projectId, result.rows) });
+    res.json({ cables: projectCableList(req.projectGrant, await mapCableRowsWithAutoLength(projectId, result.rows)) });
   } catch (error) {
     console.error('List cables error', error);
     res.status(500).json({ error: 'Failed to fetch cables' });

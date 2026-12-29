@@ -1,3 +1,4 @@
+import { canProject } from '../authorization/policy.js';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { resolveUserRole, type UserRow } from '../models/user.js';
@@ -47,7 +48,7 @@ export function createViewerSessionService(options: { pool: Pool; clock?: () => 
       FROM projects p CROSS JOIN users u WHERE p.id=$1 AND u.id=$2`, [projectId,userId]);
     if (!result.rows[0]) throw new ViewerSessionError('AUTH_REQUIRED', 401);
     const role = resolveUserRole(result.rows[0] as Pick<UserRow,'is_admin'|'role'>);
-    if (role !== 'admin' && role !== 'engineer' && !result.rows[0].assigned) throw new ViewerSessionError('ACCESS_REVOKED', 403);
+    if (!canProject({ role, projectId, assigned: result.rows[0].assigned }, 'models.view')) throw new ViewerSessionError('ACCESS_REVOKED', 403);
   }
   async function login(client: PoolClient, who: ViewerPrincipal): Promise<ViewerSessionError | null> {
     await client.query(`INSERT INTO viewer_login_bindings(login_id,user_id,expires_at) VALUES($1,$2,$3)
@@ -92,7 +93,7 @@ export function createViewerSessionService(options: { pool: Pool; clock?: () => 
       return new ViewerSessionError('SESSION_EXPIRED', 410);
     }
     const role = resolveUserRole(row as Pick<UserRow,'is_admin'|'role'>);
-    if (role !== 'admin' && role !== 'engineer' && !row.assigned) {
+    if (!canProject({ role, projectId, assigned: row.assigned }, 'models.view')) {
       await revokeRow(client, sessionId, 'access'); return new ViewerSessionError('ACCESS_REVOKED', 403);
     }
     return { session: dto(s), versionRow: row.version };

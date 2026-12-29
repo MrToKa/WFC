@@ -18,3 +18,15 @@ coverage
 public/viewer-runtime
 
 .preparer-work/
+
+# Operator secrets stay outside checkout and Docker contexts.
+**/*.key
+**/*.pfx
+**/*.p12
+**/*.pem
+**/.secrets/
+**/secrets/
+pathfinder-engine/**/bin/
+pathfinder-engine/**/obj/
+pathfinder-engine/.scratch/
+pathfinder-engine/.dotnet-home/

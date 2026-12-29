@@ -1,12 +1,16 @@
 #Requires -Version 5.1
 [CmdletBinding(DefaultParameterSetName='Update')]
 param(
+    [Parameter(ParameterSetName='Update')][string]$ApprovedCommit,
     [Parameter(ParameterSetName='Cad')][switch]$RepairCadConverter,
     [Parameter(ParameterSetName='Account')][switch]$RepairAccountKey,
     [Parameter(ParameterSetName='Initialize')][switch]$InitializeAccountKey
 )
 
 $ErrorActionPreference = 'Stop'
+if ($PSCmdlet.ParameterSetName -eq 'Update' -and $ApprovedCommit -cnotmatch '\A[0-9a-f]{40}\z') {
+    throw 'Supply the full independently approved Git revision with -ApprovedCommit.'
+}
 $OutputEncoding = [Text.UTF8Encoding]::new($false)
 
 # Also used by Initialize-WfcAccountKey.ps1. Keep the repair self-contained
@@ -88,6 +92,42 @@ if ($InitializeAccountKey) {
 function Run-Native([string]$Program, [string[]]$Arguments) {
     & $Program @Arguments
     if ($LASTEXITCODE -ne 0) { throw "$Program failed (exit $LASTEXITCODE)." }
+}
+
+function Select-WfcRevision([string]$Path, [string]$Remote, [string]$Revision) {
+    if ($Revision -cnotmatch '\A[0-9a-f]{40}\z') { throw 'Expected an exact Git commit.' }
+    if (-not (Test-Path -LiteralPath $Path)) {
+        Run-Native git @('init', '--quiet', $Path) | Out-Null
+        Run-Native git @('-C', $Path, 'remote', 'add', 'origin', $Remote) | Out-Null
+    }
+    if ((Run-Native git @('-C', $Path, 'remote', 'get-url', 'origin')) -cne $Remote) {
+        throw 'Unexpected Git remote.'
+    }
+    $status = @('-C', $Path, 'status', '--porcelain', '--ignored', '--untracked-files=all')
+    if (Run-Native git $status) { throw 'Expected a clean dedicated checkout, including ignored files.' }
+    Run-Native git @('-C', $Path, 'fetch', '--depth', '1', '--no-tags', 'origin', $Revision) | Out-Null
+    if ((Run-Native git @('-C', $Path, 'rev-parse', '--verify', 'FETCH_HEAD^{commit}')) -cne $Revision) {
+        throw 'Fetched revision differs from approval.'
+    }
+    Run-Native git @('-C', $Path, 'checkout', '--quiet', '--detach', $Revision) | Out-Null
+    if ((Run-Native git @('-C', $Path, 'rev-parse', 'HEAD')) -cne $Revision -or (Run-Native git $status)) {
+        throw 'Checkout does not match approved revision.'
+    }
+    return $Revision
+}
+
+function Get-WfcHealthUri($Web) {
+    $ports = @($Web.HostConfig.PortBindings.'80/tcp')
+    if ($Web.Config.Labels.'com.docker.compose.project' -ne 'wfc-restore' -or
+        $Web.Config.Labels.'com.docker.compose.service' -ne 'web' -or $ports.Count -ne 1 -or
+        $ports[0].HostPort -notmatch '\A[1-9][0-9]{0,4}\z' -or [int]$ports[0].HostPort -gt 65535) {
+        throw 'Expected one fixed web HTTP binding.'
+    }
+    $ip = [string]$ports[0].HostIp
+    if (!$ip -or $ip -eq '0.0.0.0') { $ip = '127.0.0.1' }
+    if ($ip -eq '::') { $ip = '::1' }
+    $address = [Net.IPAddress]::Parse($ip)
+    return [UriBuilder]::new('http', $address.ToString(), [int]$ports[0].HostPort, 'health').Uri
 }
 
 $project = 'wfc-restore'
@@ -296,7 +336,7 @@ if ($RepairAccountKey) {
     }
     if ($commit -ne (Run-Native git @('-C', $source, 'rev-parse', 'HEAD')) -or
         -not (Test-Path -LiteralPath (Join-Path $source 'scripts/Initialize-WfcAccountKey.ps1'))) {
-        throw 'The restored checkout must match the running personal-key release. Use this updater without switches to align the images.'
+        throw 'The restored checkout must match the running personal-key release. Use -ApprovedCommit to align the images.'
     }
 } elseif ($RepairCadConverter) {
     $imageTag = $containers[0].Config.Image
@@ -305,21 +345,13 @@ if ($RepairAccountKey) {
     }
     $commit = $Matches[1]
     Write-Host "Repairing CAD Converter at $commit"
-} elseif (-not (Test-Path -LiteralPath $source)) {
-    Run-Native git @('clone', '--depth', '1', '--branch', 'main', $repo, $source)
 } else {
-    $remote = Run-Native git @('-C', $source, 'remote', 'get-url', 'origin')
-    if ($remote -ne $repo) { throw "Unexpected Git remote in $source." }
-    $changes = Run-Native git @('-C', $source, 'status', '--porcelain')
-    if ($changes) { throw "Local changes in $source." }
-}
-if (-not ($RepairCadConverter -or $RepairAccountKey)) {
-    Run-Native git @('-C', $source, 'fetch', '--depth', '1', 'origin', 'refs/heads/main')
-    Run-Native git @('-C', $source, 'checkout', '--detach', 'FETCH_HEAD')
-    $commit = Run-Native git @('-C', $source, 'rev-parse', 'HEAD')
-    Write-Host "GitHub main: $commit"
+    $commit = Select-WfcRevision $source $repo $ApprovedCommit
+    Write-Host "Approved Git revision: $commit"
 }
 
+$webInfo = Run-Native docker @('container', 'inspect', "$project-web-1")
+$healthUri = Get-WfcHealthUri @(($webInfo -join [Environment]::NewLine) | ConvertFrom-Json)[0]
 $config = @{ services = @{}; networks = @{}; volumes = @{} }
 $alreadyCurrent = $true
 if (-not $RepairCadConverter) {
@@ -448,6 +480,14 @@ if (-not $alreadyCurrent) {
         if ($LASTEXITCODE -ne 0) { throw 'Build failed before container replacement.' }
     }
 
+    # Record the exact local image IDs and verify the running containers below.
+    $imageIds = @{}
+    foreach ($name in $services) {
+        $tag = $config.services[$name].image
+        $id = Run-Native docker @('image','inspect','--format','{{.Id}}',$tag)
+        if ($id -cnotmatch '\Asha256:[a-f0-9]{64}\z') { throw 'Cannot identify built image.' }
+        $imageIds[$name] = $id
+    }
     Test-Dependencies
     $json | docker @compose up -d --no-build --pull never --wait --wait-timeout 240 @services
     if ($LASTEXITCODE -ne 0) {
@@ -456,11 +496,15 @@ if (-not $alreadyCurrent) {
             $failed = "$project-$serviceName-1"
             $status = docker inspect --format '{{json .State}}' $failed | ConvertFrom-Json
             if (-not $status.Running -or $status.Health.Status -eq 'unhealthy') {
-                $status.Health.Log | Select-Object -Last 2 -ExpandProperty Output
-                docker logs --tail 15 $failed
+                Write-Warning "Readiness failed for $failed. Review restricted logs on the host."
             }
         }
         throw 'Container update or health check failed.'
+    }
+    foreach ($name in $services) {
+        $actual = Run-Native docker @('container','inspect','--format','{{.Image}}',"$project-$name-1")
+        if ($actual -cne $imageIds[$name]) { throw "Running image mismatch for $name." }
+        Write-Host "Verified $name $commit $actual"
     }
     Test-Dependencies
 }
@@ -468,7 +512,7 @@ if ($RepairAccountKey -and -not $alreadyCurrent) {
     Run-Native docker @('restart', "$project-web-1") | Out-Null
 }
 if (-not $RepairCadConverter) { Test-AccountStorage }
-$response = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:5173/health' -TimeoutSec 15
+$response = Invoke-WebRequest -UseBasicParsing -Uri $healthUri -MaximumRedirection 0 -TimeoutSec 15
 if ($response.StatusCode -ne 200) { throw "WFC Web health returned HTTP $($response.StatusCode)." }
 if ($RepairCadConverter) {
     Write-Host "WFC CAD CONVERTER READY: $commit - WFC HTTP 200"

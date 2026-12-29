@@ -29,7 +29,7 @@ await fs.mkdir(path.join(scratch, 'snapshots'), { recursive: true });
 const input = path.join(scratch, 'snapshots', artifact.id + '.json');
 execute('docker', ['cp', `${owned.Id}:/var/lib/wfc/pathfinder/snapshots/${artifact.id}.json`, input]);
 const bytes = await fs.readFile(input); assert.equal(hash(bytes), artifact.snapshotSha256);
-const dll = path.join(root, 'pathfinder-engine/tools/PathFinder.ModelRunner/bin/Release/net9.0/PathFinder.ModelRunner.dll');
+const dll = path.join(root, 'pathfinder-engine/tools/PathFinder.ModelRunner/bin/Release/net10.0/PathFinder.ModelRunner.dll');
 const env = { ...process.env, PF_ROOT: scratch, DOTNET_CLI_HOME: path.join(root, 'pathfinder-engine/.dotnet-home'), DOTNET_CLI_TELEMETRY_OPTOUT: '1', DOTNET_SKIP_FIRST_TIME_EXPERIENCE: '1', DOTNET_GENERATE_ASPNET_CERTIFICATE: 'false' };
 const request = operation => ({ schemaVersion: 'pathfinder.model.runner.v1', requestId: crypto.randomUUID(), operation, projectId, modelVersionId: state.activeModel.modelVersionId,
   snapshotId: artifact.id, snapshotSha256: artifact.snapshotSha256, timeoutMilliseconds: 120000 });

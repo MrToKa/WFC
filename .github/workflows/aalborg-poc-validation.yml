@@ -36,23 +36,25 @@ jobs:
       WFC_MATERIAL_CAD_TEST_DATABASE_URL: postgresql://postgres:synthetic-disposable-ci-only@127.0.0.1:5432/wfc_material_cad_test
     steps:
       - name: Checkout exact PoC source
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
       - name: Setup Node 24
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 24
           cache: npm
       - name: Install locked dependencies
         run: npm ci
       - name: Setup routing engine SDK
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
         with:
-          dotnet-version: '9.0.x'
+          dotnet-version: '10.0.405'
       - name: Build routing engine with CAD network overlays
         run: dotnet build pathfinder-engine/tools/PathFinder.ModelRunner --configuration Release
       - name: Verify actual routing through a published CAD overlay
         env:
-          PF_MODEL_RUNNER_DLL: ${{ github.workspace }}/pathfinder-engine/tools/PathFinder.ModelRunner/bin/Release/net9.0/PathFinder.ModelRunner.dll
+          PF_MODEL_RUNNER_DLL: ${{ github.workspace }}/pathfinder-engine/tools/PathFinder.ModelRunner/bin/Release/net10.0/PathFinder.ModelRunner.dll
         run: npx vitest run --maxWorkers=1 --minWorkers=1 --testTimeout=45000 server/pathfinder/cadOverlay.engine.test.ts server/pathfinder/cadOverlay.tee.engine.test.ts
       - name: CAD route groups and network publication
         run: npx vitest run --maxWorkers=1 --minWorkers=1 --testTimeout=15000 server/cadDesign/routeGroups.test.ts server/cadDesign/routePublication.test.ts server/cadDesign/routePublication.http.test.ts server/cadDesign/routeBranchGeometry.test.ts server/cadDesign/networkPreparation.test.ts server/cadDesign/routeAlignment.test.ts server/cadDesign/routeAutoConnections.test.ts server/cadDesign/routeTrayExports.test.ts server/cadDesign/scopedExports.test.ts server/models/tray.test.ts server/validators.tray.test.ts src/pages/TrayDetails/TrayDetails.autoLength.test.ts server/pathfinder/cadOverlay.test.ts server/pathfinder/preparationNetworkMembership.test.ts shared/pathfinderCadOverlay.test.ts src/pages/ProjectDetails/CadRoutesPanel.test.tsx

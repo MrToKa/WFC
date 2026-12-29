@@ -1,3 +1,4 @@
+import { canProject } from '../authorization/policy.js';
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
@@ -69,7 +70,7 @@ export async function changeProjectTrayPurpose(c: PoolClient, projectId: string,
   const account = (await c.query('SELECT is_admin,role FROM users WHERE id=$1 FOR SHARE', [actorId])).rows[0];
   if (!account) throw new TrayPurposeError('AUTHENTICATION_REQUIRED', 401, 'Sign in again.');
   const assigned = account.is_admin === true ? false : (await c.query('SELECT user_id FROM user_project_access WHERE user_id=$1 AND project_id=$2 FOR SHARE', [actorId, projectId])).rows.length > 0;
-  if (account.is_admin !== true && !(resolveUserRole(account) === 'engineer' && assigned))
+  if (!canProject({ role: resolveUserRole(account), projectId, assigned }, 'trays.update'))
     throw new TrayPurposeError('PROJECT_EDIT_REQUIRED', 403, 'Project editing permission is required.');
   if (!exists)
     throw new TrayPurposeError('PROJECT_NOT_FOUND', 404, 'The project is unavailable.');

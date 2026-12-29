@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net9.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <AssemblyName>PathFinder.Regression</AssemblyName>
     <StartupObject>PathFinderRegression.EntryPoint</StartupObject>
     <LangVersion>7.3</LangVersion>

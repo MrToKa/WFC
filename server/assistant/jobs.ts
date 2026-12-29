@@ -1,3 +1,5 @@
+import { canProject } from '../authorization/policy.js';
+import { resolveUserRole, type UserRole } from '../models/user.js';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { extname } from 'node:path';
@@ -426,11 +428,20 @@ export function startAssistantJobs() {
       );
       if (!job) return;
       jobId = job.id;
-      const allowed = await c.query(
-        "SELECT 1 FROM users u WHERE id=$1 AND (is_admin OR (role='engineer' AND EXISTS(SELECT 1 FROM user_project_access WHERE project_id=$2 AND user_id=u.id)))",
+      const { rows: [actor] } = await c.query<{ is_admin: boolean; role: UserRole; assigned: boolean }>(
+        `SELECT u.is_admin, u.role, EXISTS (
+           SELECT 1 FROM user_project_access WHERE project_id=$2 AND user_id=u.id
+         ) AS assigned FROM users u WHERE u.id=$1`,
         [job.author, job.project_id],
       );
-      if (!allowed.rowCount) throw Error('Project permission revoked');
+      if (!actor) throw Error('Project permission revoked');
+      const authority = {
+        role: resolveUserRole(actor), projectId: job.project_id, assigned: actor.assigned,
+      };
+      if (!canProject(authority, 'assistant.use') ||
+          (job.workflow_grant && !canProject(authority, 'assistant.automatic'))) {
+        throw Error('Project permission revoked');
+      }
       const key = await c.query('SELECT 1 FROM account_openai_keys WHERE user_id = $1', [job.author]);
       if (!key.rowCount) throw Error(keyRequired);
       const grant = job.workflow_grant

@@ -1,3 +1,4 @@
+import { committedRole } from '../securityJournal.js';
 import type { Request, Response } from 'express';
 import { Router } from 'express';
 import { pool } from '../db.js';
@@ -15,22 +16,27 @@ adminUsersRouter.use(authenticate, requireAdmin);
 
 // Changing a non-administrator role preserves their explicit project assignments.
 adminUsersRouter.put('/users/:userId/role', async (req: Request, res: Response) => {
-  const parsed = z.object({ role: z.enum(['basic', 'technician', 'engineer']) }).strict().safeParse(req.body);
+  const parsed = z.object({ role: z.enum(['basic', 'technician', 'engineer']), changeId: z.string().uuid().optional() }).strict().safeParse(req.body);
   if (!z.string().uuid().safeParse(req.params.userId).success || !parsed.success) {
     res.status(400).json({ error: 'Provide a valid user ID and basic, technician or engineer role' });
     return;
   }
   try {
-    const result = await pool.query<UserRow>(
-      `UPDATE users SET role = $2, updated_at = NOW()
-       WHERE id = $1 AND is_admin = FALSE
-       RETURNING id, email, password_hash, first_name, last_name, is_admin, role, created_at, updated_at`,
+    const result = await pool.query<UserRow & { previous_role: UserRow['role'] }>(
+      `WITH previous AS (
+         SELECT id AS target, role AS previous_role FROM users
+         WHERE id = $1 AND is_admin = FALSE FOR UPDATE
+       )
+       UPDATE users SET role = $2, updated_at = NOW()
+       FROM previous WHERE id = previous.target AND is_admin = FALSE
+       RETURNING id, email, password_hash, first_name, last_name, is_admin, role, created_at, updated_at, previous.previous_role`,
       [req.params.userId, parsed.data.role],
     );
     if (!result.rows[0]) {
       res.status(404).json({ error: 'Non-administrator user not found' });
       return;
     }
+    committedRole(req, result.rows[0].previous_role, parsed.data.role, parsed.data.changeId);
     res.json({ user: mapUserRow(result.rows[0]) });
   } catch (error) {
     console.error('Update user role error', error);

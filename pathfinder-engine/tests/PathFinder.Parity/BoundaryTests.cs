@@ -353,7 +353,7 @@ internal static class BoundaryTests
 
     private static void RunCli(string root, JsonObject valid, Action<string, bool, string> check)
     {
-        var runnerPath = Path.Combine(root, "pathfinder-engine/tools/PathFinder.LocalRunner/bin/Release/net9.0/PathFinder.LocalRunner.dll");
+        var runnerPath = Path.Combine(root, "pathfinder-engine/tools/PathFinder.LocalRunner/bin/Release/net10.0/PathFinder.LocalRunner.dll");
         if (!File.Exists(runnerPath))
         {
             check("cli-runner-built", false, "Build Release runner before parity harness: " + runnerPath);

@@ -32,20 +32,29 @@ $global:Images=@{'wfc/backend:local'=$fixture.original.backend.image;'wfc/fronte
 $global:InjectedFailure=$false
 $global:BackendHealthy=$true
 $global:SecretFreeOverrides=$true
+$env:WFC_HTTP_PORT='5180'
+$env:WFC_HTTP_BIND_ADDRESS='0.0.0.0'
 $env:WFC_CAD_CONVERTER_TOKEN=$null
 $env:WFC_CAD_DESIGN_ENABLED='process-original'
 $env:WFC_PREPARER_INTERNAL_ORIGIN='http://process-original.invalid:8083'
 $env:WFC_PREPARER_PUBLIC_ORIGIN='http://process-original.invalid:8083'
 function global:docker {
   param([Parameter(ValueFromRemainingArguments=$true)][string[]]$DockerArgs)
-  [void]$global:Events.Add(@{args=$DockerArgs;token=$env:WFC_CAD_CONVERTER_TOKEN;cadEnabled=$env:WFC_CAD_DESIGN_ENABLED})
+  [void]$global:Events.Add(@{args=$DockerArgs;port=$env:WFC_HTTP_PORT;bind=$env:WFC_HTTP_BIND_ADDRESS;token=$env:WFC_CAD_CONVERTER_TOKEN;cadEnabled=$env:WFC_CAD_DESIGN_ENABLED})
   $global:LASTEXITCODE=0
   if($DockerArgs[0] -eq 'ps'){if($global:State.converter){Write-Output 'converter-old'};return}
   if($DockerArgs[0] -eq 'inspect'){
+    if($DockerArgs[1] -eq '--format'){
+      $key=switch($DockerArgs[-1]){'wfc-app-backend-1'{'backend'} 'wfc-app-frontend-1'{'frontend'} 'wfc-app-cad-converter-1'{'converter'}}
+      if($fixture.failure -eq 'changed-image'){Write-Output 'unexpected';return}
+      Write-Output $global:State[$key].image;return
+    }
     $service=switch($DockerArgs[1]){'wfc-app-backend-1'{'backend'} 'wfc-app-frontend-1'{'frontend'} 'converter-old'{'converter'} default{throw 'Unexpected inspect'}}
     $item=$global:State[$service];$label=if($service -eq 'converter'){'cad-converter'}else{$service}
     $entries=@($item.environment.PSObject.Properties | ForEach-Object {$_.Name+'='+[string]$_.Value})
-    Write-Output (@{Image=$item.image;State=@{Running=$item.running;Paused=$false;Restarting=$false};Config=@{Env=$entries;Labels=@{'com.docker.compose.project'='wfc-app';'com.docker.compose.service'=$label}}}|ConvertTo-Json -Depth 9 -Compress);return
+    $port=if($fixture.failure -eq 'unbound'){'0'}else{'5182'}
+    $mounts=@(@{Type='volume';Name='models';Destination='/var/lib/wfc/model-imports'},@{Type='volume';Name='routes';Destination='/var/lib/wfc/pathfinder'})
+    Write-Output (@{HostConfig=@{PortBindings=@{'80/tcp'=@(@{HostIp='127.0.0.1';HostPort=$port})}};Mounts=$mounts;NetworkSettings=@{Networks=@{application=@{}}};Image=$item.image;State=@{Running=$item.running;Paused=$false;Restarting=$false};Config=@{Env=$entries;Labels=@{'com.docker.compose.project'='wfc-app';'com.docker.compose.service'=$label}}}|ConvertTo-Json -Depth 9 -Compress);return
   }
   if($DockerArgs[0] -eq 'tag'){
     $source=$DockerArgs[1];$global:Images[$DockerArgs[2]]=if($global:Images.ContainsKey($source)){$global:Images[$source]}else{$source};return
@@ -54,6 +63,13 @@ function global:docker {
   if($DockerArgs[0] -ne 'compose'){throw 'Unexpected Docker command'}
   $files=@();for($i=0;$i -lt $DockerArgs.Count-1;$i++){if($DockerArgs[$i] -eq '--file'){$files+=,$DockerArgs[$i+1]}}
   $rollback=$files.Count -gt 1
+  if($DockerArgs -contains 'config' -and $DockerArgs -contains '--format'){
+    $port=if($fixture.failure -eq 'changed-port'){'5180'}else{$env:WFC_HTTP_PORT}
+    $name=if($fixture.failure -eq 'changed-volume'){'new'}else{'models'}
+    $ports=@(@{published=$port;host_ip=$env:WFC_HTTP_BIND_ADDRESS;target=80;protocol='tcp'})
+    $volumes=@(@{type='volume';source='models';target='/var/lib/wfc/model-imports'},@{type='volume';source='routes';target='/var/lib/wfc/pathfinder'})
+    Write-Output (@{name='wfc-app';networks=@{application=@{name='application'}};services=@{frontend=@{ports=$ports};backend=@{volumes=$volumes}};volumes=@{models=@{name=$name};routes=@{name='routes'}}}|ConvertTo-Json -Depth 9 -Compress);return
+  }
   if($DockerArgs -contains 'config'){if($rollback -and $fixture.failure -eq 'unsupported-override'){$global:LASTEXITCODE=1};return}
   if($DockerArgs -contains 'build'){
     if($fixture.failure -eq 'build'){$global:LASTEXITCODE=1;return}
@@ -100,7 +116,7 @@ try{
     if($fixture.verified.converter){$parameters.VerifiedConverterImage=$fixture.verified.converter}}
   & $UpdaterPath @parameters
 }catch{$failure=$_.Exception.Message}
-@{failure=$failure;state=$global:State;events=@($global:Events.ToArray());secretFreeOverrides=$global:SecretFreeOverrides;
+@{originalPort=$env:WFC_HTTP_PORT;originalBind=$env:WFC_HTTP_BIND_ADDRESS;failure=$failure;state=$global:State;events=@($global:Events.ToArray());secretFreeOverrides=$global:SecretFreeOverrides;
   processToken=$env:WFC_CAD_CONVERTER_TOKEN;processFlag=$env:WFC_CAD_DESIGN_ENABLED;
   processPreparerInternal=$env:WFC_PREPARER_INTERNAL_ORIGIN;processPreparerPublic=$env:WFC_PREPARER_PUBLIC_ORIGIN;
   temporaryVariables=@([Environment]::GetEnvironmentVariables('Process').Keys|Where-Object {[string]$_ -like 'WFC_UPDATER_ROLLBACK_*'})
@@ -116,6 +132,7 @@ function run(input = {}) {
       '-FixturePath', path.join(root, 'fixture.json'), '-UpdaterPath', updater, '-OutputPath', path.join(root, 'out.json')], { encoding: 'utf8', timeout: 30000 });
     assert.equal(result.status, 0, result.stderr || result.error?.message);
     const value = JSON.parse(fs.readFileSync(path.join(root, 'out.json'), 'utf8').replace(/^\uFEFF/, ''));
+    assert.equal(value.originalPort,'5180'); assert.equal(value.originalBind,'0.0.0.0');
     assert.equal(value.processToken || null, null); assert.equal(value.processFlag, 'process-original');
     assert.equal(value.processPreparerInternal, 'http://process-original.invalid:8083');
     assert.equal(value.processPreparerPublic, 'http://process-original.invalid:8083');
@@ -164,11 +181,26 @@ test('ordinary updates retain both configured preparer gateway origins', () => {
   assert.equal(value.state.backend.environment.WFC_PREPARER_INTERNAL_ORIGIN, apiEnv.WFC_PREPARER_INTERNAL_ORIGIN);
   assert.equal(value.state.backend.environment.WFC_PREPARER_PUBLIC_ORIGIN, apiEnv.WFC_PREPARER_PUBLIC_ORIGIN);
 });
-test('verified API/web without a converter ID explicitly builds only the converter', () => {
-  const value = run({ verified: { api: image('1'), web: image('2') } }); assert.equal(value.failure, null);
-  const builds = value.events.filter(event => event.args.includes('build')); assert.equal(builds.length, 1);
-  assert.ok(builds[0].args.includes('cad-converter')); assert.equal(builds[0].args.includes('backend'), false);
-  assert.match(value.stdout, /converter is being built from current source/);
+test('partial verified release cannot silently build the missing converter', () => {
+  const value = run({ verified: { api: image('1'), web: image('2') } });
+  assert.match(value.failure, /all three image IDs/);
+  assert.deepEqual(value.events, []);
+});
+test('retains the non-default port and address through rollback', () => {
+  const value=run({failure:'api'});
+  const operations=value.events.filter(e=>e.args.includes('up'));
+  assert.ok(operations.length>=4);
+  assert.ok(operations.every(e=>e.port==='5182' && e.bind==='127.0.0.1'));
+});
+for (const failure of ['changed-volume','changed-port','unbound']) test('rejects '+failure+' before changes',()=>{
+  const value=run({failure});
+  assert.match(value.failure,/binding|volume/);
+  assert.ok(!value.events.some(e=>e.args.some(a=>['tag','up','build','stop'].includes(a))));
+});
+test('unexpected running image rolls back a verified deployment',()=>{
+  const value=run({failure:'changed-image', verified:{api:image('1'),web:image('2'),converter:image('3')}});
+  assert.match(value.failure,/Running image mismatch/);
+  assert.deepEqual(value.state,value.original);
 });
 test('first activation generates the same unpredictable 64-hex token for both new services', () => {
   const value = run({ original: original('absent', true) }); assert.equal(value.failure, null);

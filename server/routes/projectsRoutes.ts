@@ -1,3 +1,4 @@
+import { canProject, projectScope } from '../authorization/policy.js';
 import { projectTrayPurposesRouter } from './projectTrayPurposesRoutes.js';
 import { projectOverview } from './projectOverview.js';
 import { serveGvlPilotReport } from './gvlPilotReport.js';
@@ -559,7 +560,8 @@ projectsRouter.get('/', async (req: Request, res: Response): Promise<void> => {
           )
           ORDER BY p.created_at DESC;
         `,
-      [req.isAdmin === true, req.userId, req.role === 'engineer'],
+      [projectScope(req.role, 'projects.update') === 'any', req.userId,
+        projectScope(req.role, 'projects.read') === 'any' && projectScope(req.role, 'projects.update') === 'assigned'],
     );
     res.setHeader('Cache-Control', 'private, no-store');
     res.json({ projects: result.rows.map((row) => ({
@@ -592,7 +594,7 @@ projectsRouter.get('/:projectId', async (req: Request, res: Response): Promise<v
     }
 
     const visibleProject = mapProjectRow(project);
-    if (!req.isAdmin && req.role !== 'engineer') visibleProject.trayPurposeTemplates = {};
+    if (!req.projectGrant || !canProject(req.projectGrant, 'projects.templates')) visibleProject.trayPurposeTemplates = {};
     res.json({ project: { ...visibleProject, canEdit: req.canEditProject === true } });
   } catch (error) {
     console.error('Fetch project error', error);

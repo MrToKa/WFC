@@ -1,6 +1,7 @@
+import { identify } from '../securityJournal.js';
 import type { Request, Response } from 'express';
 import { Router } from 'express';
-import { createUserId, hashPassword, signAccessToken, verifyPassword } from '../auth.js';
+import { createUserId, hashPassword, signAccessToken, verifyAccessToken, verifyPassword } from '../auth.js';
 import { pool } from '../db.js';
 import type { PublicUser, UserRow } from '../models/user.js';
 import { mapUserRow } from '../models/user.js';
@@ -62,6 +63,7 @@ authRouter.post('/register', async (req: Request, res: Response): Promise<void> 
     const user = mapUserRow(userRow);
     const { token, expiresInSeconds } = signAccessToken(user.id, user.email, user.isAdmin);
 
+    identify(req, user.id, verifyAccessToken(token)?.jti);
     res.status(201).json({ user, token, expiresInSeconds });
   } catch (error) {
     if (
@@ -131,6 +133,7 @@ authRouter.post(
         user.isAdmin
       );
 
+      identify(req, user.id, verifyAccessToken(token)?.jti);
       res.json({ user, token, expiresInSeconds });
     } catch (error) {
       console.error('Login error', error);

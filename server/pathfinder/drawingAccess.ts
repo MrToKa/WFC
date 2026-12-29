@@ -1,3 +1,4 @@
+import { canProject } from '../authorization/policy.js';
 import type { Pool, PoolClient } from 'pg';
 import { policyUuidSchema } from '../../shared/pathfinderPurposePolicy.js';
 import { resolveUserRole, type UserRole } from '../models/user.js';
@@ -22,8 +23,9 @@ export async function drawingAccessTransaction<T>(pool: Pool, projectId: string,
     const role = resolveUserRole(account), isAdmin = account.is_admin === true;
     // Assignment locking fences revocation for assigned readers and Engineer edits.
     const assigned = isAdmin ? false : (await client.query('SELECT user_id FROM user_project_access WHERE user_id=$1 AND project_id=$2 FOR SHARE', [who.userId, projectId])).rows.length === 1;
-    const canRead = isAdmin || role === 'engineer' || assigned;
-    const canEdit = isAdmin || role === 'engineer' && assigned;
+    const authority = { role, projectId, assigned };
+    const canRead = canProject(authority, 'drawings.read');
+    const canEdit = canProject(authority, 'drawings.update');
     if (!canRead || edit && !canEdit) throw new PathFinderError('DRAWING_ACCESS_REQUIRED', 403, edit ? 'Project editing permission is required.' : 'Project drawing access is required.');
     // Unauthorized principals never learn whether a project exists.
     if (!exists) throw new PathFinderError('PROJECT_NOT_FOUND', 404, 'The project is unavailable.');

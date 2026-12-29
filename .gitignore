@@ -13,3 +13,11 @@ backups/
 public/viewer-runtime/
 
 .preparer-work/
+
+# Operator secrets stay outside checkout and Docker contexts.
+**/*.key
+**/*.pfx
+**/*.p12
+**/*.pem
+**/.secrets/
+**/secrets/

@@ -1,3 +1,4 @@
+import { standardJournal } from './securityJournal.js';
 import { reportVariablesRouter } from './routes/reportVariables.js';
 import { pageAssistantRouter, catalogQuestionRouter } from './assistant/pageRoutes.js';
 import { materialChangeLogsRouter } from './routes/materialChangeLogsRoutes.js';
@@ -69,7 +70,13 @@ const pathFinderBodyLimit = (bytes:number):RequestHandler => (req,res,next) => {
 };
 
 export const createApp = (): Express => {
+  if (['WFC_CABLE_PILOT', 'WFC_PILOT_DATABASE_URL', 'WFC_PILOT_ENTRA_SECRET',
+    'WFC_PILOT_TLS_CERT', 'WFC_PILOT_TLS_KEY', 'WFC_PILOT_OWNER_URL',
+    'WFC_PILOT_OWNER_URL_FILE', 'WFC_PILOT_DATABASE_URL_FILE', 'WFC_PILOT_ENTRA_SECRET_FILE'].some(name=>process.env[name]!==undefined)) {
+    throw new Error('Pilot configuration requires the dedicated pilot:start entry point');
+  }
   const app = express();
+  app.use(standardJournal);
   app.use(createProducerResourceRouter({runtime:getPathFinderRuntime().producerResources}));
   app.use(createManagedProducerControlRouter(getPathFinderRuntime().managedControl));
   app.use((_req,res,next)=>{if(app.get('wfcShuttingDown')===true){res.status(503).json({code:'APPLICATION_STOPPING'});return;}next();});

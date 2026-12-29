@@ -61,7 +61,10 @@ it('follows an opted-in upload from document observations through verified model
       if (sql.includes('pg_try_advisory_lock')) return { rows: [{ ok: true }] };
       if (sql.startsWith('SELECT * FROM assistant_jobs')) return { rows: [job] };
       if (sql.includes('FROM account_openai_keys')) return { rowCount: 1 };
-      if (sql.includes('FROM users u')) return { rowCount: 1 };
+      if (sql.includes('FROM users u')) {
+        expect(args).toEqual([job.author, job.project_id]);
+        return { rows: [{ is_admin: true, role: 'admin', assigned: false }] };
+      }
       if (sql.includes('observations=observations')) {
         saved.push(...JSON.parse(String(args[1])));
         job.progress++;
@@ -155,4 +158,55 @@ it('requires the original active login for deferred grants and never recreates a
   });
   await requireCurrentLogin(client, who, 'persisted-grant');
   expect(query.mock.calls.every(([sql]) => sql.startsWith('SELECT'))).toBe(true);
+});
+
+it.each([
+  ['removed account', [], false],
+  ['automatic grant after demotion', [{ role: 'engineer', is_admin: false, assigned: true }], true],
+  ['unassigned engineer', [{ role: 'engineer', is_admin: false, assigned: false }], false],
+  ['downgraded author', [{ role: 'basic', is_admin: false, assigned: true }], false],
+  ['stale admin role', [{ role: 'admin', is_admin: false, assigned: true }], false],
+] as const)('stops queued analysis before key and document access for %s', async (_label, rows, automatic) => {
+  vi.clearAllMocks();
+  vi.stubEnv('WFC_ASSISTANT_URL', 'http://localhost:1');
+  let tick!: () => void;
+  const timer = vi.spyOn(globalThis, 'setInterval').mockImplementationOnce(((
+    callback: () => void,
+  ) => {
+    tick = callback;
+    return { unref() {} };
+  }) as typeof setInterval);
+  try {
+    const job = {
+      id: randomUUID(),
+      project_id: randomUUID(),
+      author: randomUUID(),
+      workflow_grant: automatic ? {} : null,
+    };
+    seams.query.mockImplementation(async (sql: string) => {
+      if (sql.includes('pg_try_advisory_lock')) return { rows: [{ ok: true }] };
+      if (sql.startsWith('SELECT * FROM assistant_jobs')) return { rows: [job] };
+      if (sql.includes('FROM users u')) return { rows };
+      return { rows: [] };
+    });
+    startAssistantJobs();
+    tick();
+    await vi.waitFor(() => expect(seams.release).toHaveBeenCalledOnce());
+    expect(seams.query).toHaveBeenCalledWith(expect.stringContaining('FROM users u'), [
+      job.author,
+      job.project_id,
+    ]);
+    expect(seams.query).toHaveBeenCalledWith(expect.stringContaining("status='failed'"), [
+      job.id,
+      'Project permission revoked',
+    ]);
+    expect(seams.query.mock.calls.some(([sql]) => sql.includes('FROM account_openai_keys'))).toBe(
+      false,
+    );
+    expect(seams.document).not.toHaveBeenCalled();
+    expect(seams.model).not.toHaveBeenCalled();
+  } finally {
+    timer.mockRestore();
+    vi.unstubAllEnvs();
+  }
 });

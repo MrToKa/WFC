@@ -1,3 +1,4 @@
+import { canProject } from '../authorization/policy.js';
 import { receiveTaskDocuments, saveTaskDocuments, discardTaskDocuments } from './taskDocuments.js';
 import { Router, type Request, type Response, type NextFunction } from 'express';
 import path from 'node:path';
@@ -25,6 +26,11 @@ assistantRouter.use((req, res, next) =>
   req.method === 'GET' || req.method === 'HEAD' ? next() : requireProjectEdit(req, res, next),
 );
 assistantRouter.use(requireAssistantKey);
+const canAutomate = (req: Request): boolean => {
+  const grant = req.projectGrant;
+  return !!grant && grant.userId === req.userId && grant.projectId === req.params.projectId &&
+    canProject(grant, 'assistant.automatic');
+};
 const conflict = (message: string): never => {
   throw new PathFinderError('ASSISTANT_CONFLICT', 409, message);
 };
@@ -109,7 +115,7 @@ assistantRouter.post(
     const automatic = data.automaticAssignment;
     if (automatic && (data.previousJobId || mode !== 'documents'))
       return conflict('Automatic assignment requires a new document analysis');
-    if (automatic && !req.isAdmin) throw new PathFinderError('ADMIN_REQUIRED', 403);
+    if (automatic && !canAutomate(req)) throw new PathFinderError('ADMIN_REQUIRED', 403);
     const who = automatic ? requestPrincipal(req) : null;
     const stored: AssistantFile[] = [];
     const save = async (c: import('pg').PoolClient) => {
@@ -338,7 +344,7 @@ assistantRouter.post(
       .parse(req.body);
     if (input.replaceConflicting && !input.autoApply)
       return conflict('Replacement requires automatic application');
-    if ((input.providerReview || input.replaceConflicting) && !req.isAdmin)
+    if ((input.providerReview || input.replaceConflicting) && !canAutomate(req))
       throw new PathFinderError('ADMIN_REQUIRED', 403);
     const pid = req.params.projectId,
       jobId = z.string().uuid().parse(req.params.job);

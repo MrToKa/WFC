@@ -23,7 +23,7 @@ beforeAll(async()=>{
   sha=createHash('sha256').update(bytes).digest('hex');
   await fs.writeFile(path.join(root,'snapshots',`${snapshotId}.json`),bytes,{flag:'wx'});
   vi.stubEnv('PF_ROOT',root);
-  vi.stubEnv('PF_ENGINE_DLL',process.env.PF_MODEL_RUNNER_DLL??path.resolve('pathfinder-engine/tools/PathFinder.ModelRunner/bin/Debug/net9.0/PathFinder.ModelRunner.dll'));
+  vi.stubEnv('PF_ENGINE_DLL',process.env.PF_MODEL_RUNNER_DLL??path.resolve('pathfinder-engine/tools/PathFinder.ModelRunner/bin/Debug/net10.0/PathFinder.ModelRunner.dll'));
 });
 afterAll(async()=>{
   vi.unstubAllEnvs();

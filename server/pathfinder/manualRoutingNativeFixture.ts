@@ -36,7 +36,7 @@ export async function createManualRoutingNativeFixture(options: { baseRoot?: str
   const source = path.resolve(options.baseRoot ?? process.env.WFC_MANUAL_NATIVE_CORPUS
     ?? 'D:/WFC-Test/validation/routing-control-20261115/manual-transport-run-04');
   const runner = path.resolve(options.runnerDll ?? process.env.PF_MODEL_RUNNER_DLL ?? process.env.PF_ENGINE_DLL
-    ?? path.join(repository, 'pathfinder-engine/tools/PathFinder.ModelRunner/bin/Debug/net9.0/PathFinder.ModelRunner.dll'));
+    ?? path.join(repository, 'pathfinder-engine/tools/PathFinder.ModelRunner/bin/Debug/net10.0/PathFinder.ModelRunner.dll'));
   const stat = await fs.lstat(runner);
   if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('A compiled regular ModelRunner DLL is required for live manual worker verification.');
   const tempParent = path.resolve(os.tmpdir()), root = await fs.mkdtemp(path.join(tempParent, 'wfc-manual-native-'));

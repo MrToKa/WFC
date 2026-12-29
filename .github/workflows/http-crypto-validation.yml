@@ -60,7 +60,7 @@ jobs:
   routing-engine:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    container: mcr.microsoft.com/dotnet/sdk:9.0-bookworm-slim
+    container: mcr.microsoft.com/dotnet/sdk:10.0-noble@sha256:20ea3ff66cb468380b277c332b64cf816a385e44179a11f43fbd9385de4b0f60
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: '1'
       DOTNET_NOLOGO: '1'
@@ -83,7 +83,7 @@ jobs:
       - name: Verify retained mixed barriers through the actual routing process
         run: |
           dotnet build pathfinder-engine/tools/PathFinder.ModelRunner/PathFinder.ModelRunner.csproj --configuration Release
-          dotnet run --project pathfinder-engine/tests/PathFinder.MixedBarrierRuntime.Tests --configuration Release -- --runner "$GITHUB_WORKSPACE/pathfinder-engine/tools/PathFinder.ModelRunner/bin/Release/net9.0/PathFinder.ModelRunner.dll" --work-root "$RUNNER_TEMP/barrier-edge-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --edge-partition-only
+          dotnet run --project pathfinder-engine/tests/PathFinder.MixedBarrierRuntime.Tests --configuration Release -- --runner "$GITHUB_WORKSPACE/pathfinder-engine/tools/PathFinder.ModelRunner/bin/Release/net10.0/PathFinder.ModelRunner.dll" --work-root "$RUNNER_TEMP/barrier-edge-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --edge-partition-only
   http-crypto:
     runs-on: ubuntu-24.04
     timeout-minutes: 15

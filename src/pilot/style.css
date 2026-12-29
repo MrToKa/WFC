@@ -1,0 +1,235 @@
+:root {
+  font:
+    16px/1.5 'Segoe UI',
+    system-ui,
+    sans-serif;
+  color: #152d42;
+  background: #f2f5f8;
+}
+* {
+  box-sizing: border-box;
+}
+body,
+h1,
+p {
+  margin: 0;
+}
+header,
+header div,
+.title,
+footer,
+footer div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+header {
+  background: #123149;
+  color: white;
+  padding: 16px 5%;
+  min-height: 74px;
+}
+header strong {
+  font-size: 21px;
+  letter-spacing: 1px;
+}
+header div:first-child span {
+  border-left: 1px solid #557080;
+  padding-left: 16px;
+  color: #d5e5ee;
+}
+.badge,
+.eyebrow {
+  color: #116b61;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 1.4px;
+  text-transform: uppercase;
+}
+.badge {
+  padding: 5px 10px;
+  background: #d9f6ec;
+  border-radius: 4px;
+}
+h1 {
+  font-size: 32px;
+  line-height: 1.25;
+  letter-spacing: -0.7px;
+  margin: 6px 0;
+}
+.login {
+  display: grid;
+  place-items: center;
+  min-height: calc(92vh - 74px);
+  padding: 24px;
+}
+form,
+.grid {
+  background: white;
+  border: 1px solid #d5dfe6;
+  box-shadow: 0 6px 24px #132f4909;
+  border-radius: 12px;
+}
+form {
+  padding: clamp(22px, 5vw, 40px);
+  width: min(430px, 100%);
+}
+form p {
+  color: #4a6175;
+}
+form label,
+form button,
+form [role='alert'] {
+  margin-top: 22px;
+}
+form [role='alert'] {
+  color: #a62315;
+}
+label {
+  display: block;
+  font-weight: 600;
+  font-size: 14px;
+}
+input,
+button {
+  font: inherit;
+  border: 1px solid #b5c6d1;
+  border-radius: 6px;
+  color: inherit;
+  background: white;
+}
+input {
+  display: block;
+  margin-top: 6px;
+  padding: 10px 12px;
+  width: 100%;
+  font-weight: 400;
+  font-size: 16px;
+}
+button {
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
+  padding: 8px 14px;
+}
+button:hover:not(:disabled) {
+  background: #edf5f9;
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+:focus-visible {
+  outline: 3px solid #1b9fbb;
+  outline-offset: 2px;
+}
+header button {
+  background: transparent;
+  color: white;
+}
+header button:hover:not(:disabled) {
+  background: #284e67;
+}
+form button {
+  background: #09695e;
+  color: white;
+  border: 0;
+  padding: 12px;
+  width: 100%;
+  font-size: 16px;
+}
+form button:hover:not(:disabled) {
+  background: #07564d;
+}
+.sheet {
+  max-width: 1400px;
+  width: 90%;
+  margin: 40px auto;
+}
+.title {
+  margin-bottom: 20px;
+  align-items: end;
+}
+.title label {
+  width: min(340px, 100%);
+}
+.scroll {
+  overflow: auto;
+  max-height: calc(100vh - 355px);
+  min-height: 130px;
+  border-radius: 12px 12px 0 0;
+}
+table {
+  border-collapse: separate;
+  border-spacing: 0;
+  width: 100%;
+  font-size: 15px;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+th {
+  position: sticky;
+  top: 0;
+  background: #e6edf2;
+}
+th button {
+  background: none;
+  border: none;
+  text-align: left;
+  border-radius: 0;
+  width: 100%;
+  white-space: nowrap;
+  outline-offset: -3px;
+}
+th button,
+td {
+  padding: 12px 20px;
+}
+th span {
+  color: #327477;
+  margin-left: 5px;
+}
+td {
+  border-bottom: 1px solid #e6edf2;
+  min-width: 110px;
+  overflow-wrap: anywhere;
+}
+tr:hover td {
+  background: #f0f8f6;
+}
+.empty {
+  text-align: center;
+  padding: 20px;
+}
+footer {
+  padding: 16px 20px;
+  font-size: 14px;
+  border-top: 1px solid #d5dfe6;
+}
+@media (max-width: 640px) {
+  header div:first-child span {
+    display: none;
+  }
+  .title,
+  footer {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .title label {
+    width: 100%;
+  }
+  .sheet {
+    margin: 20px auto;
+  }
+  .scroll {
+    max-height: 60vh;
+  }
+  footer,
+  footer div {
+    gap: 6px;
+  }
+  footer button {
+    padding: 8px;
+  }
+}

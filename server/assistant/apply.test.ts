@@ -69,6 +69,13 @@ beforeAll(async () => {
   app.use(express.json(), (req, _res, next) => {
     req.isAdmin = admin;
     req.userId = randomUUID();
+    req.projectGrant = {
+      userId: req.userId,
+      projectId: project,
+      role: admin ? 'admin' : 'engineer',
+      assigned: true,
+      permission: 'assistant.use',
+    };
     req.loginId = randomUUID();
     req.loginExpiresAt = Date.now() + 60000;
     next();

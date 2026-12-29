@@ -4,8 +4,7 @@ Build or update the existing wfc-app services without touching its database/stor
 .DESCRIPTION
 Use -BuildOnly to build all three images without replacing services. To reuse
 verified images, supply exact -VerifiedApiImage and -VerifiedWebImage IDs.
-Supply -VerifiedConverterImage too to avoid all builds; otherwise the converter
-is explicitly built from current source. Deployment pins all prior images and
+Verified deployments also require -VerifiedConverterImage. Deployment pins all prior images and
 restores exact environments plus converter running/stopped/absent state on failure.
 .NOTES
 Requires Docker Compose environment !override support (2.24.4 or later); the
@@ -14,6 +13,15 @@ rollback configuration is checked before changes. This is not a database backup.
 [CmdletBinding()]
 param([switch]$BuildOnly, [string]$VerifiedApiImage, [string]$VerifiedWebImage, [string]$VerifiedConverterImage)
 $ErrorActionPreference = 'Stop'
+$verified = $VerifiedApiImage -or $VerifiedWebImage -or $VerifiedConverterImage
+if ($verified) {
+  if ($BuildOnly -or !$VerifiedApiImage -or !$VerifiedWebImage -or !$VerifiedConverterImage) {
+    throw 'Verified deployment requires all three image IDs.'
+  }
+  foreach ($id in @($VerifiedApiImage,$VerifiedWebImage,$VerifiedConverterImage)) {
+    if ($id -cnotmatch '\Asha256:[a-f0-9]{64}\z') { throw 'Use an exact verified image ID.' }
+  }
+}
 $repository = Split-Path -Parent $PSScriptRoot
 $existing = @(docker inspect wfc-app-backend-1 | ConvertFrom-Json)[0]
 if ($LASTEXITCODE -ne 0 -or $existing.Config.Labels.'com.docker.compose.project' -ne 'wfc-app' -or
@@ -47,7 +55,7 @@ $rollbackWebTag = "wfc-rollback-web:$rollbackSuffix"
 $rollbackConverterTag = "wfc-rollback-converter:$rollbackSuffix"
 $rollbackFile = $null
 $temporaryNames = New-Object 'System.Collections.Generic.List[string]'
-$names = @('DATABASE_URL','JWT_SECRET','CLIENT_ORIGIN','BCRYPT_ROUNDS','MINIO_ENDPOINT','MINIO_PORT',
+$names = @('WFC_HTTP_PORT','WFC_HTTP_BIND_ADDRESS','DATABASE_URL','JWT_SECRET','CLIENT_ORIGIN','BCRYPT_ROUNDS','MINIO_ENDPOINT','MINIO_PORT',
   'MINIO_ACCESS_KEY','MINIO_SECRET_KEY','MINIO_USE_SSL','MINIO_BUCKET_PROJECTS','MINIO_BUCKET_TEMPLATES',
   'MINIO_URL_EXPIRY_SECONDS','API_USE_HTTPS','WFC_MODEL_BUCKET','WFC_CAD_DESIGN_ENABLED','WFC_CAD_CONVERTER_TOKEN','POC_CONVERTER_TOKEN','WFC_CAD_CONVERTER_URL','WFC_VIEWER_ALLOWED_ORIGINS',
   'WFC_VIEWER_ALLOW_HTTP_LOOPBACK','WFC_VIEWER_ALLOW_INSECURE_LAN_HTTP','WFC_VIEWER_TRUST_PROXY','PF_PREPARATION_CAPACITY_PROFILE',
@@ -83,6 +91,16 @@ try {
     $previous[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
     if ($backendEnvironment.ContainsKey($name)) { [Environment]::SetEnvironmentVariable($name, $backendEnvironment[$name], 'Process') }
   }
+  # Use the running frontend as the source for deployment AND rollback.
+  if (!$BuildOnly) {
+    $bindings = @($web.HostConfig.PortBindings.'80/tcp')
+    if ($bindings.Count -ne 1 -or $bindings[0].HostPort -notmatch '\A[1-9][0-9]{0,4}\z' -or
+        [int]$bindings[0].HostPort -gt 65535 -or !$bindings[0].HostIp) { throw 'Expected one fixed HTTP binding.' }
+    $ip = [Net.IPAddress]::Parse($bindings[0].HostIp)
+    if ($ip.AddressFamily -ne [Net.Sockets.AddressFamily]::InterNetwork) { throw 'Expected a fixed IPv4 binding.' }
+    $env:WFC_HTTP_BIND_ADDRESS = $ip.ToString()
+    $env:WFC_HTTP_PORT = $bindings[0].HostPort
+  }
   # Deployment enables ordinary CAD. Rollback uses the original complete env.
   $env:WFC_CAD_DESIGN_ENABLED = 'true'
   if ([string]::IsNullOrWhiteSpace($env:WFC_CAD_CONVERTER_TOKEN)) {
@@ -104,6 +122,29 @@ try {
     docker compose --project-name wfc-app --file docker-compose.app.yml config --quiet
     if ($LASTEXITCODE -ne 0) { throw 'Application configuration is invalid; running services were not changed.' }
     if (!$BuildOnly) {
+      # Keep the rendered configuration private, including on failures.
+      $rendered = docker compose --project-name wfc-app --file docker-compose.app.yml config --format json
+      if ($LASTEXITCODE -ne 0) { throw 'Cannot render the application configuration.' }
+      try { $plan = ($rendered -join [Environment]::NewLine) | ConvertFrom-Json }
+      catch { throw 'Invalid rendered application configuration.' }
+      finally { $rendered = $null }
+      $ports = @($plan.services.frontend.ports)
+      if ($plan.name -ne 'wfc-app' -or $ports.Count -ne 1 -or $ports[0].target -ne 80 -or
+          $ports[0].protocol -ne 'tcp' -or $ports[0].published -ne $env:WFC_HTTP_PORT -or
+          $ports[0].host_ip -ne $env:WFC_HTTP_BIND_ADDRESS -or
+          $plan.networks.application.name -notin @($web.NetworkSettings.Networks.PSObject.Properties.Name) -or
+          $plan.networks.application.name -notin @($existing.NetworkSettings.Networks.PSObject.Properties.Name)) {
+        throw 'HTTP binding or network changed before deployment.'
+      }
+      foreach ($target in @('/var/lib/wfc/model-imports','/var/lib/wfc/pathfinder')) {
+        $old = @($existing.Mounts | Where-Object { $_.Destination -eq $target })
+        $next = @($plan.services.backend.volumes | Where-Object { $_.target -eq $target })
+        if ($old.Count -ne 1 -or $next.Count -ne 1 -or $next[0].type -ne 'volume' -or
+            $old[0].Type -ne 'volume' -or !$old[0].Name -or $old[0].Name -cne $plan.volumes.($next[0].source).name) {
+          throw 'Application volume changed before deployment.'
+        }
+      }
+      $plan = $null
       $rollbackFile = Join-Path ([System.IO.Path]::GetTempPath()) ("wfc-update-rollback-$rollbackSuffix.yaml")
       $rollbackYaml = "services:`n" + (New-RollbackService backend $rollbackApiTag $existing) + (New-RollbackService frontend $rollbackWebTag $web)
       if ($converter) { $rollbackYaml += New-RollbackService cad-converter $rollbackConverterTag $converter }
@@ -123,23 +164,13 @@ try {
       Write-Output "Previous images retained for operator acceptance: $rollbackApiTag $rollbackWebTag"
       if ($converter) { Write-Output "Previous converter image retained: $rollbackConverterTag" }
     }
-    if ($VerifiedApiImage -or $VerifiedWebImage -or $VerifiedConverterImage) {
-      if (!$VerifiedApiImage -or !$VerifiedWebImage -or $BuildOnly) { throw 'Provide both verified images for deployment.' }
-      $verifiedImages = @($VerifiedApiImage, $VerifiedWebImage)
-      if ($VerifiedConverterImage) { $verifiedImages += $VerifiedConverterImage }
-      foreach ($imageName in $verifiedImages) {
-        if ($imageName -notmatch '^sha256:[a-f0-9]{64}$') { throw 'Use an exact verified image ID.' }
-        docker image inspect --format '{{.Id}}' $imageName
-        if ($LASTEXITCODE -ne 0) { throw 'Verified image is not available locally.' }
+    if ($verified) {
+      foreach ($imageName in @($VerifiedApiImage,$VerifiedWebImage,$VerifiedConverterImage)) {
+        $resolvedId = docker image inspect --format '{{.Id}}' $imageName
+        if ($LASTEXITCODE -ne 0 -or $resolvedId -cne $imageName) { throw 'Verified image is not available locally.' }
       }
-      if ($VerifiedConverterImage) {
-        docker tag $VerifiedConverterImage wfc/cad-converter:local
-        if ($LASTEXITCODE -ne 0) { throw 'Could not assign the verified converter image.' }
-      } else {
-        Write-Output 'API and web images are verified; the CAD converter is being built from current source.'
-        docker compose --project-name wfc-app --file docker-compose.app.yml build cad-converter
-        if ($LASTEXITCODE -ne 0) { throw 'CAD converter build failed.' }
-      }
+      docker tag $VerifiedConverterImage wfc/cad-converter:local
+      if ($LASTEXITCODE -ne 0) { throw 'Could not assign the verified converter image.' }
       docker tag $VerifiedApiImage wfc/backend:local
       if ($LASTEXITCODE -ne 0) { throw 'Could not assign the verified API image.' }
       docker tag $VerifiedWebImage wfc/frontend:local
@@ -163,6 +194,13 @@ try {
       if ($LASTEXITCODE -ne 0) { throw 'Application recreation or readiness failed.' }
       docker compose --project-name wfc-app --file docker-compose.app.yml up --detach --no-deps --no-build --pull never --wait --wait-timeout 180 frontend
       if ($LASTEXITCODE -ne 0) { throw 'Frontend recreation or readiness failed.' }
+      if ($verified) {
+        $ids = @{ backend=$VerifiedApiImage; frontend=$VerifiedWebImage; 'cad-converter'=$VerifiedConverterImage }
+        foreach ($service in $ids.Keys) {
+          $actual = docker inspect --format '{{.Image}}' "wfc-app-$service-1"
+          if ($LASTEXITCODE -ne 0 -or $actual -cne $ids[$service]) { throw "Running image mismatch for $service." }
+        }
+      }
     }
   } finally { Pop-Location }
 } catch {

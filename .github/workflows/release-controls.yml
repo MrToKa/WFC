@@ -1,0 +1,42 @@
+name: Release controls
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check-release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - name: Validate lockfiles before installation
+        run: node scripts/security/r07-release.mjs --locks
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Check release and recovery safeguards
+        run: |
+          node --import tsx --test scripts/security/r09-monitor.node-test.mjs scripts/security/r10-readiness.node-test.mjs
+          node --test scripts/operations/test/operations.node-test.mjs scripts/security/r08-boundary.node-test.mjs scripts/security/r07-release.node-test.mjs scripts/update-local-app.test.mjs scripts/barrier-verifier-packaging.test.mjs
+          pwsh -NoProfile -NonInteractive -File scripts/security/r07-restore.ps1
+      - run: npm run typecheck
+      - run: npm run pilot:build
+      - name: Check authorization and pilot boundaries
+        env:
+          DATABASE_URL: postgres://127.0.0.1:1/isolated_fixture
+          JWT_SECRET: isolated-test-only
+          MINIO_ACCESS_KEY: isolated-test-only
+          MINIO_SECRET_KEY: isolated-test-only
+        run: node_modules/.bin/vitest run --maxWorkers=2 server/authorization server/pilot
+      - name: Replay pilot isolation with disposable PostgreSQL and local identity providers
+        run: R02_PG_BIN="$(pg_config --bindir)" node --import tsx scripts/security/r10-readiness.mjs --local
+      - name: Record checked revision and pilot assets
+        run: node scripts/security/r07-release.mjs --receipt "$GITHUB_SHA"
+      - name: Build PathFinder and BarrierVerifier with the pinned SDK
+        run: docker build --target tray-engine-build --file Dockerfile .

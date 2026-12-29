@@ -4,7 +4,7 @@
   "sourceCommit": "45c24bf5f433f13e102600b36f20327c77961d0a",
   "pf0BaselineCommit": "23741d1f485248ddb519f9e04e0b7856cc0e3def",
   "coreAssembly": "PathFinder.Core",
-  "targetFramework": "net9.0",
+  "targetFramework": "net10.0",
   "coreFiles": [
     {
       "sourcePath": "AddinRibbon/Routing/CableDesignLength.cs",

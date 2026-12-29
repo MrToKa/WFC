@@ -1,7 +1,7 @@
 param([Parameter(Mandatory=$true)][string]$Worktree)
 $ErrorActionPreference = 'Stop'
 $taskRoot = [System.IO.Path]::GetFullPath($Worktree)
-$cliPath = Join-Path $taskRoot 'pathfinder-engine/tools/PathFinder.ModelCheck/bin/Release/net9.0/PathFinder.ModelCheck.dll'
+$cliPath = Join-Path $taskRoot 'pathfinder-engine/tools/PathFinder.ModelCheck/bin/Release/net10.0/PathFinder.ModelCheck.dll'
 $scratch = Join-Path $taskRoot ('pathfinder-engine/.scratch/modelcheck-smoke-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $scratch -Force | Out-Null
 $snapshotPath = Join-Path $scratch 'synthetic.snapshot.json'

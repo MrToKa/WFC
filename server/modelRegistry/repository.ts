@@ -1,3 +1,5 @@
+import { canProject, projectScope } from '../authorization/policy.js';
+import { resolveUserRole, type UserRole } from '../models/user.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { Pool, PoolClient } from 'pg';
@@ -148,13 +150,19 @@ function heldLock(client: PoolClient, keys: number[]): { release(): Promise<void
     client.release();
   } };
 }
-async function requireCurrentEditor(client: PoolClient, job: Pick<ImportRecord, 'projectId' | 'requestedBy'>): Promise<void> {
-  const user = (await client.query<{ is_admin: boolean; role: string }>(
+async function requireCurrentEditor(
+  client: PoolClient,
+  job: Pick<ImportRecord, 'projectId' | 'requestedBy'>,
+  permission: 'models.import' | 'models.select',
+): Promise<void> {
+  const user = (await client.query<{ is_admin: boolean; role: UserRole }>(
     'SELECT is_admin,role FROM users WHERE id=$1 FOR SHARE', [job.requestedBy])).rows[0];
-  if (user?.is_admin) return;
-  if (user?.role === 'engineer') {
-    const access = await client.query('SELECT 1 FROM user_project_access WHERE user_id=$1 AND project_id=$2 FOR SHARE', [job.requestedBy,job.projectId]);
-    if (access.rows.length) return;
+  if (user) {
+    const role = resolveUserRole(user);
+    const assigned = projectScope(role, permission) === 'assigned' && (await client.query(
+      'SELECT 1 FROM user_project_access WHERE user_id=$1 AND project_id=$2 FOR SHARE', [job.requestedBy,job.projectId],
+    )).rows.length > 0;
+    if (canProject({ role, projectId: job.projectId, assigned }, permission)) return;
   }
   throw new ModelRegistryError('IMPORT_ACCESS_REVOKED', 403);
 }
@@ -310,7 +318,7 @@ export function createModelRegistryRepository(pool: Pool) {
         await lockProject(client, job.projectId);
         const current = await ownedJob(client, job);
         if (current.state !== 'publishing' || current.modelVersionId !== version.id) throw new ModelRegistryError('IMPORT_STATE_CONFLICT', 409);
-        await requireCurrentEditor(client, current);
+        await requireCurrentEditor(client, current, 'models.import');
         verifiedReport(current, report);
         const row = (await client.query<Row>('SELECT * FROM model_versions WHERE id=$1 AND project_id=$2 FOR UPDATE', [version.id,current.projectId])).rows[0];
         const ownership = (await client.query<Row>('SELECT * FROM model_storage_ownership WHERE import_id=$1 FOR UPDATE', [current.id])).rows[0];
@@ -342,7 +350,7 @@ export function createModelRegistryRepository(pool: Pool) {
         await lockProject(client, job.projectId);
         const current = await ownedJob(client, job);
         if (current.state !== 'publishing' || !current.duplicate || current.modelVersionId !== version.id) throw new ModelRegistryError('IMPORT_STATE_CONFLICT', 409);
-        await requireCurrentEditor(client, current);
+        await requireCurrentEditor(client, current, 'models.import');
         verifiedReport(current, report);
         const row = (await client.query<Row>("SELECT * FROM model_versions WHERE project_id=$1 AND id=$2 AND state='ready' FOR UPDATE", [current.projectId, version.id])).rows[0];
         if (!row || row.content_fingerprint !== report.contentFingerprint || !sameProvenance(row.source as ModelSource, report.manifest.source)) {
@@ -440,7 +448,7 @@ export function createModelRegistryRepository(pool: Pool) {
       const actor = uuid(requestedBy);
       return transaction(pool, async client => {
         await lockProject(client, projectId);
-        await requireCurrentEditor(client, { projectId, requestedBy: actor });
+        await requireCurrentEditor(client, { projectId, requestedBy: actor }, 'models.select');
         const selection = (await client.query<Row>('SELECT * FROM project_model_selections WHERE project_id=$1 FOR UPDATE', [projectId])).rows[0];
         if (!selection || number(selection.selection_revision) !== expectedRevision) throw new ModelRegistryError('SELECTION_CONFLICT', 409);
         const modelId = id === null ? null : uuid(id);

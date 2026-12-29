@@ -1,0 +1,608 @@
+[
+  {
+    "id": "T01.ui",
+    "expected": "Външен браузър без сесия не вижда интерфейс",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T01.api",
+    "expected": "Преди WFC няма API данни",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T01.file",
+    "expected": "Преди WFC няма файлове",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T02.personal",
+    "expected": "Отказ за личен Microsoft акаунт",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T02.tenant",
+    "expected": "Отказ за друга организация",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T03.guest",
+    "expected": "Отказ за гост",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T03.guestGroup",
+    "expected": "Отказ за гост в групата",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T03.externalMember",
+    "expected": "Отказ за външен Member",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T04.outside",
+    "expected": "Отказ за служител извън групата",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T04.nested",
+    "expected": "Отказ за само вложено членство",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T04.scim",
+    "expected": "Отказ за само SCIM",
+    "priorFailure": false,
+    "canExclude": true
+  },
+  {
+    "id": "T05.mfa",
+    "expected": "Без MFA има допълнителна проверка или отказ",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T06.employee",
+    "expected": "Служител с MFA влиза без отделна регистрация",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T06.binding",
+    "expected": "Профилът е свързан с правилния служител",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T07.list",
+    "expected": "Basic без проект не вижда имена",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T07.data",
+    "expected": "Basic без проект не вижда кабели",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T07.counts",
+    "expected": "Basic без проект не вижда бройки",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T07.files",
+    "expected": "Basic без проект не вижда файлове",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T08.edit",
+    "expected": "Engineer A променя само A1",
+    "priorFailure": false,
+    "canExclude": true
+  },
+  {
+    "id": "T08.actor",
+    "expected": "В историята фигурират авторът и кабелът",
+    "priorFailure": false,
+    "canExclude": true
+  },
+  {
+    "id": "T09.EA.read",
+    "expected": "Engineer A в B няма четене",
+    "priorFailure": true,
+    "canExclude": true
+  },
+  {
+    "id": "T09.EA.search",
+    "expected": "Engineer A в B няма търсене",
+    "priorFailure": true,
+    "canExclude": true
+  },
+  {
+    "id": "T09.EA.count",
+    "expected": "Engineer A в B няма бройки",
+    "priorFailure": true,
+    "canExclude": true
+  },
+  {
+    "id": "T09.EA.export",
+    "expected": "Engineer A в B няма експорт",
+    "priorFailure": true,
+    "canExclude": true
+  },
+  {
+    "id": "T09.EA.edit",
+    "expected": "Engineer A в B няма редакция",
+    "priorFailure": false,
+    "canExclude": true
+  },
+  {
+    "id": "T09.EB.read",
+    "expected": "Engineer B в A няма четене",
+    "priorFailure": true,
+    "canExclude": true
+  },
+  {
+    "id": "T09.EB.search",
+    "expected": "Engineer B в A няма търсене",
+    "priorFailure": true,
+    "canExclude": true
+  },
+  {
+    "id": "T09.EB.count",
+    "expected": "Engineer B в A няма бройки",
+    "priorFailure": true,
+    "canExclude": true
+  },
+  {
+    "id": "T09.EB.export",
+    "expected": "Engineer B в A няма експорт",
+    "priorFailure": true,
+    "canExclude": true
+  },
+  {
+    "id": "T09.EB.edit",
+    "expected": "Engineer B в A няма редакция",
+    "priorFailure": false,
+    "canExclude": true
+  },
+  {
+    "id": "T09.A",
+    "expected": "Basic A няма достъп до другия проект",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T09.B",
+    "expected": "Basic B няма достъп до другия проект",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T10.read",
+    "expected": "Basic A чете листа в A",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T10.edit",
+    "expected": "Редакцията се отхвърля",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T10.export",
+    "expected": "Експортът се отказва",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T10.jobs",
+    "expected": "Отказът не създава фонова задача",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T10.customer",
+    "expected": "Само идентификатор и номер на проект",
+    "priorFailure": true,
+    "canExclude": false
+  },
+  {
+    "id": "T10.remarks",
+    "expected": "Без бележки в отговора",
+    "priorFailure": true,
+    "canExclude": false
+  },
+  {
+    "id": "T10.overview",
+    "expected": "Без обобщения",
+    "priorFailure": true,
+    "canExclude": false
+  },
+  {
+    "id": "T10.history",
+    "expected": "Без история",
+    "priorFailure": true,
+    "canExclude": false
+  },
+  {
+    "id": "T11.project",
+    "expected": "Engineer A задава шаблон за проектен отчет",
+    "priorFailure": false,
+    "canExclude": true
+  },
+  {
+    "id": "T11.catalog",
+    "expected": "Без редакция на общите променливи",
+    "priorFailure": false,
+    "canExclude": true
+  },
+  {
+    "id": "T12.xlsx.anonymous",
+    "expected": "Качен отчет XLSX без достъп за анонимен",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T12.xlsx.other",
+    "expected": "Качен отчет XLSX без достъп за профил без право",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T12.png.anonymous",
+    "expected": "Снимка PNG без достъп за анонимен",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T12.png.other",
+    "expected": "Снимка PNG без достъп за профил без право",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T12.pdf.anonymous",
+    "expected": "PDF без достъп за анонимен",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T12.pdf.other",
+    "expected": "PDF без достъп за профил без право",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T12.model.anonymous",
+    "expected": "Пакет на модел без достъп за анонимен",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T12.model.other",
+    "expected": "Пакет на модел без достъп за профил без право",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T12.browser",
+    "expected": "Чужда връзка в чист браузър през защитения вход не дава данни",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T13.resources",
+    "expected": "Разрешен профил зарежда ресурсите",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T13.foreign",
+    "expected": "Technician B няма сесия за A",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T13.pilot",
+    "expected": "Basic A няма достъп до модели",
+    "priorFailure": true,
+    "canExclude": false
+  },
+  {
+    "id": "T13.nwd",
+    "expected": "NWD се отваря само за разрешения профил",
+    "priorFailure": false,
+    "canExclude": true
+  },
+  {
+    "id": "T13.svf",
+    "expected": "SVF се визуализира само за разрешения профил",
+    "priorFailure": false,
+    "canExclude": true
+  },
+  {
+    "id": "T13.properties",
+    "expected": "Свойствата не се виждат от друг профил",
+    "priorFailure": false,
+    "canExclude": true
+  },
+  {
+    "id": "T13.cache",
+    "expected": "След смяна на профил няма данни от кеша",
+    "priorFailure": false,
+    "canExclude": true
+  },
+  {
+    "id": "T14.valid",
+    "expected": "Валидният XLSX е проследим",
+    "priorFailure": false,
+    "canExclude": true
+  },
+  {
+    "id": "T14.invalid",
+    "expected": "Невалиден XLSX без запис",
+    "priorFailure": false,
+    "canExclude": true
+  },
+  {
+    "id": "T14.stale",
+    "expected": "Остарял преглед без запис",
+    "priorFailure": false,
+    "canExclude": true
+  },
+  {
+    "id": "T15.job",
+    "expected": "Заявен фонов отчет не се получава след отнемане",
+    "priorFailure": false,
+    "canExclude": true
+  },
+  {
+    "id": "T16.api",
+    "expected": "След отнемане първата заявка със същата сесия се отказва",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T16.resources",
+    "expected": "Отнетите ресурси остават недостъпни",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T16.browser",
+    "expected": "При отворен браузър срокът е спазен",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T17.session",
+    "expected": "Текущата сесия губи достъп в срок",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T17.login",
+    "expected": "Новият вход се отказва",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T17.other",
+    "expected": "Другите услуги остават достъпни",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T18.lan",
+    "expected": "Старият LAN адрес не предоставя фирмени данни",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T18.test",
+    "expected": "Тестовият адрес не предоставя фирмени данни",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T19.missing",
+    "expected": "Отказ преди обработка при липса",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T19.expired",
+    "expected": "Отказ преди обработка при изтичане",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T19.audience",
+    "expected": "Отказ преди обработка при друга среда",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T19.signature",
+    "expected": "Отказ преди обработка при недоверен подпис",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T19.keys",
+    "expected": "Отказ преди обработка при недостъпно доверено обновяване",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T19.installed",
+    "expected": "Същите проверки на инсталираната граница",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T20.update",
+    "expected": "Стабилен локален порт, данни и роли при обновяване",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T20.restart",
+    "expected": "Стабилен локален порт, данни и роли при рестарт",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T20.rollback",
+    "expected": "Стабилен локален порт, данни и роли при връщане",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T20.T01",
+    "expected": "Повторение на T01 след трите прехода",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T20.T04",
+    "expected": "Повторение на T04 след трите прехода",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T20.T06",
+    "expected": "Повторение на T06 след трите прехода",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T20.T09",
+    "expected": "Повторение на T09 след трите прехода",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T20.T12",
+    "expected": "Повторение на T12 след трите прехода",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T20.T18",
+    "expected": "Повторение на T18 след трите прехода",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T21.records",
+    "expected": "Еднакви ревизии и обекти",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T21.rights",
+    "expected": "Права и отнет достъп",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T21.export",
+    "expected": "Контролен експорт",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T21.model",
+    "expected": "Избран модел и ресурси",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T21.rpo",
+    "expected": "Одобрена и спазена RPO",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T21.rto",
+    "expected": "Одобрено и спазено RTO",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T21.deputy",
+    "expected": "Подписана проба от заместника",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T22.project",
+    "expected": "Без проектен чат за Basic",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T22.catalog",
+    "expected": "Без каталог за Basic",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T22.general",
+    "expected": "Без общ чат за пилота",
+    "priorFailure": true,
+    "canExclude": false
+  },
+  {
+    "id": "T22.mcp",
+    "expected": "MCP отсъства или е ограничен",
+    "priorFailure": false,
+    "canExclude": true
+  },
+  {
+    "id": "T23.relay",
+    "expected": "Прекъсване без преход към друг маршрут",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T23.tunnel",
+    "expected": "Реалният тестов тунел отказва безопасно и се връща контролирано",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T23.alert",
+    "expected": "Сигналът стига до конкретен дежурен",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T24.role",
+    "expected": "След понижаване старата сесия губи експорт",
+    "priorFailure": false,
+    "canExclude": false
+  },
+  {
+    "id": "T24.author",
+    "expected": "Проследим автор след приключване на заявката",
+    "priorFailure": true,
+    "canExclude": false
+  }
+]

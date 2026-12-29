@@ -74,7 +74,7 @@ beforeAll(async () => {
     'PF_ENGINE_DLL',
     process.env.PF_MODEL_RUNNER_DLL ??
       path.resolve(
-        'pathfinder-engine/tools/PathFinder.ModelRunner/bin/Debug/net9.0/PathFinder.ModelRunner.dll',
+        'pathfinder-engine/tools/PathFinder.ModelRunner/bin/Debug/net10.0/PathFinder.ModelRunner.dll',
       ),
   );
 });

@@ -1,3 +1,4 @@
+import { canGlobal } from '../authorization/policy.js';
 import { inspectAssignments, assignmentHash } from '../services/reportTemplateImpact.js';
 import { wordParagraphs } from '../services/wordParagraphs.js';
 import { Router, type Request, type Response } from 'express';
@@ -54,7 +55,7 @@ export function reportVariablesRouter(pool: Pool) {
     '/template-check',
     loadCurrentUserRole,
     endpoint(async (req) => {
-      if (!req.isAdmin && req.role !== 'engineer')
+      if (!canGlobal(req.role, 'catalog.read'))
         throw new Problem(403, 'Catalog access required.');
       const { templateId, uploadedAt, catalogVersion } = z
         .object({

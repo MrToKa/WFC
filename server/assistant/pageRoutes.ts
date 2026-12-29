@@ -1,3 +1,4 @@
+import { canGlobal } from '../authorization/policy.js';
 import { catalogMessage, listCatalogChats, openCatalogChat, readCatalogChat, saveCatalogReply } from './materialChat.js';
 import { Router } from 'express';
 import { z } from 'zod';
@@ -51,7 +52,10 @@ catalogQuestionRouter.post('/:catalog/assistant/question', requireAssistantKey, 
   }
 });
 
-pageAssistantRouter.post('/page', authenticate, loadCurrentUserRole, requireAssistantKey, async (req, res) => {
+pageAssistantRouter.post('/page', authenticate, loadCurrentUserRole, (req, res, next) => {
+  if (canGlobal(req.role, 'assistant.page')) next();
+  else res.sendStatus(403);
+}, requireAssistantKey, async (req, res) => {
   const parsed = z.object({
     prompt: pagePrompt,
     page: z.string().regex(/^[/a-zA-Z0-9-]+$/).max(100),

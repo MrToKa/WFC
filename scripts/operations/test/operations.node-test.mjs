@@ -19,7 +19,57 @@ function rawArchive(records,{footer=true,trailing=Buffer.alloc(0)}={}){const pie
 test('cold archive roundtrip preserves Unicode names, empty directories and binary bytes',()=>fixture(async root=>{const source=path.join(root,'source'),target=path.join(root,'target'),archive=path.join(root,'a.wfcops');await fs.mkdir(source);await fs.mkdir(target);await fs.mkdir(path.join(source,'empty'));await fs.writeFile(path.join(source,'модел.bin'),Buffer.from([0,255,12,1]));const created=await captureArchive(source,archive);const report=await verifyArchive(archive,{expectedSha256:created.sha256});assert.equal(report.files,1);await restoreArchive(archive,target,{expectedSha256:created.sha256});assert.deepEqual(await fs.readFile(path.join(target,'модел.bin')),Buffer.from([0,255,12,1]));assert.deepEqual(await fs.readdir(path.join(target,'empty')),[]);}));
 test('one MiB archive buffer preserves exact ordered bytes across tiny writes and partial OS writes',async()=>{const expected=Buffer.alloc(1024*1024+113);for(let i=0;i<expected.length;i++)expected[i]=i%251;const pieces=[];let writes=0;const writer=createBufferedArchiveWriter({async write(bytes,offset,length){const count=Math.min(length,16381);pieces.push(Buffer.from(bytes.subarray(offset,offset+count)));writes++;return{bytesWritten:count};}});for(let offset=0;offset<expected.length;offset+=37)await writer.write(expected,offset,Math.min(37,expected.length-offset));await writer.flush();assert.deepEqual(Buffer.concat(pieces),expected);assert.ok(writes<80,'thousands of small records become bounded full-buffer writes');});
 test('archive final buffer flush propagates disk failure and never reports success',async()=>{const writer=createBufferedArchiveWriter({async write(){throw Object.assign(Error('disk full'),{code:'ENOSPC'});}});await writer.write(Buffer.from('pending'),0,7);await assert.rejects(writer.flush(),code('ENOSPC'));});
-test('cached verification preserves SHA and offsets when a member header straddles one MiB',()=>fixture(async root=>{const size=1024*1024,firstRoot=directoryHeader('');let bytes=size-400;for(let i=0;i<3;i++)bytes=size-2-Buffer.byteLength('WFCOPS01\n')-4-Buffer.byteLength(JSON.stringify(firstRoot))-4-Buffer.byteLength(JSON.stringify(fileHeader('first',Buffer.alloc(bytes))));const data=Buffer.alloc(bytes,93),last=Buffer.from('tail'),records=[[firstRoot],[fileHeader('first',data),data],[fileHeader('last',last),last]],raw=rawArchive(records),filename=path.join(root,'split.wfcops'),target=path.join(root,'target');await fs.writeFile(filename,raw);const report=await verifyArchive(filename,{expectedSha256:checksum(raw)});assert.equal(report.entries[2].offset-4-Buffer.byteLength(JSON.stringify(records[2][0])),size-2);assert.equal(report.files,2);await fs.mkdir(target);await restoreArchive(filename,target,{expectedSha256:checksum(raw)});assert.deepEqual(await fs.readFile(path.join(target,'first')),data);assert.deepEqual(await fs.readFile(path.join(target,'last')),last);const short=path.join(root,'short'),empty=path.join(root,'empty');await fs.writeFile(short,raw.subarray(0,-1));await fs.mkdir(empty);await assert.rejects(restoreArchive(short,empty,{expectedSha256:checksum(raw.subarray(0,-1))}),code('ARCHIVE_TRUNCATED'));assert.deepEqual(await fs.readdir(empty),[]);}));
+test('cached verification preserves SHA and offsets when a member header straddles one MiB', () =>
+  fixture(async (root) => {
+    // Use the fixture owner's actual IDs. A non-root restore cannot chown to root.
+    const { uid, gid } = await fs.stat(root);
+    const member = (name, data) => ({ ...fileHeader(name, data), uid, gid });
+    const size = 1024 * 1024,
+      firstRoot = { ...directoryHeader(''), uid, gid };
+    let bytes = size - 400;
+    for (let i = 0; i < 3; i++)
+      bytes =
+        size -
+        2 -
+        Buffer.byteLength('WFCOPS01\n') -
+        4 -
+        Buffer.byteLength(JSON.stringify(firstRoot)) -
+        4 -
+        Buffer.byteLength(JSON.stringify(member('first', Buffer.alloc(bytes))));
+    const data = Buffer.alloc(bytes, 93),
+      last = Buffer.from('tail'),
+      records = [[firstRoot], [member('first', data), data], [member('last', last), last]],
+      raw = rawArchive(records),
+      filename = path.join(root, 'split.wfcops'),
+      target = path.join(root, 'target');
+    await fs.writeFile(filename, raw);
+    const report = await verifyArchive(filename, { expectedSha256: checksum(raw) });
+    assert.equal(
+      report.entries[2].offset - 4 - Buffer.byteLength(JSON.stringify(records[2][0])),
+      size - 2,
+    );
+    assert.equal(report.files, 2);
+    await fs.mkdir(target);
+    await restoreArchive(filename, target, { expectedSha256: checksum(raw) });
+    assert.deepEqual(await fs.readFile(path.join(target, 'first')), data);
+    assert.deepEqual(await fs.readFile(path.join(target, 'last')), last);
+    if (process.platform === 'linux') {
+      for (const item of [target, path.join(target, 'first'), path.join(target, 'last')]) {
+        const stat = await fs.stat(item);
+        assert.equal(stat.uid, uid);
+        assert.equal(stat.gid, gid);
+      }
+    }
+    const short = path.join(root, 'short'),
+      empty = path.join(root, 'empty');
+    await fs.writeFile(short, raw.subarray(0, -1));
+    await fs.mkdir(empty);
+    await assert.rejects(
+      restoreArchive(short, empty, { expectedSha256: checksum(raw.subarray(0, -1)) }),
+      code('ARCHIVE_TRUNCATED'),
+    );
+    assert.deepEqual(await fs.readdir(empty), []);
+  }));
 for(const unsafe of ['../escape','/absolute','C:/drive','x\\y','a//b','a/./b','a/../b','a\u0000b'])test('reject unsafe member '+JSON.stringify(unsafe),()=>assert.throws(()=>validateMemberPath(unsafe),code('ARCHIVE_UNSAFE_PATH')));
 for(const [name,records,expected]of [
   ['duplicate',[[directoryHeader('')],[directoryHeader('a')],[directoryHeader('a')]],'ARCHIVE_DUPLICATE_MEMBER'],

@@ -17,7 +17,7 @@ snapshot.model.projectId = projectId; snapshot.model.modelVersionId = modelVersi
 const snapshotBytes = Buffer.from(JSON.stringify(snapshot));
 const snapshotPath = path.join(scratch, 'snapshots', snapshotId + '.json');
 fs.writeFileSync(snapshotPath, snapshotBytes);
-const dll = process.env.PF_MODEL_RUNNER_DLL ?? path.join(root, 'pathfinder-engine/tools/PathFinder.ModelRunner/bin/Release/net9.0/PathFinder.ModelRunner.dll');
+const dll = process.env.PF_MODEL_RUNNER_DLL ?? path.join(root, 'pathfinder-engine/tools/PathFinder.ModelRunner/bin/Release/net10.0/PathFinder.ModelRunner.dll');
 const env = { ...process.env, PF_ROOT: scratch, DOTNET_CLI_HOME: path.join(root, 'pathfinder-engine/.dotnet-home'),
   DOTNET_CLI_TELEMETRY_OPTOUT: '1', DOTNET_SKIP_FIRST_TIME_EXPERIENCE: '1', DOTNET_GENERATE_ASPNET_CERTIFICATE: 'false' };
 const settings = { revision: 'synthetic-settings-1', secondaryTrayLength: '5', endConnectionLength: '6', additionalBendingPercent: '10' };

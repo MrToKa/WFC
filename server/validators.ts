@@ -19,12 +19,7 @@ export const registerSchema = z
   })
   .strict();
 
-export const loginSchema = z
-  .object({
-    email: z.string().trim().email(),
-    password: z.string().min(1),
-  })
-  .strict();
+export { loginSchema } from './authorization/login.js';
 
 export const updateProfileSchema = z
   .object({
