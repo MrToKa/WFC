@@ -350,7 +350,7 @@ function RegisterTable({
   const kind = read('kind');
   const supports = new Map(directory.map((i) => [i.id, i]));
   const mounted = new Set(items.flatMap((i) => (i.mountedOnId ? [i.mountedOnId] : [])));
-  const columns: FieldName[] = [
+  const columns = ([
     'number',
     'tag',
     'orderNo',
@@ -363,7 +363,11 @@ function RegisterTable({
     'assemblyCode',
     'location',
     ...technicalFields[category],
-  ];
+  ] satisfies FieldName[]).filter((key) => key !== 'measuringPoint' && key !== 'designation');
+  const tableColumns = columns.flatMap((key): (FieldName | 'processConnections')[] =>
+    category === 'instruments' && key === 'rangeFrom' ? ['processConnections', key] : [key],
+  );
+  const showCables = category !== 'instruments' && Boolean(cableCounts);
   const sort = columns.find((key) => key === read('sort')) ?? 'number';
   const desc = read('desc') === '1';
   const cables = archived ? '' : read('cables');
@@ -574,9 +578,9 @@ function RegisterTable({
               <thead>
                 <tr>
                   {grouping && <th scope="col">Select</th>}
-                  {category === 'instruments' && <th scope="col">Process</th>}
-                  {cableCounts && <th scope="col">Cables</th>}
-                  {columns.map((key) => (
+                  {tableColumns.map((key) => key === 'processConnections' ? (
+                    <th key={key} scope="col">Process connections</th>
+                  ) : (
                     <th
                       key={key}
                       scope="col"
@@ -599,6 +603,7 @@ function RegisterTable({
                       {f.name}
                     </th>
                   ))}
+                  {showCables && <th scope="col">Cables</th>}
                 </tr>
               </thead>
               <tbody>
@@ -630,23 +635,14 @@ function RegisterTable({
                         />
                       </td>
                     )}
-                    {category === 'instruments' && (
-                      <td>
+                    {tableColumns.map((key) => key === 'processConnections' ? (
+                      <td key={key}>
                         <PointCell
-                          key={item.version}
                           item={item}
                           edit={grouping ? () => open({ mode: 'edit', item }) : undefined}
-                          refresh={refresh}
                         />
                       </td>
-                    )}
-                    {cableCounts && (
-                      <td>
-                        {cableCounts[item.id]?.total ?? 0}
-                        {cableCounts[item.id]?.review ? ' · Review' : ''}
-                      </td>
-                    )}
-                    {columns.map((key) => (
+                    ) : (
                       <td key={key} title={String(item[key] ?? '')}>
                         {key === 'tag' ? details(item, item.tag) : item[key] || '—'}
                       </td>
@@ -654,6 +650,12 @@ function RegisterTable({
                     {clientFields.map((f) => (
                       <td key={f.id}>{item.clientValues?.[f.id] ?? '—'}</td>
                     ))}
+                    {showCables && (
+                      <td>
+                        {cableCounts?.[item.id]?.total ?? 0}
+                        {cableCounts?.[item.id]?.review ? ' · Review' : ''}
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>

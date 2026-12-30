@@ -1,6 +1,4 @@
 import { generateId } from '../../../viewer-runtime/generate-id.mjs';
-import { asInput, errorMessage } from './fields';
-import { saveEquipment } from '@/api/equipment';
 import { useState } from 'react';
 import { Button, Checkbox, Field, Input, Select, Subtitle2 } from '@fluentui/react-components';
 import {
@@ -294,70 +292,21 @@ export function ProgressEditor({
   );
 }
 
-export function PointCell({
-  item,
-  edit,
-  refresh,
-}: {
-  item: EquipmentItem;
-  edit?: () => void;
-  refresh: () => void;
-}) {
+export function PointCell({ item, edit }: { item: EquipmentItem; edit?: () => void }) {
   const points = pointsOf(item.process);
-  const [value, setValue] = useState(points[0]?.installedDate ?? '');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
   if (!points.length) return item.process?.status === 'na' ? 'N/A' : 'To clarify';
-  if (!edit) return count(completion(points));
-  if (points.length > 1)
-    return (
-      <Button
-        size="small"
-        onClick={(e) => {
-          e.stopPropagation();
-          edit();
-        }}
-      >
-        {count(completion(points))}
-      </Button>
-    );
-  const save = async () => {
-    setBusy(true);
-    try {
-      await saveEquipment(
-        item.projectId,
-        {
-          ...asInput(item),
-          process: {
-            status: 'required',
-            points: [{ ...points[0], installedDate: value || undefined }],
-          },
-        },
-        item,
-      );
-      setError('');
-      refresh();
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+
+  const progress = count(completion(points));
+  if (!edit) return progress;
   return (
-    <div onClick={(e) => e.stopPropagation()}>
-      <input
-        aria-label={item.tag + ' ' + points[0].code + ' date'}
-        type="date"
-        disabled={busy}
-        value={value}
-        onChange={(e) => setValue(e.target.value)}
-      />
-      {value !== (points[0].installedDate ?? '') && (
-        <Button disabled={busy} onClick={save}>
-          Save date
-        </Button>
-      )}
-      {error && <div role="alert">{error}</div>}
-    </div>
+    <Button
+      size="small"
+      onClick={(e) => {
+        e.stopPropagation();
+        edit();
+      }}
+    >
+      {progress}
+    </Button>
   );
 }
