@@ -1,3 +1,5 @@
+import { syncProjectSupportSnapshots } from '../services/projectCatalogSnapshotService.js';
+import { respondToMutationError } from '../services/mutationService.js';
 import { progressIssuesRouter } from './progressIssuesRoutes.js';
 import { progressEnabled } from '../services/progress/rollout.js';
 import { scopeContext } from '../services/progress/scope.js';
@@ -78,44 +80,6 @@ type NormalizedTrayPurposeTemplates = Record<
     fileId: string;
   }
 >;
-
-const syncSupportDistances = async (
-  client: PoolClient,
-  projectId: string,
-  overrides: NormalizedSupportOverrides,
-): Promise<void> => {
-  const entries = Object.entries(overrides)
-    .map(([trayType, value]) => [trayType.trim(), value] as const)
-    .filter(
-      ([trayType, value]) =>
-        trayType !== '' && (value.distance !== null || value.supportId !== null),
-    );
-
-  await client.query(`DELETE FROM project_support_distances WHERE project_id = $1;`, [projectId]);
-
-  for (const [trayType, value] of entries) {
-    await client.query(
-      `
-          INSERT INTO project_support_distances (
-            project_id,
-            tray_type,
-            support_distance,
-            support_id,
-            created_at,
-            updated_at
-          )
-          VALUES ($1, $2, $3, $4, NOW(), NOW())
-          ON CONFLICT (project_id, tray_type)
-          DO UPDATE
-          SET
-            support_distance = EXCLUDED.support_distance,
-            support_id = EXCLUDED.support_id,
-            updated_at = NOW();
-        `,
-      [projectId, trayType, value.distance, value.supportId],
-    );
-  }
-};
 
 const syncTrayPurposeTemplates = async (
   client: PoolClient,
@@ -554,7 +518,8 @@ projectsRouter.get('/', async (req: Request, res: Response): Promise<void> => {
                   jsonb_build_object(
                     'distance', d.support_distance,
                     'supportId', d.support_id,
-                    'supportType', s.support_type
+                    'supportType', COALESCE(d.support_snapshot->'material'->>'type', s.support_type),
+                'supportSnapshot', d.support_snapshot->'material'
                   )
                 )
                 FROM project_support_distances d
@@ -703,7 +668,7 @@ projectsRouter.post(
         );
 
         if (supportDistances !== undefined) {
-          await syncSupportDistances(
+          await syncProjectSupportSnapshots(
             client,
             projectId,
             normalizeSupportDistances(supportDistances),
@@ -727,6 +692,7 @@ projectsRouter.post(
 
       res.status(201).json({ project: { ...mapProjectRow(projectRow), ...progressSettings(projectRow.id), canEdit: true } });
     } catch (error) {
+      if (respondToMutationError(error, res)) return;
       if (error instanceof Error && error.message === INVALID_TRAY_TEMPLATE_FILE) {
         res.status(400).json({
           error: 'Tray report template must reference a file attached to this project.',
@@ -882,7 +848,7 @@ projectsRouter.patch(
         }
 
         if (supportDistances !== undefined) {
-          await syncSupportDistances(
+          await syncProjectSupportSnapshots(
             client,
             projectId,
             normalizeSupportDistances(supportDistances),
@@ -912,6 +878,7 @@ projectsRouter.patch(
 
       res.json({ project: { ...mapProjectRow(projectRow), ...progressSettings(projectRow.id), canEdit: true } });
     } catch (error) {
+      if (respondToMutationError(error, res)) return;
       if (error instanceof Error && error.message === INVALID_TRAY_TEMPLATE_FILE) {
         res.status(400).json({
           error: 'Tray report template must reference a file attached to this project.',

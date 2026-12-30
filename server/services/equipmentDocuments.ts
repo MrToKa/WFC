@@ -155,6 +155,9 @@ export async function removeLibraryFile(
   uploader?: string,
 ) {
   const { files, versions, fk } = tables(source);
+  if (source === 'Documents') {
+    await db.query("SELECT pg_advisory_xact_lock(hashtext('wfc:project-snapshot-images'))");
+  }
   const row = (
     await db.query(
       `SELECT object_key,uploaded_by FROM ${files} WHERE id=$1 ${source === 'Files' ? 'AND project_id=$2' : ''} FOR UPDATE`,
@@ -180,6 +183,16 @@ export async function removeLibraryFile(
       409,
       'This file is assigned to equipment. Unassign it before deleting.',
     );
+  if (source === 'Documents') {
+    const linked = await db.query(
+      `SELECT 1 FROM trays WHERE material_snapshot->>'imageObjectKey' = ANY($1::text[])
+       UNION ALL
+       SELECT 1 FROM project_support_distances WHERE support_snapshot->>'imageObjectKey' = ANY($1::text[])
+       LIMIT 1`,
+      [keys],
+    );
+    if (linked.rowCount) throw new EquipmentError(409, 'This image is used by a project tray or support.');
+  }
   if (version) await db.query(`DELETE FROM ${versions} WHERE ${fk}=$1 AND id=$2`, [id, version]);
   else await db.query(`DELETE FROM ${files} WHERE id=$1`, [id]);
   return keys;

@@ -1,3 +1,4 @@
+import { generateId } from '../utils/generateId';
 import { z } from 'zod';
 import { canonicalPurposeJson, policyRevisionSchema, policyUuidSchema } from '../../shared/pathfinderPurposePolicy';
 import { endpointCurrentScopeSchema, endpointLocationNameSchema, endpointPointSchema } from '../../shared/pathfinderEndpointBindings';
@@ -172,7 +173,7 @@ async function prepareEntry(options: RunOptions, pack: GvlStage4Pack, row: Row, 
   for (let attempt = 0; ; attempt++) {
     try {
       const command: V4 = {
-        schemaVersion: 'wfc.pf.cable-endpoint-command.v4', idempotencyKey: crypto.randomUUID(),
+        schemaVersion: 'wfc.pf.cable-endpoint-command.v4', idempotencyKey: generateId(),
         expectedContextSha256: ctx.contextSha256, expectedCableWriteRevision: ctx.cableWriteRevision,
         expectedRegistryRevision: ctx.registryRevision, expectedLocationId: row.locationId,
         expectedLocationRevision: row.locationRevision, expectedHeadId: null, expectedLogicalName: ctx.logicalName!,

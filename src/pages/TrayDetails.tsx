@@ -1,3 +1,4 @@
+import { getTrayDisplayMaterial, isNewTrayMaterialSelection } from './TrayDetails/trayMaterialSnapshot';
 import { TrayValuesPreview } from './TrayDetails/TrayValuesPreview';
 import './reportVariables.css';
 import { AssistantPanel } from './AssistantPanel';
@@ -901,6 +902,9 @@ export const TrayDetails = () => {
   // Material tray selection
   const selectedMaterialTray = useMemo(() => {
     if (!isEditing && drawingResponse) return (drawingResponse.data.materialTrays[0] ?? null) as unknown as ReturnType<typeof findMaterialTrayByType>;
+    if (tray?.materialSnapshot) {
+      return getTrayDisplayMaterial(tray, formValues.type, isEditing, findMaterialTrayByType);
+    }
     const fromForm = findMaterialTrayByType(formValues.type);
     if (fromForm) {
       return fromForm;
@@ -909,7 +913,7 @@ export const TrayDetails = () => {
       return findMaterialTrayByType(tray.type);
     }
     return null;
-  }, [findMaterialTrayByType, formValues.type, tray?.type, isEditing, drawingResponse]);
+  }, [findMaterialTrayByType, formValues.type, tray, isEditing, drawingResponse]);
 
   const materialTrayMetadata = useMemo(() => {
     if (!selectedMaterialTray) {
@@ -930,8 +934,9 @@ export const TrayDetails = () => {
   const selectedRungHeightMm = selectedMaterialTray?.rungHeightMm ?? null;
 
   const selectedLoadCurveId = selectedMaterialTray?.loadCurveId ?? null;
-  const liveLoadCurve = useLoadCurveData(isEditing ? selectedLoadCurveId : null, isEditing ? projectId : undefined, isEditing && canReadCatalogs(user));
-  const selectedLoadCurve = drawingResponse && !isEditing ? (drawingResponse.data.loadCurves[0] ?? null) as unknown as typeof liveLoadCurve.selectedLoadCurve : liveLoadCurve.selectedLoadCurve;
+  const useCapturedCurve = tray?.materialSnapshot && !isNewTrayMaterialSelection(tray, formValues.type, isEditing);
+  const liveLoadCurve = useLoadCurveData(isEditing && !useCapturedCurve ? selectedLoadCurveId : null, isEditing ? projectId : undefined, isEditing && canReadCatalogs(user));
+  const selectedLoadCurve = useCapturedCurve ? tray.materialSnapshot?.loadCurve ?? null : drawingResponse && !isEditing ? (drawingResponse.data.loadCurves[0] ?? null) as unknown as typeof liveLoadCurve.selectedLoadCurve : liveLoadCurve.selectedLoadCurve;
   const loadCurveLoadingId = isEditing ? liveLoadCurve.loadCurveLoadingId : null;
   const loadCurveError = isEditing ? liveLoadCurve.loadCurveError : null;
   const selectedLoadCurveName =
@@ -962,7 +967,7 @@ export const TrayDetails = () => {
         changed = true;
       }
 
-      if (isEditing) {
+      if (isEditing && isNewTrayMaterialSelection(tray, previous.type, true)) {
         if (previous.widthMm !== nextWidth) {
           nextState.widthMm = nextWidth;
           changed = true;
@@ -975,7 +980,7 @@ export const TrayDetails = () => {
 
       return changed ? nextState : previous;
     });
-  }, [selectedMaterialTray, isEditing]);
+  }, [selectedMaterialTray, isEditing, tray]);
 
   const {
     useTrefoilClamps,

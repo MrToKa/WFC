@@ -61,6 +61,7 @@ const formatCountLabel = (count: number, singular: string, plural: string): stri
   `${count} ${count === 1 ? singular : plural}`;
 
 type CableReportMaterialRow = {
+  materialKey: string;
   name: string;
   unit: string;
   totalQuantity: number;
@@ -75,7 +76,7 @@ const buildMaterialRows = (
 
   for (const cableTypeSummary of cableTypeSummaries) {
     for (const material of cableTypeSummary.materials) {
-      const key = `${material.name.toLowerCase()}::${material.unit}`;
+      const key = material.materialKey ?? `${material.name.toLowerCase()}::${material.unit}`;
       const existing = grouped.get(key);
 
       if (existing) {
@@ -86,6 +87,7 @@ const buildMaterialRows = (
       }
 
       grouped.set(key, {
+        materialKey: key,
         name: material.name,
         unit: material.unit,
         totalQuantity: material.totalQuantity,
@@ -343,7 +345,7 @@ export const CableReportTab = ({
                       {row.materials.length ? (
                         <ul>
                           {row.materials.map((material) => (
-                            <li key={JSON.stringify([material.name, material.unit])}>
+                            <li key={material.materialKey ?? JSON.stringify([material.name, material.unit])}>
                               {material.name} · {formatNumeric(material.totalQuantity)}{' '}
                               {material.unit}
                               {material.missingDesignLengthCount > 0 && (
@@ -381,7 +383,7 @@ export const CableReportTab = ({
                     ])}
                     rows={deliverySummary.materialRows.map((row) => ({
                       ...row,
-                      id: JSON.stringify([row.name, row.unit]),
+                      id: row.materialKey,
                     }))}
                     canCopy={canManageCables}
                     columns={[

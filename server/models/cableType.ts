@@ -22,6 +22,7 @@ export type CableTypeRow = {
   remarks?: string | null;
   diameter_mm: string | number | null;
   weight_kg_per_m: string | number | null;
+  material_snapshot?: import('./materialCableType.js').MaterialCableTypeRow | null;
   source_material_cable_type_id?: string | null;
   created_at: Date | string;
   updated_at: Date | string;

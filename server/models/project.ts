@@ -76,6 +76,7 @@ export type PublicTraySupportOverride = {
   distance: number | null;
   supportId: string | null;
   supportType: string | null;
+  supportSnapshot?: import('./materialSupport.js').PublicMaterialSupport | null;
 };
 
 export type PublicTrayPurposeTemplate = {
@@ -155,7 +156,10 @@ const toSupportDistanceOverrides = (
           acc[trayType] = {
             distance,
             supportId,
-            supportType
+            supportType,
+            ...(rawRecord.supportSnapshot && typeof rawRecord.supportSnapshot === "object"
+              ? { supportSnapshot: rawRecord.supportSnapshot as PublicTraySupportOverride["supportSnapshot"] }
+              : {}),
           };
         }
       }

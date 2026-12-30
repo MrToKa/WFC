@@ -75,11 +75,11 @@ async function collectDrawingSources(c: PoolClient, projectId: string, trayId: s
     FROM cables c JOIN cable_types ct ON ct.id=c.cable_type_id AND ct.project_id=c.project_id WHERE c.project_id=$1 ORDER BY c.cable_id,c.id LIMIT 100001`, [projectId])).rows);
   if (rows.length > 100000) return fail('DRAWING_INPUT_LIMIT', 413);
   const cables = await reuseDrawingSource(cache, 'cables', async () => rows.map(mapCableRow)), trayCables = cables.filter(v => drawingRoutingContainsTray(v.routing, tray.name));
-  const materials = await reuseDrawingSource(cache, `material-rows:${tray.type ?? ''}`, async () => (await c.query<MaterialTrayRow>(`SELECT m.*,l.name AS load_curve_name FROM material_trays m LEFT JOIN material_load_curves l ON l.id=m.load_curve_id
+  const materials = trayRow.material_snapshot ? [] : await reuseDrawingSource(cache, `material-rows:${tray.type ?? ''}`, async () => (await c.query<MaterialTrayRow>(`SELECT m.*,l.name AS load_curve_name FROM material_trays m LEFT JOIN material_load_curves l ON l.id=m.load_curve_id
     WHERE lower(trim(m.tray_type))=lower(trim($1)) ORDER BY m.id LIMIT 2`, [tray.type ?? ''])).rows);
   if (materials.length > 1) return fail('DRAWING_MATERIAL_AMBIGUOUS', 409, 'Resolve duplicate material tray types before drawing.');
   // Selected source metadata only; image downloads retain their existing authorization.
-  const materialTrays = await reuseDrawingSource(cache, `materials:${tray.type ?? ''}`, async () => materials.map(mapMaterialTrayRow));
+  const materialTrays = trayRow.material_snapshot ? [trayRow.material_snapshot.material] : await reuseDrawingSource(cache, `materials:${tray.type ?? ''}`, async () => materials.map(mapMaterialTrayRow));
   const typeRows = await reuseDrawingSource(cache, 'type-rows', async () => (await c.query<CableTypeRow>('SELECT * FROM cable_types WHERE project_id=$1 ORDER BY name,id LIMIT 100001', [projectId])).rows);
   const supportRows = await reuseDrawingSource(cache, 'support-rows', async () => (await c.query<MaterialSupportRow>('SELECT s.* FROM material_supports s WHERE s.id IN(SELECT support_id FROM project_support_distances WHERE project_id=$1) ORDER BY s.id LIMIT 10001', [projectId])).rows);
   if (typeRows.length > 100000 || supportRows.length > 10000) return fail('DRAWING_INPUT_LIMIT', 413);
@@ -88,7 +88,9 @@ async function collectDrawingSources(c: PoolClient, projectId: string, trayId: s
   const points = await reuseDrawingSource(cache, `curve-points:${curveId ?? ''}`, async () => curveId ? (await c.query<MaterialLoadCurvePointRow>('SELECT * FROM material_load_curve_points WHERE load_curve_id=$1 ORDER BY point_order,id LIMIT 100001', [curveId])).rows : []);
   if (points.length > 100000) return fail('DRAWING_INPUT_LIMIT', 413);
   const cableTypes = await reuseDrawingSource(cache, 'cable-types', async () => typeRows.map(mapCableTypeRow)), materialSupports = await reuseDrawingSource(cache, 'supports', async () => supportRows.map(v => ({ ...mapMaterialSupportRow(v), imageTemplateId: null, imageTemplateFileName: null, imageTemplateContentType: null })));
-  const loadCurves = await reuseDrawingSource(cache, `curves:${curveId ?? ''}`, async () => curveRows.map(row => mapMaterialLoadCurveRow(row, points.map(mapMaterialLoadCurvePointRow))));
+  const loadCurves = trayRow.material_snapshot
+    ? (trayRow.material_snapshot.loadCurve ? [trayRow.material_snapshot.loadCurve] : [])
+    : await reuseDrawingSource(cache, `curves:${curveId ?? ''}`, async () => curveRows.map(row => mapMaterialLoadCurveRow(row, points.map(mapMaterialLoadCurvePointRow))));
   // Exact source rows bind report inputs too. Generated output files are excluded unless
   // explicitly referenced as a source/template, which makes them source dependencies again.
   const sources = (await c.query<{ facts: unknown }>(`SELECT jsonb_build_object(
@@ -98,7 +100,11 @@ async function collectDrawingSources(c: PoolClient, projectId: string, trayId: s
     'reportFiles',COALESCE((SELECT jsonb_agg(to_jsonb(f) ORDER BY f.id) FROM project_files f WHERE f.id IN(SELECT project_file_id FROM project_tray_purpose_templates WHERE project_id=p.id)),'[]'::jsonb),
     'imageTemplates',COALESCE((SELECT jsonb_agg(to_jsonb(f) ORDER BY f.id) FROM template_files f WHERE f.id IN(SELECT image_template_id FROM material_trays WHERE lower(trim(tray_type))=lower(trim(t.tray_type)))),'[]'::jsonb)
   ) AS facts FROM projects p JOIN trays t ON t.project_id=p.id WHERE p.id=$1 AND t.id=$2`, [projectId, trayId])).rows[0]?.facts;
-  return { data: { project, tray, reportTrays, cables, trayCables, materialTrays, cableTypes, materialSupports, loadCurves }, sources };
+  const support = tray.type ? project.supportDistanceOverrides[tray.type]?.supportSnapshot : null;
+  const supports = support
+    ? [...materialSupports.filter(row => row.id !== support.id), support]
+    : materialSupports;
+  return { data: { project, tray, reportTrays, cables, trayCables, materialTrays, cableTypes, materialSupports: supports, loadCurves }, sources };
 }
 
 /** Caller owns drawingAccessTransaction and the project/state lock. Never opens a pool read. */

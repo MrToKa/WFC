@@ -1,3 +1,5 @@
+import { captureInstallationMaterial } from '../services/cableMaterialSnapshotService.js';
+import { respondToMutationError, getMutationRevision, beginVersionedMutation, readMutationHeaders } from '../services/mutationService.js';
 import { withTransaction } from '../utils/transaction.js';
 import { scopeContext } from '../services/progress/scope.js';
 import {
@@ -71,6 +73,38 @@ const sanitizeFileSegment = (value: string | null | undefined): string =>
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '') || 'project';
 
+const advanceDefaultRevision = async (client: PoolClient, cableTypeId: string) => {
+  await client.query(
+    `INSERT INTO mutation_revisions(resource_type, resource_id, revision) VALUES ('default-materials', $1, 1)
+     ON CONFLICT (resource_type, resource_id) DO UPDATE SET revision = mutation_revisions.revision + 1`,
+    [cableTypeId],
+  );
+};
+
+type DefaultChange = { status: number; body: Record<string, unknown> };
+
+// Call after locking the cable type so older clients and versioned writes serialize together.
+async function startDefaultChange(client: PoolClient, req: Request, cableTypeId: string) {
+  if (!req.headers?.['if-match'] && !req.headers?.['idempotency-key']) return null;
+  return beginVersionedMutation<DefaultChange>(client, {
+    resourceType: 'default-materials',
+    resourceId: cableTypeId,
+    actorId: req.userId!,
+    ...readMutationHeaders(req),
+    request: { method: req.method, params: req.params, body: req.body ?? null },
+  });
+}
+
+async function finishDefaultChange(
+  client: PoolClient,
+  cableTypeId: string,
+  mutation: Awaited<ReturnType<typeof startDefaultChange>>,
+  response: DefaultChange,
+) {
+  if (!mutation) return advanceDefaultRevision(client, cableTypeId);
+  await mutation.complete(response, await listCableTypeDefaultMaterials(client, cableTypeId));
+}
+
 const selectCableTypesQuery = `
   SELECT
     id,
@@ -80,6 +114,7 @@ const selectCableTypesQuery = `
     diameter_mm,
     weight_kg_per_m,
     source_material_cable_type_id,
+    material_snapshot,
     change_log,
     created_at,
     updated_at
@@ -97,6 +132,7 @@ const selectCableTypeDefaultMaterialsQuery = `
     source_kind,
     source_master_material_id,
     source_standard_material_assignment_ids,
+    current_material_id, material_snapshot, inherited_override,
     created_at,
     updated_at
   FROM cable_type_default_materials
@@ -135,7 +171,7 @@ const selectMaterialCableTypesForProjectQuery = `
     remarks,
     diameter_mm,
     weight_kg_per_m
-  FROM material_cable_types
+  FROM (SELECT * FROM material_cable_types WHERE obsolete_at IS NULL) active_types
 `;
 
 const selectMaterialCableTypeDetailsForProjectQuery = `
@@ -157,7 +193,7 @@ const selectMaterialCableTypeDetailsForProjectQuery = `
     source,
     created_at,
     updated_at
-  FROM material_cable_types
+  FROM (SELECT * FROM material_cable_types WHERE obsolete_at IS NULL) active_types
 `;
 
 const createMaterialCableTypeNotFoundPayload = (name: string) => ({
@@ -454,6 +490,7 @@ cableTypesRouter.post(
       res.status(201).json({ cableType: mapCableTypeRow(result.rows[0]) });
     } catch (error) {
       await client?.query('ROLLBACK').catch(() => undefined);
+      if (respondToMutationError(error, res)) return;
       console.error('Create cable type error', error);
       res.status(500).json({ error: 'Failed to create cable type' });
     } finally {
@@ -521,6 +558,15 @@ cableTypesRouter.patch(
       }
 
       const materialCableTypeName = name?.trim() || existingCableType.name;
+      if (before?.cableType.material_snapshot && (
+        sourceMaterialCableTypeId
+          ? sourceMaterialCableTypeId === existingCableType.source_material_cable_type_id
+          : materialCableTypeName === existingCableType.name
+      )) {
+        await client.query('COMMIT');
+        res.json({ cableType: mapCableTypeRow(before.cableType), changeLogEntry: null });
+        return;
+      }
       const materialCableType = await findMaterialCableTypeByName(
         client,
         materialCableTypeName,
@@ -619,6 +665,7 @@ cableTypesRouter.patch(
       }
 
       if (existingCableType.source_material_cable_type_id !== materialCableType.id) {
+        await advanceDefaultRevision(client, cableTypeId);
         await snapshotStandardMaterialsToProjectCableType(
           client,
           cableTypeId,
@@ -638,6 +685,7 @@ cableTypesRouter.patch(
       res.json({ cableType: mapCableTypeRow(cableType) });
     } catch (error) {
       await client?.query('ROLLBACK').catch(() => undefined);
+      if (respondToMutationError(error, res)) return;
       console.error('Update cable type error', error);
       res.status(500).json({ error: 'Failed to update cable type' });
     } finally {
@@ -674,6 +722,12 @@ cableTypesRouter.delete(
     try {
       const result = await withTransaction(async (client) => {
         await scopeContext(client, projectId, req.userId, 'delete-type');
+        // Explicit bulk removal still archives cables through the scope triggers.
+        if (req.query?.onlyIfUnused === 'true') {
+          await client.query('SELECT id FROM cable_types WHERE id=$1 AND project_id=$2 FOR UPDATE', [cableTypeId, projectId]);
+          const used = await client.query('SELECT 1 FROM cables WHERE cable_type_id=$1 LIMIT 1', [cableTypeId]);
+          if (used.rowCount) return null;
+        }
         return client.query(
           `
             DELETE FROM cable_types
@@ -684,6 +738,10 @@ cableTypesRouter.delete(
         );
       });
 
+      if (!result) {
+        res.status(409).json({ error: 'Reassign the cables using this type before deleting it.' });
+        return;
+      }
       if (result.rowCount === 0) {
         res.status(404).json({ error: 'Cable type not found' });
         return;
@@ -910,6 +968,10 @@ cableTypesRouter.post(
 
         if (existing) {
           const before = await readCableTypeSnapshot(client, projectId, existing.id);
+          if (before?.cableType.material_snapshot && before.cableType.source_material_cable_type_id === materialCableType.id) {
+            summary.skipped += 1;
+            continue;
+          }
           await client.query(
             `
               UPDATE cable_types
@@ -940,6 +1002,7 @@ cableTypesRouter.post(
             ],
           );
           if (existing.source_material_cable_type_id !== materialCableType.id) {
+            await advanceDefaultRevision(client, existing.id);
             await snapshotStandardMaterialsToProjectCableType(
               client,
               existing.id,
@@ -998,6 +1061,7 @@ cableTypesRouter.post(
       await client.query('COMMIT');
     } catch (error) {
       await client?.query('ROLLBACK').catch(() => undefined);
+      if (respondToMutationError(error, res)) return;
       console.error('Import cable types error', error);
       res.status(500).json({ error: 'Failed to import cable types' });
       return;
@@ -1054,8 +1118,9 @@ cableTypesRouter.get(
         return;
       }
 
+      const mutationRevision = await getMutationRevision(pool, 'default-materials', cableTypeId);
       const [materialCableType, defaultMaterials, cableCountResult] = await Promise.all([
-        findMaterialCableTypeDetailsByName(
+        cableType.material_snapshot ?? findMaterialCableTypeDetailsByName(
           pool,
           cableType.name,
           cableType.source_material_cable_type_id,
@@ -1077,6 +1142,7 @@ cableTypesRouter.get(
         materialCableType: materialCableType ? mapMaterialCableTypeRow(materialCableType) : null,
         defaultMaterials: defaultMaterials.map(mapCableTypeDefaultMaterialRow),
         cableCount: cableCountResult.rows[0]?.count ?? 0,
+        mutationRevision,
       });
     } catch (error) {
       console.error('Fetch cable type details error', error);
@@ -1117,14 +1183,23 @@ cableTypesRouter.post(
       client = await pool.connect();
       await client.query('BEGIN');
       const before = await readCableTypeSnapshot(client, projectId, cableTypeId);
-      const cableType = before?.cableType;
-
-      if (!cableType) {
+      if (!before) {
         res.status(404).json({ error: 'Cable type not found' });
         return;
       }
 
+      const mutation = await startDefaultChange(client, req, cableTypeId);
+      if (mutation?.replay) {
+        res.status(mutation.replay.value.status).json(mutation.replay.value.body);
+        return;
+      }
+
       const { sourceMaterialId } = parseResult.data;
+      const catalogRow = (await client.query(
+        'SELECT * FROM material_cable_installation_materials WHERE id = $1 AND obsolete_at IS NULL FOR SHARE',
+        [sourceMaterialId],
+      )).rows[0];
+      if (!catalogRow) throw new CatalogMaterialNotFoundError();
       const material = await resolveChangeOrderCatalogSnapshot(
         client,
         'cable-installation-material',
@@ -1141,9 +1216,9 @@ cableTypesRouter.post(
             unit,
             remarks,
             source_kind,
-            source_master_material_id
+            source_master_material_id, current_material_id, material_snapshot
           )
-          VALUES ($1, $2, $3, $4, $5, $6, 'manual', $7)
+          VALUES ($1, $2, $3, $4, $5, $6, 'manual', $7, $7, $8)
           RETURNING
             id,
             cable_type_id,
@@ -1154,6 +1229,7 @@ cableTypesRouter.post(
             source_kind,
             source_master_material_id,
             source_standard_material_assignment_ids,
+            current_material_id, material_snapshot, inherited_override,
             created_at,
             updated_at;
         `,
@@ -1165,6 +1241,7 @@ cableTypesRouter.post(
           material.unit === 'meters' ? 'meters' : 'pcs',
           null,
           sourceMaterialId,
+          captureInstallationMaterial(catalogRow),
         ],
       );
 
@@ -1175,13 +1252,17 @@ cableTypesRouter.post(
         req.userId!,
         before,
       );
-      await client.query('COMMIT');
-      committed = true;
-      res.status(201).json({
+      const body = {
         defaultMaterial: mapCableTypeDefaultMaterialRow(result.rows[0]),
         changeLogEntry,
-      });
+      };
+      const status = 201;
+      await finishDefaultChange(client, cableTypeId, mutation, { status, body });
+      await client.query('COMMIT');
+      committed = true;
+      res.status(status).json(body);
     } catch (error) {
+      if (respondToMutationError(error, res)) return;
       if (error instanceof CatalogMaterialNotFoundError) {
         res
           .status(400)
@@ -1233,10 +1314,14 @@ cableTypesRouter.patch(
       client = await pool.connect();
       await client.query('BEGIN');
       const before = await readCableTypeSnapshot(client, projectId, cableTypeId);
-      const cableType = before?.cableType;
-
-      if (!cableType) {
+      if (!before) {
         res.status(404).json({ error: 'Cable type not found' });
+        return;
+      }
+
+      const mutation = await startDefaultChange(client, req, cableTypeId);
+      if (mutation?.replay) {
+        res.status(mutation.replay.value.status).json(mutation.replay.value.body);
         return;
       }
 
@@ -1261,7 +1346,7 @@ cableTypesRouter.patch(
         values.push(normalizeOptionalString(remarks ?? null));
       }
 
-      fields.push('updated_at = NOW()');
+      fields.push("inherited_override = (source_kind IS NOT DISTINCT FROM 'standard-material')", 'updated_at = NOW()');
 
       const result = await client.query<CableTypeDefaultMaterialRow>(
         `
@@ -1279,6 +1364,7 @@ cableTypesRouter.patch(
             source_kind,
             source_master_material_id,
             source_standard_material_assignment_ids,
+            current_material_id, material_snapshot, inherited_override,
             created_at,
             updated_at;
         `,
@@ -1299,13 +1385,17 @@ cableTypesRouter.patch(
         req.userId!,
         before,
       );
-      await client.query('COMMIT');
-      committed = true;
-      res.json({
+      const body = {
         defaultMaterial: mapCableTypeDefaultMaterialRow(defaultMaterial),
         changeLogEntry,
-      });
+      };
+      const status = 200;
+      await finishDefaultChange(client, cableTypeId, mutation, { status, body });
+      await client.query('COMMIT');
+      committed = true;
+      res.status(status).json(body);
     } catch (error) {
+      if (respondToMutationError(error, res)) return;
       console.error('Update cable type default material error', error);
       res.status(500).json({ error: 'Failed to update default material' });
     } finally {
@@ -1344,10 +1434,14 @@ cableTypesRouter.delete(
       client = await pool.connect();
       await client.query('BEGIN');
       const before = await readCableTypeSnapshot(client, projectId, cableTypeId);
-      const cableType = before?.cableType;
-
-      if (!cableType) {
+      if (!before) {
         res.status(404).json({ error: 'Cable type not found' });
+        return;
+      }
+
+      const mutation = await startDefaultChange(client, req, cableTypeId);
+      if (mutation?.replay) {
+        res.status(mutation.replay.value.status).json(mutation.replay.value.body);
         return;
       }
 
@@ -1372,10 +1466,14 @@ cableTypesRouter.delete(
         req.userId!,
         before,
       );
+      const body = { changeLogEntry };
+      const status = 200;
+      await finishDefaultChange(client, cableTypeId, mutation, { status, body });
       await client.query('COMMIT');
       committed = true;
-      res.json({ changeLogEntry });
+      res.status(status).json(body);
     } catch (error) {
+      if (respondToMutationError(error, res)) return;
       console.error('Delete cable type default material error', error);
       res.status(500).json({ error: 'Failed to delete default material' });
     } finally {

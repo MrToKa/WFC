@@ -325,7 +325,7 @@ describe('tray history transactions', () => {
     expect(res.status).toHaveBeenCalledWith(201);
     expect(client.query).toHaveBeenCalledWith(
       expect.stringContaining('use_trefoil_clamps'),
-      [expect.any(String), 'project', 'T1', null, null, null, null, null, enabled, spacing],
+      [expect.any(String), 'project', 'T1', null, null, null, null, null, enabled, spacing, null],
     );
     expect(res.json).toHaveBeenCalledWith({
       tray: expect.objectContaining({ useTrefoilClamps: enabled, trefoilClampSpacingMm: spacing }),

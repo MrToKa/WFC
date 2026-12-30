@@ -3,6 +3,16 @@ import type { TrayAutoLengthReference, TrayLengthCalculation, TrayLengthSource }
 
 export type { TrayAutoLengthMeasurement, TrayAutoLengthReference, TrayLengthCalculation, TrayLengthSource } from '../../../shared/trayAutoLength';
 
+import type { MaterialTray, MaterialLoadCurve } from './material';
+
+export type TrayMaterialSnapshot = {
+  schemaVersion: 1;
+  capturedAt: string;
+  material: MaterialTray;
+  loadCurve: MaterialLoadCurve | null;
+  imageAvailable: boolean;
+};
+
 export type Tray = {
   changeLog?: ProjectChangeLogEntry[];
   id: string;
@@ -19,6 +29,8 @@ export type Tray = {
   groundingCableTypeId: string | null;
   useTrefoilClamps?: boolean;
   trefoilClampSpacingMm?: number;
+  materialSnapshot?: TrayMaterialSnapshot | null;
+  materialSnapshotStatus?: 'captured' | 'unknown';
   createdAt: string;
   updatedAt: string;
 };

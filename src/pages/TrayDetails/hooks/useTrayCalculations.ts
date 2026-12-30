@@ -24,10 +24,10 @@ export const useTrayCalculations = (
 
   const overrideSupport = useMemo(
     () =>
-      supportIdToLoad && materialSupportsById[supportIdToLoad]
+      supportOverride?.supportSnapshot ?? (supportIdToLoad && materialSupportsById[supportIdToLoad]
         ? materialSupportsById[supportIdToLoad]
-        : null,
-    [supportIdToLoad, materialSupportsById],
+        : null),
+    [supportIdToLoad, materialSupportsById, supportOverride],
   );
 
   const supportCalculations = useMemo<SupportCalculationResult>(() => {
@@ -60,7 +60,7 @@ export const useTrayCalculations = (
     const weightPerPieceKg =
       weightPerPieceOverride !== null
         ? weightPerPieceOverride
-        : project && project.supportWeight !== null
+        : !supportOverride?.supportId && project && project.supportWeight !== null
           ? project.supportWeight
           : null;
 

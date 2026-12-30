@@ -37,6 +37,7 @@ export type ProjectSupportOverride = {
   distance: number | null;
   supportId: string | null;
   supportType: string | null;
+  supportSnapshot?: import('./material').MaterialSupport | null;
 };
 
 export type ProjectTrayPurposeTemplate = {

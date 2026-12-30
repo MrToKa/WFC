@@ -1,6 +1,8 @@
 import type { ProjectChangeLogEntry } from './project.js';
 import { trayLengthCalculationSchema, type TrayLengthCalculation, type TrayLengthSource } from '../../shared/trayAutoLength.js';
 
+import type { TrayMaterialSnapshot } from '../services/projectCatalogSnapshotService.js';
+
 export type TrayRow = {
   change_log?: ProjectChangeLogEntry[];
   id: string;
@@ -17,6 +19,7 @@ export type TrayRow = {
   grounding_cable_type_id: string | null;
   use_trefoil_clamps?: boolean | null;
   trefoil_clamp_spacing_mm?: string | number | null;
+  material_snapshot?: TrayMaterialSnapshot | null;
   created_at: Date | string;
   updated_at: Date | string;
 };
@@ -49,6 +52,10 @@ export type PublicTray = {
   groundingCableTypeId: string | null;
   useTrefoilClamps: boolean;
   trefoilClampSpacingMm: number;
+  materialSnapshot?:
+    | (Omit<TrayMaterialSnapshot, 'imageObjectKey'> & { imageAvailable: boolean })
+    | null;
+  materialSnapshotStatus?: 'captured' | 'unknown';
   createdAt: string;
   updatedAt: string;
 };
@@ -59,6 +66,15 @@ export const mapTrayRow = (row: TrayRow): PublicTray => {
   const automatic = row.length_source === 'auto' && calculation.success && calculation.data.lengthMm === lengthMm;
   return {
     changeLog: row.change_log ?? [],
+    ...(row.material_snapshot && {
+      materialSnapshot: {
+        schemaVersion: row.material_snapshot.schemaVersion,
+        capturedAt: row.material_snapshot.capturedAt,
+        material: row.material_snapshot.material,
+        loadCurve: row.material_snapshot.loadCurve,
+        imageAvailable: Boolean(row.material_snapshot.imageObjectKey),
+      },
+    }),
     id: row.id,
     projectId: row.project_id,
     name: row.name,

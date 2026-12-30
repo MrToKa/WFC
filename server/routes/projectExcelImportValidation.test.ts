@@ -684,7 +684,7 @@ describe('project tray Excel validation', () => {
     const insert = client.query.mock.calls.find(([sql]) =>
       String(sql).includes('INSERT INTO trays'),
     );
-    expect(insert?.[1].slice(2)).toEqual(['Tray 001', 'Custom type', null, 300, 1200.5, 3000]);
+    expect(insert?.[1].slice(2)).toEqual(['Tray 001', 'Custom type', null, 300, 1200.5, 3000, null]);
   });
 });
 

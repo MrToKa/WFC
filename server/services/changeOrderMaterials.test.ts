@@ -364,7 +364,8 @@ describe('document revision snapshots', () => {
         sql.findIndex((statement) =>
           statement.includes('INSERT INTO project_change_order_revisions'),
         ),
-      ).toBeLessThan(sql.findIndex((statement) => statement.includes('WITH source AS')));
+      ).toBeLessThan(sql.findIndex((statement) => statement.includes('SET revision = $2')));
+      expect(sql.some(statement => statement.includes('WITH source AS'))).toBe(false);
 
       header.title = 'Changed title';
       header.project_name = 'Renamed project';

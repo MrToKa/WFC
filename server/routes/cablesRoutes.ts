@@ -1,3 +1,9 @@
+import {
+  captureInstallationMaterial,
+  effectiveCableMaterials,
+  materializeCableDefaultRows,
+  replaceInheritedCableMaterials,
+} from '../services/cableMaterialSnapshotService.js';
 import { withTransaction } from '../utils/transaction.js';
 import { scopeContext } from '../services/progress/scope.js';
 import { scopedCables } from '../services/equipmentCables.js';
@@ -444,6 +450,7 @@ const selectCableDetailsQuery = `
     c.materials_initialized,
     c.materials_customized,
     c.change_log,
+    ct.material_snapshot AS type_material_snapshot,
     c.created_at,
     c.updated_at,
     ct.name AS type_name,
@@ -494,6 +501,7 @@ const selectCableTypeDefaultMaterialsQuery = `
     source_kind,
     source_master_material_id,
     source_standard_material_assignment_ids,
+    current_material_id, material_snapshot, inherited_override,
     created_at,
     updated_at
   FROM cable_type_default_materials
@@ -509,6 +517,7 @@ const selectCableMaterialsQuery = `
     remarks,
     source,
     cable_type_default_material_id,
+    current_material_id, material_snapshot, origin_kind, inherited_override,
     created_at,
     updated_at
   FROM cable_materials
@@ -537,9 +546,8 @@ const selectMaterialCableTypeDetailsQuery = `
 `;
 
 const selectMaterialCableInstallationMaterialsQuery = `
-  SELECT
-    type,
-    order_measurement
+  SELECT id, type, purpose, material, description, manufacturer, part_no,
+    dimension_mm, weight_kg, unit_price, minimum_order_quantity, order_measurement, packaging, source
   FROM material_cable_installation_materials
 `;
 
@@ -743,11 +751,13 @@ const formatDateTimeCell = (value: string): Date | string => {
 };
 
 type MaterialCableInstallationMaterialMatchRow = {
+  id: string;
   type: string;
   order_measurement: MaterialCableInstallationMaterialRow['order_measurement'];
 };
 
 type CableDetailsRow = CableWithTypeRow & {
+  type_material_snapshot?: MaterialCableTypeRow | null;
   change_log?: ProjectChangeLogEntry[];
   materials_initialized: boolean;
   materials_customized: boolean;
@@ -806,6 +816,8 @@ type CableReportFilterCriteria =
   | 'delivery';
 
 type CableReportMaterialSummary = {
+  materialKey: string;
+  snapshotValues: Record<string, unknown> | null;
   name: string;
   unit: string;
   totalQuantity: number;
@@ -852,7 +864,6 @@ type SyncCableMaterialsResult = {
   summary: CableMaterialSyncSummary;
 };
 
-const CABLE_MATERIAL_SOURCE_DEFAULT = 'default' as const;
 const CABLE_MATERIAL_SOURCE_MANUAL = 'manual' as const;
 const CABLE_REPORT_NO_DELIVERY_LABEL = 'No delivery';
 
@@ -1260,7 +1271,7 @@ const findMaterialCableInstallationMaterialByType = async (
   const result = await queryable.query<MaterialCableInstallationMaterialMatchRow>(
     `
       ${selectMaterialCableInstallationMaterialsQuery}
-      WHERE lower(type) = lower($1)
+      WHERE obsolete_at IS NULL AND lower(type) = lower($1)
       LIMIT 1;
     `,
     [type],
@@ -1382,43 +1393,13 @@ const cableMaterialMatchesDefaultMaterial = (
 
 const resolveCableTypeDefaultMaterials = async (
   queryable: Queryable,
-  projectId: string,
+  _projectId: string,
   cableTypeId: string,
-  cableTypeName: string,
+  _cableTypeName: string,
 ): Promise<CableTypeDefaultMaterialRow[]> => {
-  const exactMaterials = await listCableTypeDefaultMaterials(queryable, cableTypeId);
-
-  if (exactMaterials.length > 0) {
-    return exactMaterials;
-  }
-
-  const normalizedName = normalizeComparableCableTypeName(cableTypeName);
-
-  if (normalizedName === '') {
-    return exactMaterials;
-  }
-
-  const fallbackSourceResult = await queryable.query<{ id: string }>(
-    `
-      SELECT ct.id
-      FROM cable_types ct
-      JOIN cable_type_default_materials dm ON dm.cable_type_id = ct.id
-      WHERE ct.project_id = $1
-        AND regexp_replace(lower(trim(ct.name)), '\s+', ' ', 'g') = $2
-      GROUP BY ct.id
-      ORDER BY COUNT(dm.id) DESC, ct.id ASC
-      LIMIT 1;
-    `,
-    [projectId, normalizedName],
-  );
-
-  const fallbackSource = fallbackSourceResult.rows[0];
-
-  if (!fallbackSource) {
-    return exactMaterials;
-  }
-
-  return listCableTypeDefaultMaterials(queryable, fallbackSource.id);
+  // An empty captured composition is not permission to borrow another type's
+  // defaults by name. Historical reads never consult the current catalog.
+  return listCableTypeDefaultMaterials(queryable, cableTypeId);
 };
 
 const resetCableMaterialsToCableTypeDefaults = async (
@@ -1434,47 +1415,7 @@ const resetCableMaterialsToCableTypeDefaults = async (
     cableTypeId,
     cableTypeName,
   );
-
-  await queryable.query(
-    `
-      DELETE FROM cable_materials
-      WHERE cable_id = $1;
-    `,
-    [cableId],
-  );
-
-  for (const material of defaultMaterials) {
-    await queryable.query(
-      `
-        INSERT INTO cable_materials (
-          id,
-          cable_id,
-          name,
-          quantity,
-          unit,
-          remarks,
-          source,
-          cable_type_default_material_id
-        )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8);
-      `,
-      [
-        randomUUID(),
-        cableId,
-        material.name,
-        material.quantity,
-        material.unit,
-        material.remarks,
-        CABLE_MATERIAL_SOURCE_DEFAULT,
-        material.id,
-      ],
-    );
-  }
-
-  await updateCableMaterialState(queryable, cableId, {
-    initialized: true,
-    customized: false,
-  });
+  await replaceInheritedCableMaterials(queryable, cableId, defaultMaterials);
 };
 
 const ensureCableMaterialsInitialized = async (
@@ -1491,14 +1432,17 @@ const ensureCableMaterialsInitialized = async (
     !materialsInitialized || (!materialsCustomized && existingMaterials.length === 0);
 
   if (shouldHydrateFromDefaults) {
-    await resetCableMaterialsToCableTypeDefaults(
+    const defaults = await resolveCableTypeDefaultMaterials(
       queryable,
       projectId,
-      cableId,
       cableTypeId,
       cableTypeName,
     );
-
+    await materializeCableDefaultRows(queryable, cableId, defaults, existingMaterials);
+    await updateCableMaterialState(queryable, cableId, {
+      initialized: true,
+      customized: materialsCustomized,
+    });
     return listCableMaterials(queryable, cableId);
   }
 
@@ -1520,232 +1464,65 @@ const syncCableMaterialsToCableTypeDefaults = async (
     cableTypeId,
     cableTypeName,
   );
-
-  const summary: CableMaterialSyncSummary = {
-    added: 0,
-    updated: 0,
-    removed: 0,
-    hasChanges: false,
-  };
-
-  const explicitManualMaterials: CableMaterialRow[] = [];
-  const explicitDefaultMaterials: CableMaterialRow[] = [];
-  const unlinkedDefaultMaterials: CableMaterialRow[] = [];
-  const legacyMaterials: CableMaterialRow[] = [];
-
-  for (const material of existingMaterials) {
-    if (material.source === CABLE_MATERIAL_SOURCE_MANUAL) {
-      explicitManualMaterials.push(material);
-      continue;
-    }
-
-    if (material.source === CABLE_MATERIAL_SOURCE_DEFAULT) {
-      if (material.cable_type_default_material_id) {
-        explicitDefaultMaterials.push(material);
-      } else {
-        unlinkedDefaultMaterials.push(material);
-      }
-      continue;
-    }
-
-    legacyMaterials.push(material);
-  }
-
-  const hasExplicitTracking =
-    explicitManualMaterials.length > 0 ||
-    explicitDefaultMaterials.length > 0 ||
-    unlinkedDefaultMaterials.length > 0;
-
-  if (!hasExplicitTracking && legacyMaterials.length > 0 && !materialsCustomized) {
-    summary.removed = legacyMaterials.length;
-    await resetCableMaterialsToCableTypeDefaults(
-      queryable,
-      projectId,
-      cableId,
-      cableTypeId,
-      cableTypeName,
+  const defaultsById = new Map(cableTypeDefaultMaterials.map((row) => [row.id, row]));
+  const summary: CableMaterialSyncSummary = { added: 0, updated: 0, removed: 0, hasChanges: false };
+  for (const capturedDefault of cableTypeDefaultMaterials) {
+    const existing = existingMaterials.find(
+      (row) =>
+        row.source === 'default' && row.cable_type_default_material_id === capturedDefault.id,
     );
-
-    const cableMaterials = await listCableMaterials(queryable, cableId);
-    summary.added = cableMaterials.length;
-    summary.hasChanges = summary.added > 0 || summary.removed > 0;
-
-    return {
-      cableMaterials,
-      cableTypeDefaultMaterials,
-      summary,
-    };
-  }
-
-  const explicitDefaultMaterialsById = new Map<string, CableMaterialRow[]>();
-
-  for (const material of explicitDefaultMaterials) {
-    const defaultMaterialId = material.cable_type_default_material_id;
-
-    if (!defaultMaterialId) {
-      continue;
-    }
-
-    const existing = explicitDefaultMaterialsById.get(defaultMaterialId);
-
-    if (existing) {
-      existing.push(material);
-      continue;
-    }
-
-    explicitDefaultMaterialsById.set(defaultMaterialId, [material]);
-  }
-
-  const signatureCandidateMaterials = new Map<string, CableMaterialRow[]>();
-
-  for (const material of [...unlinkedDefaultMaterials, ...legacyMaterials]) {
-    const key = buildCableMaterialComparisonKey(material);
-    const existing = signatureCandidateMaterials.get(key);
-
-    if (existing) {
-      existing.push(material);
-      continue;
-    }
-
-    signatureCandidateMaterials.set(key, [material]);
-  }
-
-  const usedMaterialIds = new Set<string>();
-
-  for (const defaultMaterial of cableTypeDefaultMaterials) {
-    const linkedMaterials = explicitDefaultMaterialsById.get(defaultMaterial.id);
-    let materialToUse = linkedMaterials?.shift();
-
-    if (!materialToUse) {
-      const candidateMaterials = signatureCandidateMaterials.get(
-        buildCableMaterialComparisonKey(defaultMaterial),
-      );
-
-      while (candidateMaterials && candidateMaterials.length > 0) {
-        const candidate = candidateMaterials.shift();
-
-        if (!candidate || usedMaterialIds.has(candidate.id)) {
-          continue;
-        }
-
-        materialToUse = candidate;
-        break;
-      }
-    }
-
-    if (!materialToUse) {
-      await queryable.query(
-        `
-          INSERT INTO cable_materials (
-            id,
-            cable_id,
-            name,
-            quantity,
-            unit,
-            remarks,
-            source,
-            cable_type_default_material_id
-          )
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8);
-        `,
-        [
-          randomUUID(),
-          cableId,
-          defaultMaterial.name,
-          defaultMaterial.quantity,
-          defaultMaterial.unit,
-          defaultMaterial.remarks,
-          CABLE_MATERIAL_SOURCE_DEFAULT,
-          defaultMaterial.id,
-        ],
-      );
+    if (!existing) {
+      await materializeCableDefaultRows(queryable, cableId, [capturedDefault], existingMaterials);
       summary.added += 1;
       continue;
     }
-
-    usedMaterialIds.add(materialToUse.id);
-
-    const needsAlignment =
-      !cableMaterialMatchesDefaultMaterial(materialToUse, defaultMaterial) ||
-      materialToUse.source !== CABLE_MATERIAL_SOURCE_DEFAULT ||
-      materialToUse.cable_type_default_material_id !== defaultMaterial.id;
-
-    if (!needsAlignment) {
+    // The owning cable's edited inherited values are a local override. Keeping
+    // the original default link also prevents adding the same occurrence twice.
+    if (existing.inherited_override) continue;
+    if (
+      cableMaterialMatchesDefaultMaterial(existing, capturedDefault) &&
+      existing.current_material_id === capturedDefault.current_material_id &&
+      JSON.stringify(existing.material_snapshot) ===
+        JSON.stringify(capturedDefault.material_snapshot)
+    )
       continue;
-    }
-
     await queryable.query(
-      `
-        UPDATE cable_materials
-        SET
-          name = $2,
-          quantity = $3,
-          unit = $4,
-          remarks = $5,
-          source = $6,
-          cable_type_default_material_id = $7,
-          updated_at = NOW()
-        WHERE id = $1;
-      `,
+      `UPDATE cable_materials SET name=$2, quantity=$3, unit=$4, remarks=$5,
+        current_material_id=$6, material_snapshot=$7::jsonb, updated_at=NOW() WHERE id=$1 AND cable_id=$8`,
       [
-        materialToUse.id,
-        defaultMaterial.name,
-        defaultMaterial.quantity,
-        defaultMaterial.unit,
-        defaultMaterial.remarks,
-        CABLE_MATERIAL_SOURCE_DEFAULT,
-        defaultMaterial.id,
+        existing.id,
+        capturedDefault.name,
+        capturedDefault.quantity,
+        capturedDefault.unit,
+        capturedDefault.remarks,
+        capturedDefault.current_material_id ?? null,
+        JSON.stringify(capturedDefault.material_snapshot ?? null),
+        cableId,
       ],
     );
-
-    if (!cableMaterialMatchesDefaultMaterial(materialToUse, defaultMaterial)) {
-      summary.updated += 1;
-    }
+    summary.updated += 1;
   }
-
-  const defaultMaterialIdsToRemove = [...explicitDefaultMaterials, ...unlinkedDefaultMaterials]
-    .filter((material) => !usedMaterialIds.has(material.id))
-    .map((material) => material.id);
-
-  if (defaultMaterialIdsToRemove.length > 0) {
-    await queryable.query(
-      `
-        DELETE FROM cable_materials
-        WHERE id = ANY($1::uuid[]);
-      `,
-      [defaultMaterialIdsToRemove],
-    );
-    summary.removed += defaultMaterialIdsToRemove.length;
+  const stale = existingMaterials.filter(
+    (row) =>
+      row.origin_kind === 'catalog-inherited' &&
+      !row.inherited_override &&
+      (!row.cable_type_default_material_id ||
+        !defaultsById.has(row.cable_type_default_material_id)),
+  );
+  if (stale.length > 0) {
+    await queryable.query('DELETE FROM cable_materials WHERE cable_id=$1 AND id=ANY($2::uuid[])', [
+      cableId,
+      stale.map((row) => row.id),
+    ]);
+    summary.removed = stale.length;
   }
-
-  const legacyMaterialIdsToMarkManual = legacyMaterials
-    .filter((material) => !usedMaterialIds.has(material.id))
-    .map((material) => material.id);
-
-  if (legacyMaterialIdsToMarkManual.length > 0) {
-    await queryable.query(
-      `
-        UPDATE cable_materials
-        SET
-          source = $2,
-          cable_type_default_material_id = NULL,
-          updated_at = NOW()
-        WHERE id = ANY($1::uuid[]);
-      `,
-      [legacyMaterialIdsToMarkManual, CABLE_MATERIAL_SOURCE_MANUAL],
-    );
-  }
-
   await updateCableMaterialState(queryable, cableId, {
     initialized: true,
-    customized: explicitManualMaterials.length + legacyMaterialIdsToMarkManual.length > 0,
+    customized: materialsCustomized,
   });
-
-  const cableMaterials = await listCableMaterials(queryable, cableId);
-  summary.hasChanges = summary.added > 0 || summary.updated > 0 || summary.removed > 0;
-
+  summary.hasChanges = summary.added + summary.updated + summary.removed > 0;
   return {
-    cableMaterials,
+    cableMaterials: await listCableMaterials(queryable, cableId),
     cableTypeDefaultMaterials,
     summary,
   };
@@ -1787,6 +1564,8 @@ const listCableMaterialsByCableIds = async (
 const roundReportQuantity = (value: number): number => Math.round(value * 1000) / 1000;
 
 type CableReportMaterialSummaryAccumulator = {
+  materialKey: string;
+  snapshotValues: Record<string, unknown> | null;
   name: string;
   unit: string;
   totalQuantity: number;
@@ -1895,13 +1674,29 @@ const addCableToReportAccumulator = (
       }
     }
 
-    const materialKey = `${materialName.toLowerCase()}::${outputUnit}`;
+    const snapshot = material.material_snapshot?.values;
+    // Keep distinct captured descriptions separate without exposing commercial terms in the report.
+    const snapshotValues = snapshot ? {
+      type: snapshot.type,
+      purpose: snapshot.purpose,
+      material: snapshot.material,
+      description: snapshot.description,
+      manufacturer: snapshot.manufacturer,
+      part_no: snapshot.part_no,
+    } : null;
+    const materialKey = JSON.stringify([
+      material.current_material_id ?? materialName.toLowerCase(),
+      outputUnit,
+      snapshotValues,
+    ]);
     const existingMaterialSummary = cableTypeSummary.materials.get(materialKey);
     const materialSummary =
       existingMaterialSummary ??
       (() => {
         const next = {
           name: materialName,
+          materialKey,
+          snapshotValues,
           unit: outputUnit,
           totalQuantity: 0,
           cableCount: 0,
@@ -1950,6 +1745,8 @@ const finalizeCableReportAccumulator = (
         })
         .map((material) => ({
           name: material.name,
+          materialKey: material.materialKey,
+          snapshotValues: material.snapshotValues,
           unit: material.unit,
           totalQuantity: roundReportQuantity(material.totalQuantity),
           cableCount: material.cableCount,
@@ -2003,12 +1800,13 @@ const buildCableReportSummary = async (
     const designLength = parseInstallLength(cable.design_length);
 
     const existingMaterials = cableMaterialsByCableId.get(cable.id) ?? [];
-    const shouldUseDefaultMaterials =
-      !cable.materials_initialized ||
-      (!cable.materials_customized && existingMaterials.length === 0);
-    const materials = shouldUseDefaultMaterials
-      ? await getDefaultMaterials(cable)
-      : existingMaterials;
+    const materials = effectiveCableMaterials(
+      cable.id,
+      existingMaterials,
+      await getDefaultMaterials(cable),
+      cable.materials_initialized,
+      cable.materials_customized,
+    );
 
     addCableToReportAccumulator(totalAccumulator, cable, designLength, materials);
 
@@ -2062,6 +1860,7 @@ const buildCableReportMaterialTotals = (
   totalQuantity: number;
   cableCount: number;
   note: string;
+  snapshotValues: Record<string, unknown> | null;
 }> => {
   const grouped = new Map<
     string,
@@ -2071,12 +1870,13 @@ const buildCableReportMaterialTotals = (
       totalQuantity: number;
       cableCount: number;
       missingDesignLengthCount: number;
+      snapshotValues: Record<string, unknown> | null;
     }
   >();
 
   for (const cableTypeSummary of summary.cableTypeSummaries) {
     for (const material of cableTypeSummary.materials) {
-      const key = `${material.name.toLowerCase()}::${material.unit}`;
+      const key = material.materialKey;
       const existing = grouped.get(key);
 
       if (existing) {
@@ -2088,6 +1888,7 @@ const buildCableReportMaterialTotals = (
 
       grouped.set(key, {
         name: material.name,
+        snapshotValues: material.snapshotValues,
         unit: material.unit,
         totalQuantity: material.totalQuantity,
         cableCount: material.cableCount,
@@ -2099,6 +1900,7 @@ const buildCableReportMaterialTotals = (
   return Array.from(grouped.values())
     .map((material) => ({
       name: material.name,
+      snapshotValues: material.snapshotValues,
       unit: material.unit,
       totalQuantity: roundReportQuantity(material.totalQuantity),
       cableCount: material.cableCount,
@@ -2169,7 +1971,7 @@ const buildCableTypeReportRows = (
   cableTypeSummaries.map((cableTypeSummary) => {
     const metadata = cableTypeMetadataById.get(cableTypeSummary.cableTypeId);
     const materialDetails = metadata
-      ? materialCableTypeDetailsByName.get(
+      ? metadata.type_material_snapshot ?? materialCableTypeDetailsByName.get(
           normalizeComparableCableTypeName(metadata.type_name ?? ''),
         )
       : null;
@@ -2210,7 +2012,7 @@ const buildCableMaterialReportRows = (
   materialInstallationDetailsByType: Map<string, MaterialCableInstallationMaterialRow>,
 ): Array<Array<string | number>> =>
   materialTotals.map((material) => {
-    const metadata = materialInstallationDetailsByType.get(
+    const metadata = (material.snapshotValues as MaterialCableInstallationMaterialRow | null) ?? materialInstallationDetailsByType.get(
       normalizeComparableCableTypeName(material.name),
     );
 
@@ -2954,7 +2756,7 @@ cablesRouter.get('/:cableId/details', async (req: Request, res: Response): Promi
 
   try {
     client = await pool.connect();
-    await client.query(req.canEditProject ? 'BEGIN' : 'BEGIN READ ONLY');
+    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
 
     const cable = await findProjectCableById(client, projectId, cableId);
 
@@ -2964,22 +2766,15 @@ cablesRouter.get('/:cableId/details', async (req: Request, res: Response): Promi
       return;
     }
 
-    const cableMaterials = req.canEditProject
-      ? await ensureCableMaterialsInitialized(
-          client,
-          projectId,
-          cable.id,
-          cable.cable_type_id,
-          cable.type_name,
-          cable.materials_initialized,
-          cable.materials_customized,
-        )
-      : await listCableMaterials(client, cable.id);
-
-    const [materialCableType, cableTypeDefaultMaterials] = await Promise.all([
-      findMaterialCableTypeDetailsByName(client, cable.type_name),
+    const [materialCableType, cableTypeDefaultMaterials, existingMaterials] = await Promise.all([
+      cable.type_material_snapshot ?? findMaterialCableTypeDetailsByName(client, cable.type_name),
       resolveCableTypeDefaultMaterials(client, projectId, cable.cable_type_id, cable.type_name),
+      listCableMaterials(client, cable.id),
     ]);
+    const cableMaterials = effectiveCableMaterials(
+      cable.id, existingMaterials, cableTypeDefaultMaterials,
+      cable.materials_initialized, cable.materials_customized,
+    );
 
     await client.query('COMMIT');
 
@@ -3170,9 +2965,9 @@ cablesRouter.post(
             unit,
             remarks,
             source,
-            cable_type_default_material_id
+            cable_type_default_material_id, current_material_id, material_snapshot, origin_kind
           )
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'cable-added')
           RETURNING
             id,
             cable_id,
@@ -3182,6 +2977,7 @@ cablesRouter.post(
             remarks,
             source,
             cable_type_default_material_id,
+            current_material_id, material_snapshot, origin_kind, inherited_override,
             created_at,
             updated_at;
         `,
@@ -3198,6 +2994,8 @@ cablesRouter.post(
           normalizeOptionalString(remarks ?? null),
           CABLE_MATERIAL_SOURCE_MANUAL,
           null,
+          materialCableInstallationMaterial.id,
+          captureInstallationMaterial(materialCableInstallationMaterial),
         ],
       );
 
@@ -3283,11 +3081,12 @@ cablesRouter.patch(
       );
 
       const { name, quantity, unit, remarks } = parseResult.data;
+      const previous = existingMaterials.find(row => row.id === materialId);
       const fields: string[] = [];
       const values: Array<string | number | null> = [];
       let index = 1;
 
-      if (name !== undefined) {
+      if (name !== undefined && name.trim() !== previous?.name) {
         const materialCableInstallationMaterial = await findMaterialCableInstallationMaterialByType(
           client,
           name,
@@ -3303,6 +3102,12 @@ cablesRouter.patch(
 
         fields.push(`name = $${index++}`);
         values.push(materialCableInstallationMaterial.type);
+        if (previous?.name !== materialCableInstallationMaterial.type) {
+          fields.push(`current_material_id = $${index++}`, `material_snapshot = $${index++}::jsonb`);
+          values.push(materialCableInstallationMaterial.id, JSON.stringify(
+            captureInstallationMaterial(materialCableInstallationMaterial, previous?.material_snapshot),
+          ));
+        }
       }
 
       if (quantity !== undefined) {
@@ -3320,7 +3125,7 @@ cablesRouter.patch(
         values.push(normalizeOptionalString(remarks ?? null));
       }
 
-      fields.push('updated_at = NOW()');
+      fields.push("inherited_override = (source IS NOT DISTINCT FROM 'default')", 'updated_at = NOW()');
 
       const result = await client.query<CableMaterialRow>(
         `
@@ -3337,6 +3142,7 @@ cablesRouter.patch(
             remarks,
             source,
             cable_type_default_material_id,
+            current_material_id, material_snapshot, origin_kind, inherited_override,
             created_at,
             updated_at;
         `,
@@ -4399,7 +4205,7 @@ cablesRouter.get('/export', authenticate, async (req: Request, res: Response): P
       const reportRows = reportResult.rows;
       const materialCableTypeDetailsByName = await listMaterialCableTypeDetailsByNames(
         pool,
-        reportRows.map((row: CableDetailsRow) => row.type_name ?? ''),
+        reportRows.filter(row => !row.type_material_snapshot).map(row => row.type_name ?? ''),
       );
       const summary = await buildCableReportSummary(pool, projectId, reportRows);
       const reportSections: CableReportDeliverySummary[] =
@@ -4421,7 +4227,7 @@ cablesRouter.get('/export', authenticate, async (req: Request, res: Response): P
       const materialInstallationDetailsByType =
         await listMaterialCableInstallationMaterialDetailsByTypes(
           pool,
-          materialTotals.map((material) => material.name),
+          materialTotals.filter(material => !material.snapshotValues).map(material => material.name),
         );
       const cableTypeMetadataById = new Map<string, CableDetailsRow>();
 

@@ -1362,6 +1362,75 @@ describe.skipIf(process.env.WFC_EQUIPMENT_POSTGRES !== '1')('Equipment HTTP and 
       body: body ? JSON.stringify(body) : undefined,
     });
   }
+  it('retains the chosen tray and support values when the catalog changes', async () => {
+    const type = 'Tray ' + randomUUID();
+    const supportId = randomUUID();
+    await pool.query('INSERT INTO material_trays(id,tray_type,weight_kg_per_m) VALUES($1,$2,3)', [randomUUID(), type]);
+    await pool.query('INSERT INTO material_supports(id,support_type,weight_kg) VALUES($1,$2,4)', [supportId, type]);
+    const created = await scopeRequest('trays', 'POST', { name: 'TR-001', type });
+    expect(created.status).toBe(201);
+    const tray = (await created.json()).tray;
+    expect(tray.materialSnapshot.material.weightKgPerM).toBe(3);
+    const { syncProjectSupportSnapshots } = await import('../services/projectCatalogSnapshotService.js');
+    const { withTransaction } = await import('../utils/transaction.js');
+    const assign = (distance: number) => withTransaction(client =>
+      syncProjectSupportSnapshots(client, project, { [type]: { distance, supportId } }),
+    );
+    await assign(2);
+    await pool.query('UPDATE material_trays SET weight_kg_per_m=9 WHERE tray_type=$1', [type]);
+    await pool.query('UPDATE material_supports SET weight_kg=10 WHERE id=$1', [supportId]);
+    await assign(3);
+    const updated = await scopeRequest('trays/' + tray.id, 'PATCH', { type, lengthMm: 5000 });
+    expect(updated.status).toBe(200);
+    expect((await updated.json()).tray.materialSnapshot.material.weightKgPerM).toBe(3);
+    const { rows } = await pool.query(
+      'SELECT support_snapshot FROM project_support_distances WHERE project_id=$1 AND tray_type=$2',
+      [project, type],
+    );
+    expect(rows[0].support_snapshot.material.weightKg).toBe(4);
+  });
+
+  it('isolates default materials, rejects stale edits and replays a committed addition once', async () => {
+    const id = await cable(1, 'PT', 'JB');
+    const type = (await pool.query('SELECT cable_type_id FROM cables WHERE id=$1', [id])).rows[0].cable_type_id;
+    const blocked = await scopeRequest('cable-types/' + type + '?onlyIfUnused=true', 'DELETE');
+    expect(blocked.status).toBe(409);
+    const sourceMaterialId = randomUUID();
+    await pool.query(
+      'INSERT INTO material_cable_installation_materials(id,type,manufacturer) VALUES($1,$2,$3)',
+      [sourceMaterialId, 'Clamp ' + sourceMaterialId, 'Original'],
+    );
+    const add = (key: string) => fetch(
+      origin + '/api/projects/' + project + '/cable-types/' + type + '/default-materials',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + tokens.get('admin'),
+          'Content-Type': 'application/json',
+          'If-Match': '0',
+          'Idempotency-Key': key,
+        },
+        body: JSON.stringify({ sourceMaterialId }),
+      },
+    );
+    const key = randomUUID();
+    const first = await add(key);
+    expect(first.status).toBe(201);
+    const saved = await first.json();
+    expect((await (await add(key)).json()).defaultMaterial.id).toBe(saved.defaultMaterial.id);
+    expect((await add(randomUUID())).status).toBe(409);
+    await pool.query("UPDATE material_cable_installation_materials SET manufacturer='New' WHERE id=$1", [sourceMaterialId]);
+    const read = async () => (await (await scopeRequest('cables/' + id + '/details')).json()).cableMaterials;
+    const materials = await read();
+    expect(materials).toHaveLength(1);
+    expect(materials[0].materialSnapshot.values.manufacturer).toBe('Original');
+    expect(await read()).toEqual(materials);
+    expect((await pool.query('SELECT 1 FROM cable_materials WHERE cable_id=$1', [id])).rowCount).toBe(0);
+    const patch = await scopeRequest('cables/' + id + '/materials/' + materials[0].id, 'PATCH', { quantity: 3 });
+    expect(patch.status).toBe(200);
+    expect(await read()).toMatchObject([{ id: materials[0].id, quantity: 3, inheritedOverride: true }]);
+  });
+
   async function progress(day: string, options = '') {
     const response = await scopeRequest('progress/overview?asOf=' + day + options);
     expect(response.status).toBe(200);

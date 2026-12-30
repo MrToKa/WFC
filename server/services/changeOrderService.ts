@@ -156,133 +156,6 @@ const normalizeText = (value: string | null | undefined): string | null => {
   return trimmed === '' ? null : trimmed;
 };
 
-export const synchronizeChangeOrderMaterialOrdering = async (
-  queryable: Pick<PoolClient, 'query'> | typeof pool,
-  projectId: string,
-  documentType: ChangeOrderDocumentType,
-  changeOrderId: string,
-): Promise<void> => {
-  // Keep commercial ordering fields aligned with the referenced catalog row.
-  // An inherited row's unit is its Standard Material consumption unit (pcs or
-  // pcs/m). A manual row follows order_measurement unless its unit was explicitly
-  // customized in the Change Order.
-  await queryable.query(
-    `WITH source AS (
-       SELECT
-         'cable-type'::text AS source_catalog,
-         id,
-         minimum_order_quantity,
-         order_measurement,
-         packaging
-       FROM material_cable_types
-       UNION ALL
-       SELECT
-         'cable-installation-material'::text,
-         id,
-         minimum_order_quantity,
-         order_measurement,
-         packaging
-       FROM material_cable_installation_materials
-       UNION ALL
-       SELECT
-         'tray-installation-material'::text,
-         id,
-         minimum_order_quantity,
-         order_measurement,
-         packaging
-       FROM material_tray_installation_materials
-       UNION ALL
-       SELECT
-         'instrument'::text,
-         id,
-         minimum_order_quantity,
-         order_measurement,
-         packaging
-       FROM material_instruments
-       UNION ALL
-       SELECT
-         'instrument-installation-material'::text,
-         id,
-         minimum_order_quantity,
-         order_measurement,
-         packaging
-       FROM material_instrument_installation_materials
-       UNION ALL
-       SELECT
-         'tray'::text,
-         id,
-         minimum_order_quantity,
-         order_measurement,
-         packaging
-       FROM material_trays
-       UNION ALL
-       SELECT
-         'support'::text,
-         id,
-         minimum_order_quantity,
-         order_measurement,
-         packaging
-       FROM material_supports
-     )
-     UPDATE project_change_order_items item
-     SET
-       unit = CASE
-         WHEN item.line_kind = 'manual'
-           AND (
-             item.order_measurement IS NULL OR
-             item.unit IS NOT DISTINCT FROM item.order_measurement
-           )
-         THEN source.order_measurement
-         ELSE item.unit
-       END,
-       minimum_order_quantity = source.minimum_order_quantity,
-       order_measurement = source.order_measurement,
-       packaging = source.packaging,
-       packaging_quantity = source.minimum_order_quantity,
-       packaging_unit = source.order_measurement,
-       ordered_quantity = CASE
-         WHEN item.order_quantity > 0
-         THEN CEIL(item.order_quantity / source.minimum_order_quantity)
-         ELSE 0
-       END,
-       ordered_unit = source.packaging,
-       updated_at = NOW()
-     FROM source
-      WHERE item.change_order_id = $1
-        AND EXISTS (
-          SELECT 1
-          FROM project_change_orders change_order
-          WHERE change_order.id = item.change_order_id
-            AND change_order.project_id = $2
-            AND change_order.document_type = $3
-        )
-        AND item.source_catalog = source.source_catalog
-       AND item.source_material_id = source.id
-       AND (
-         (
-           item.line_kind = 'manual' AND
-           (
-             item.order_measurement IS NULL OR
-             item.unit IS NOT DISTINCT FROM item.order_measurement
-           ) AND
-           item.unit IS DISTINCT FROM source.order_measurement
-         ) OR
-         item.minimum_order_quantity IS DISTINCT FROM source.minimum_order_quantity OR
-         item.order_measurement IS DISTINCT FROM source.order_measurement OR
-         item.packaging IS DISTINCT FROM source.packaging OR
-         item.packaging_quantity IS DISTINCT FROM source.minimum_order_quantity OR
-         item.packaging_unit IS DISTINCT FROM source.order_measurement OR
-         item.ordered_quantity IS DISTINCT FROM CASE
-           WHEN item.order_quantity > 0
-           THEN CEIL(item.order_quantity / source.minimum_order_quantity)
-           ELSE 0
-         END OR
-         item.ordered_unit IS DISTINCT FROM source.packaging
-       )`,
-    [changeOrderId, projectId, documentType],
-  );
-};
-
 export const listChangeOrders = async (
   projectId: string,
   documentType: ChangeOrderDocumentType,
@@ -1284,7 +1157,7 @@ export const applyChangeOrderMaterials = async (
         delete snapshot.revisions;
         delete snapshot.latestRevision;
         // Freeze the complete previous document under the existing row lock,
-        // before catalog synchronization and any material changes.
+        // before any material changes.
         await client.query(
           `INSERT INTO project_change_order_revisions (change_order_id, revision, snapshot)
            VALUES ($1, $2, $3::jsonb)`,
@@ -1298,7 +1171,7 @@ export const applyChangeOrderMaterials = async (
         [changeOrderId, revision, input.reportDate ?? null],
       );
     }
-    await synchronizeChangeOrderMaterialOrdering(client, projectId, documentType, changeOrderId);
+    // Revisions use the commercial terms captured when each item was added.
     for (const operation of input.operations) {
       const context: MaterialMutationContext = {
         client,

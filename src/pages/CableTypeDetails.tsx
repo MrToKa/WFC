@@ -419,6 +419,7 @@ export const CableTypeDetails = () => {
         const changeLog = previous.cableType.changeLog ?? [];
         return {
           ...previous,
+          mutationRevision: previous.mutationRevision === undefined ? undefined : previous.mutationRevision + 1,
           defaultMaterials: sortDefaultMaterials(updateMaterials(previous.defaultMaterials)),
           cableType: {
             ...previous.cableType,
@@ -439,7 +440,7 @@ export const CableTypeDetails = () => {
     try {
       const response = await createCableTypeDefaultMaterial(token, projectId, cableTypeId, {
         sourceMaterialId: choice.id,
-      });
+      }, details?.mutationRevision);
       applyDefaultMaterialChange(
         cableTypeId,
         (materials) => [...materials, response.defaultMaterial],
@@ -494,6 +495,7 @@ export const CableTypeDetails = () => {
           cableTypeId,
           editingDefaultMaterialId,
           { quantity: input.quantity, unit: input.unit, remarks: input.remarks },
+          details?.mutationRevision,
         );
 
         applyDefaultMaterialChange(
@@ -568,6 +570,7 @@ export const CableTypeDetails = () => {
           projectId,
           cableTypeId,
           material.id,
+          details?.mutationRevision,
         );
         applyDefaultMaterialChange(
           cableTypeId,
@@ -586,7 +589,7 @@ export const CableTypeDetails = () => {
         setPendingDefaultMaterialId(null);
       }
     },
-    [applyDefaultMaterialChange, cableTypeId, canEdit, projectId, showToast, token],
+    [applyDefaultMaterialChange, cableTypeId, canEdit, details?.mutationRevision, projectId, showToast, token],
   );
 
   const handleExportDefaultMaterials = useCallback(async () => {

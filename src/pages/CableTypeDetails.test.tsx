@@ -77,6 +77,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   auth.isAdmin = false;
   vi.mocked(fetchCableTypeDetails).mockResolvedValue({
+    mutationRevision: 7,
     cableType: {
       id: 'type',
       projectId: 'project',
@@ -184,7 +185,7 @@ it('adds a database cable installation material and opens its editor without rel
   await waitFor(() =>
     expect(createCableTypeDefaultMaterial).toHaveBeenCalledWith('token', 'project', 'type', {
       sourceMaterialId: 'cleat-id',
-    }),
+    }, 7),
   );
   const editor = await screen.findByRole('dialog', { name: 'Edit default material' });
   expect(within(editor).getByLabelText('Material')).toHaveValue('Cleat');
@@ -242,6 +243,7 @@ it('edits quantity and remarks without changing the selected database material',
       'type',
       'default',
       { quantity: 4, unit: 'pcs', remarks: 'Updated' },
+      7,
     ),
   );
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());

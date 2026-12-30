@@ -37,7 +37,8 @@ export const ensureProjectExists = async (
               jsonb_build_object(
                 'distance', d.support_distance,
                 'supportId', d.support_id,
-                'supportType', s.support_type
+                'supportType', COALESCE(d.support_snapshot->'material'->>'type', s.support_type),
+                'supportSnapshot', d.support_snapshot->'material'
               )
             )
             FROM project_support_distances d

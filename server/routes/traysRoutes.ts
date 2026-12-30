@@ -1,3 +1,5 @@
+import { captureTrayMaterialSnapshot, sameTraySelection } from '../services/projectCatalogSnapshotService.js';
+import { respondToMutationError } from '../services/mutationService.js';
 import { rememberMeasurements } from '../services/trayOverview.js';
 import type { PoolClient } from 'pg';
 import { randomUUID } from 'crypto';
@@ -97,6 +99,7 @@ const selectTraysQuery = `
     project_id,
     name,
     tray_type,
+    material_snapshot,
     purpose,
     width_mm,
     height_mm,
@@ -524,9 +527,10 @@ traysRouter.post(
             height_mm,
             length_mm,
             use_trefoil_clamps,
-            trefoil_clamp_spacing_mm
+            trefoil_clamp_spacing_mm,
+            material_snapshot
           )
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
           RETURNING
             id,
             project_id,
@@ -542,6 +546,7 @@ traysRouter.post(
             grounding_cable_type_id,
             use_trefoil_clamps,
             trefoil_clamp_spacing_mm,
+            material_snapshot,
             created_at,
             updated_at;
         `,
@@ -556,6 +561,7 @@ traysRouter.post(
           lengthMm ?? null,
           useTrefoilClamps ?? false,
           trefoilClampSpacingMm ?? 600,
+          await captureTrayMaterialSnapshot(client, normalizeOptionalString(type ?? null)),
         ],
       );
 
@@ -564,6 +570,7 @@ traysRouter.post(
       res.status(201).json({ tray: mapTrayRow(result.rows[0]) });
     } catch (error) {
       await client?.query('ROLLBACK').catch(() => undefined);
+      if (respondToMutationError(error, res)) return;
       if (
         typeof error === 'object' &&
         error !== null &&
@@ -725,6 +732,11 @@ traysRouter.patch(
         res.status(404).json({ error: 'Tray not found' });
         return;
       }
+      if (type !== undefined && !sameTraySelection(previous.rows[0].tray_type, type)) {
+        const captured = await captureTrayMaterialSnapshot(client, normalizeOptionalString(type));
+        fields.push(`material_snapshot = $${index++}::jsonb`);
+        values.push(captured ? JSON.stringify(captured) : null);
+      }
       if (lengthSource === 'auto') {
         const oldLengthMm = toNumberOrNull(previous.rows[0].length_mm);
         if (previous.rows[0].length_source !== 'auto' && oldLengthMm !== null && approvedManualLengthMm !== oldLengthMm) {
@@ -767,6 +779,7 @@ traysRouter.patch(
             grounding_cable_type_id,
             use_trefoil_clamps,
             trefoil_clamp_spacing_mm,
+            material_snapshot,
             change_log,
             created_at,
             updated_at;
@@ -788,6 +801,7 @@ traysRouter.patch(
       res.json({ tray: mapTrayRow(tray) });
     } catch (error) {
       await client?.query('ROLLBACK').catch(() => undefined);
+      if (respondToMutationError(error, res)) return;
       if (error instanceof TrayAutoLengthError || error instanceof PathFinderError) {
         res.status(error.status).json({ error: error.message, code: error.code });
         return;
@@ -1008,48 +1022,6 @@ traysRouter.post(
       return;
     }
 
-    const materialDimensionsByType = new Map<
-      string,
-      { width: number | null; height: number | null }
-    >();
-
-    const materialTypeKeys = Array.from(
-      new Set(
-        prepared.map((row) => row.typeKey).filter((typeKey): typeKey is string => Boolean(typeKey)),
-      ),
-    );
-
-    if (materialTypeKeys.length > 0) {
-      // Enrich tray imports with catalog dimensions when a matching type exists.
-      try {
-        const result = await pool.query<{
-          tray_type: string;
-          width_mm: string | number | null;
-          height_mm: string | number | null;
-        }>(
-          `
-            SELECT
-              tray_type,
-              width_mm,
-              height_mm
-            FROM material_trays
-            WHERE LOWER(tray_type) = ANY($1::text[]);
-          `,
-          [materialTypeKeys],
-        );
-
-        for (const row of result.rows) {
-          const key = row.tray_type.toLowerCase();
-          materialDimensionsByType.set(key, {
-            width: toNumberOrNull(row.width_mm),
-            height: toNumberOrNull(row.height_mm),
-          });
-        }
-      } catch (error) {
-        console.error('Fetch material tray dimensions error', error);
-      }
-    }
-
     let client: PoolClient | undefined;
 
     try {
@@ -1072,13 +1044,18 @@ traysRouter.post(
         existingMap.set(existing.name.toLowerCase(), existing);
       }
 
+      const capturedByType = new Map<string, Awaited<ReturnType<typeof captureTrayMaterialSnapshot>>>();
       for (const row of prepared) {
-        const dimensions =
-          row.typeKey !== null ? materialDimensionsByType.get(row.typeKey) : undefined;
-        const widthMm = dimensions?.width ?? row.width ?? null;
-        const heightMm = dimensions?.height ?? row.height ?? null;
-
         const existing = existingMap.get(row.key);
+        const unchanged = existing && sameTraySelection(existing.tray_type, row.type);
+        if (!unchanged && row.typeKey && !capturedByType.has(row.typeKey)) {
+          capturedByType.set(row.typeKey, await captureTrayMaterialSnapshot(client, row.type));
+        }
+        const captured = unchanged
+          ? existing.material_snapshot ?? null
+          : capturedByType.get(row.typeKey ?? '') ?? null;
+        const widthMm = unchanged ? row.width ?? existing.width_mm : captured?.material.widthMm ?? row.width;
+        const heightMm = unchanged ? row.height ?? existing.height_mm : captured?.material.heightMm ?? row.height;
 
         if (existing) {
           const updated = await client.query<TrayRow>(
@@ -1086,6 +1063,7 @@ traysRouter.post(
               UPDATE trays
               SET
                 tray_type = $1,
+                material_snapshot = $7,
                 purpose = $2,
                 width_mm = $3,
                 height_mm = $4,
@@ -1096,7 +1074,7 @@ traysRouter.post(
               WHERE id = $6
               RETURNING *;
             `,
-            [row.type, row.purpose, widthMm, heightMm, row.length, existing.id],
+            [row.type, row.purpose, widthMm, heightMm, row.length, existing.id, captured],
           );
           await synchronizeSubstituteTrayProfile(client, existing, updated.rows[0], req.userId!);
           await recordTrayChanges(client, req.userId!, existing, updated.rows[0]);
@@ -1112,9 +1090,9 @@ traysRouter.post(
                 purpose,
                 width_mm,
                 height_mm,
-                length_mm
+                length_mm, material_snapshot
               )
-              VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
               RETURNING *;
             `,
             [
@@ -1126,6 +1104,7 @@ traysRouter.post(
               widthMm,
               heightMm,
               row.length,
+              captured,
             ],
           );
           await recordTrayChanges(client, req.userId!, null, inserted.rows[0]);
@@ -1136,6 +1115,7 @@ traysRouter.post(
       await client.query('COMMIT');
     } catch (error) {
       await client?.query('ROLLBACK').catch(() => undefined);
+      if (respondToMutationError(error, res)) return;
       console.error('Import trays error', error);
       if (error instanceof PathFinderError) {
         res.status(error.status).json({ error: error.message, code: error.code });

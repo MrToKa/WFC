@@ -64,7 +64,7 @@ export async function deleteCableType(
   projectId: string,
   cableTypeId: string,
 ): Promise<void> {
-  await request<void>(`/api/projects/${projectId}/cable-types/${cableTypeId}`, {
+  await request<void>(`/api/projects/${projectId}/cable-types/${cableTypeId}?onlyIfUnused=true`, {
     method: 'DELETE',
     token,
   });
@@ -159,12 +159,14 @@ export async function createCableTypeDefaultMaterial(
   projectId: string,
   cableTypeId: string,
   data: CableTypeDefaultMaterialInput,
+  expectedRevision?: number,
 ): Promise<CableTypeDefaultMaterialMutationResult> {
   return request<CableTypeDefaultMaterialMutationResult>(
     `/api/projects/${projectId}/cable-types/${cableTypeId}/default-materials`,
     {
       method: 'POST',
       token,
+      expectedRevision,
       body: data,
     },
   );
@@ -176,12 +178,14 @@ export async function updateCableTypeDefaultMaterial(
   cableTypeId: string,
   defaultMaterialId: string,
   data: CableTypeDefaultMaterialUpdateInput,
+  expectedRevision?: number,
 ): Promise<CableTypeDefaultMaterialMutationResult> {
   return request<CableTypeDefaultMaterialMutationResult>(
     `/api/projects/${projectId}/cable-types/${cableTypeId}/default-materials/${defaultMaterialId}`,
     {
       method: 'PATCH',
       token,
+      expectedRevision,
       body: data,
     },
   );
@@ -192,12 +196,14 @@ export async function deleteCableTypeDefaultMaterial(
   projectId: string,
   cableTypeId: string,
   defaultMaterialId: string,
+  expectedRevision?: number,
 ): Promise<{ changeLogEntry: ProjectChangeLogEntry | null }> {
   return request<{ changeLogEntry: ProjectChangeLogEntry | null }>(
     `/api/projects/${projectId}/cable-types/${cableTypeId}/default-materials/${defaultMaterialId}`,
     {
       method: 'DELETE',
       token,
+      expectedRevision,
     },
   );
 }

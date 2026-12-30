@@ -1,3 +1,4 @@
+import { initializeProjectMaterialSnapshots } from './services/projectMaterialSchema.js';
 import { initializeProgressIssues } from './services/progress/issueSchema.js';
 import { initializeCableScope } from './services/progress/scopeSchema.js';
 import { initializeReportCatalog } from './services/reportCatalog.js';
@@ -2204,119 +2205,6 @@ export async function initializeDatabase(): Promise<void> {
       AND child.revision_number IS DISTINCT FROM parent.revision_number;
   `);
 
-  // Existing Change Order rows stay linked to their catalog entries for
-  // commercial ordering metadata. Inherited rows keep their Standard Material
-  // consumption unit (pcs or pcs/m). Manual rows use the catalog measurement
-  // unless their unit was explicitly customized in the Change Order.
-  await pool.query(`
-    WITH source AS (
-      SELECT
-        'cable-type'::text AS source_catalog,
-        id,
-        minimum_order_quantity,
-        order_measurement,
-        packaging
-      FROM material_cable_types
-      UNION ALL
-      SELECT
-        'cable-installation-material'::text,
-        id,
-        minimum_order_quantity,
-        order_measurement,
-        packaging
-      FROM material_cable_installation_materials
-      UNION ALL
-      SELECT
-        'tray-installation-material'::text,
-        id,
-        minimum_order_quantity,
-        order_measurement,
-        packaging
-      FROM material_tray_installation_materials
-      UNION ALL
-      SELECT
-        'instrument'::text,
-        id,
-        minimum_order_quantity,
-        order_measurement,
-        packaging
-      FROM material_instruments
-      UNION ALL
-      SELECT
-        'instrument-installation-material'::text,
-        id,
-        minimum_order_quantity,
-        order_measurement,
-        packaging
-      FROM material_instrument_installation_materials
-      UNION ALL
-      SELECT
-        'tray'::text,
-        id,
-        minimum_order_quantity,
-        order_measurement,
-        packaging
-      FROM material_trays
-      UNION ALL
-      SELECT
-        'support'::text,
-        id,
-        minimum_order_quantity,
-        order_measurement,
-        packaging
-      FROM material_supports
-    )
-    UPDATE project_change_order_items item
-    SET
-      unit = CASE
-        WHEN item.line_kind = 'manual'
-          AND (
-            item.order_measurement IS NULL OR
-            item.unit IS NOT DISTINCT FROM item.order_measurement
-          )
-        THEN source.order_measurement
-        ELSE item.unit
-      END,
-      minimum_order_quantity = source.minimum_order_quantity,
-      order_measurement = source.order_measurement,
-      packaging = source.packaging,
-      packaging_quantity = source.minimum_order_quantity,
-      packaging_unit = source.order_measurement,
-      ordered_quantity = CASE
-        WHEN item.order_quantity > 0
-        THEN CEIL(item.order_quantity / source.minimum_order_quantity)
-        ELSE 0
-      END,
-      ordered_unit = source.packaging,
-      updated_at = NOW()
-    FROM source
-    WHERE item.source_catalog = source.source_catalog
-      AND item.source_material_id = source.id
-      AND (
-        (
-          item.line_kind = 'manual' AND
-          (
-            item.order_measurement IS NULL OR
-            item.unit IS NOT DISTINCT FROM item.order_measurement
-          ) AND
-          item.unit IS DISTINCT FROM source.order_measurement
-        ) OR
-        item.minimum_order_quantity IS DISTINCT FROM source.minimum_order_quantity OR
-        item.order_measurement IS DISTINCT FROM source.order_measurement OR
-        item.packaging IS DISTINCT FROM source.packaging OR
-        item.packaging_quantity IS DISTINCT FROM source.minimum_order_quantity OR
-        item.packaging_unit IS DISTINCT FROM source.order_measurement OR
-        item.ordered_quantity IS DISTINCT FROM CASE
-          WHEN item.order_quantity > 0
-          THEN CEIL(item.order_quantity / source.minimum_order_quantity)
-          ELSE 0
-        END OR
-        item.ordered_unit IS DISTINCT FROM source.packaging
-      );
-  `);
-
-  // Cable Type Change Order quantities are lengths in metres. Fixed inherited
-  // materials are per cable line, while pcs/m materials follow those lengths.
   // Keep existing snapshots consistent with the live calculation.
   await pool.query(`
     WITH required AS (
@@ -2372,6 +2260,7 @@ export async function initializeDatabase(): Promise<void> {
       );
   `);
   await initializeMaterialIdentity(pool);
+  await initializeProjectMaterialSnapshots(pool);
   await initializeStandardMaterialCategories(pool);
   await initializeMaterialChangeLog(pool);
   await initializeModelRegistry(pool);

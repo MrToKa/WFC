@@ -1,3 +1,4 @@
+import { generateId } from '../utils/generateId';
 import type { ApiErrorPayload, ExcelImportIssue, ExcelImportIssueGroup, ExcelImportSummary } from './types';
 import { readStoredToken } from './session';
 
@@ -26,6 +27,7 @@ export class ApiError extends Error {
 }
 
 type RequestOptions = {
+  expectedRevision?: number;
   signal?: AbortSignal;
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: unknown;
@@ -142,6 +144,10 @@ const readJson = async (response: Response): Promise<unknown> => {
 
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const headers: Record<string, string> = {};
+  if (options.expectedRevision !== undefined) {
+    headers['If-Match'] = String(options.expectedRevision);
+    headers['Idempotency-Key'] = generateId();
+  }
 
   const form = options.body instanceof FormData ? options.body : undefined;
   if (!form && options.body !== undefined) {

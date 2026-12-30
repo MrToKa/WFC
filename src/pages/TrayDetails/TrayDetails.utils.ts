@@ -59,7 +59,7 @@ export const toTrayFormState = (tray: Tray): TrayFormState => ({
     !('source' in tray.lengthCalculation && tray.lengthCalculation.source === 'cad-route')
       ? autoLengthReference(tray.lengthCalculation)
       : undefined,
-  weightKgPerM: '',
+  weightKgPerM: tray.materialSnapshot?.material.weightKgPerM?.toFixed(3) ?? '',
 });
 
 const autoLengthReference = (measurement: TrayAutoLengthReference): TrayAutoLengthReference =>

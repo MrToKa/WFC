@@ -201,6 +201,7 @@ describe('catalog-only cable type default materials', () => {
       'meters',
       null,
       sourceMaterialId,
+      expect.objectContaining({ originMaterialId: sourceMaterialId }),
     ]);
     expect(
       client.query.mock.calls.some(([sql]) => sql.includes('change_log = change_log ||')),
@@ -251,7 +252,7 @@ it.each([1, 2])(
               changes: ['Default material "Cleat" / Quantity: 1 → 2'],
             }),
     });
-    expect(client.query.mock.calls.some(([sql]) => /INSERT|DELETE/.test(sql))).toBe(false);
+    expect(client.query.mock.calls.some(([sql]) => /(?:INSERT INTO|DELETE FROM) cable_type_default_materials/.test(sql))).toBe(false);
     expect(client.query).toHaveBeenLastCalledWith('COMMIT');
   },
 );

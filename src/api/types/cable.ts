@@ -186,6 +186,7 @@ export type CableMaterialInput = {
 };
 
 export type CableTypeDetails = {
+  mutationRevision?: number;
   cableType: CableType;
   materialCableType: MaterialCableType | null;
   defaultMaterials: CableTypeDefaultMaterial[];
@@ -208,6 +209,7 @@ export type CableMaterialSyncSummary = {
 };
 
 export type CableReportMaterialSummary = {
+  materialKey?: string;
   name: string;
   unit: string;
   totalQuantity: number;

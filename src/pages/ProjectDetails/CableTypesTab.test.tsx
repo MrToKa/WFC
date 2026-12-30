@@ -85,7 +85,8 @@ describe('CableTypesTab', () => {
     expect(screen.getByRole('textbox', { name: 'Filter cable types' })).toBeInTheDocument();
     expect(screen.getByRole('combobox', { name: 'Search criteria' })).toBeInTheDocument();
     const pagination = screen.getByRole('combobox', { name: 'Select cable types page' });
-    const tableContainer = screen.getByRole('table').parentElement;
+    const tableContainer = screen.getByRole('table').closest('.eg-frame');
+    expect(tableContainer).toBeInTheDocument();
     expect(tableContainer).not.toContainElement(pagination);
     expect(tableContainer?.parentElement).toContainElement(pagination);
   });
