@@ -7,7 +7,7 @@ import type { Server } from 'node:http';
 import { setTimeout as sleep } from 'node:timers/promises';
 import ExcelJS from 'exceljs';
 import express from 'express';
-import type { Pool } from 'pg';
+import { Pool } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EquipmentItem, EquipmentChange } from '../../shared/equipment.js';
 import type { UserRole } from '../models/user.js';
@@ -1704,5 +1704,207 @@ describe.skipIf(process.env.WFC_EQUIPMENT_POSTGRES !== '1')('Equipment HTTP and 
     expect(preview.rows[0].changes[0]).toContain('Installed date');
     book.getWorksheet('_WFC')!.getCell('A2').value = fields[1].id;
     expect((await upload(await book.xlsx.writeBuffer())).status).toBe(400);
+  }, 30000);
+  // Only restore into new databases owned by the disposable suite container.
+  async function restoreCopy(name: 'equipment_restore' | 'legacy_restore', exclude: string[] = []) {
+    const id = container;
+    if (!id) throw Error('Missing PostgreSQL container');
+    const pg = (...args: string[]) => docker('exec', id, ...args);
+    const archive = '/tmp/' + name + '.dump';
+    pg('pg_dump', '-U', 'postgres', '-Fc', ...exclude, '-f', archive, 'equipment_test');
+    pg('createdb', '-U', 'postgres', name);
+    pg('pg_restore', '-U', 'postgres', '--exit-on-error', '-d', name, archive);
+    const url = new URL(pool.options.connectionString!);
+    url.pathname = '/' + name;
+    return new Pool({ connectionString: url.toString() });
+  }
+
+  it('adds an empty registry to a project with an existing cable and preserves its route', async () => {
+    const { initializeEquipmentSchema } = await import('../services/equipmentSchema.js');
+    const id = await cable(1, 'PT-101', 'JB');
+    const restored = await restoreCopy('legacy_restore', ['--exclude-table=public.equipment_*']);
+    try {
+      expect(
+        (await restored.query("SELECT to_regclass('equipment_items') AS items")).rows[0].items,
+      ).toBeNull();
+      await initializeEquipmentSchema(restored);
+      await initializeEquipmentSchema(restored);
+      expect((await restored.query('SELECT * FROM equipment_items')).rowCount).toBe(0);
+      expect(
+        (
+          await restored.query(
+            'SELECT from_location,to_location,routing FROM cables WHERE project_id=$1 AND id=$2',
+            [project, id],
+          )
+        ).rows,
+      ).toEqual([{ from_location: 'PT-101', to_location: 'JB', routing: 'TR-01' }]);
+    } finally {
+      await restored.end();
+    }
+  }, 60000);
+
+  it('restores a populated registry, issued list and fixed document before repeating migration', async () => {
+    const { initializeEquipmentSchema } = await import('../services/equipmentSchema.js');
+    const { snapshot } = await import('../services/equipmentRevisions.js');
+    const { listEquipment } = await import('../services/equipmentService.js');
+    const category = 'instruments';
+    const field = randomUUID();
+    expect(
+      (
+        await request('POST', '/columns', {
+          category,
+          version: 0,
+          fields: [{ id: field, name: 'Area', active: true, type: 'text' }],
+        })
+      ).status,
+    ).toBe(200);
+    const items: EquipmentItem[] = [];
+    for (const tag of ['TE', 'TT']) {
+      const result = await request('POST', '', {
+        ...input(tag),
+        effectiveFrom: '2026-04-01',
+        installedBy: 'Us',
+        clientValues: { [field]: '001' },
+      });
+      expect(result.status).toBe(201);
+      items.push(result.data);
+    }
+    const group = await request('POST', '/assemblies', {
+      category,
+      code: 'PAIR',
+      effective: '2026-04-29',
+      members: items.map((i) => i.id),
+      reviewed: items,
+    });
+    expect(group.status).toBe(200);
+    const draft = await request('POST', '/revisions/preview', { category });
+    const issue = await request('POST', '/revisions', {
+      category,
+      code: '04',
+      date: '2026-05-01',
+      token: draft.data.token,
+    });
+    expect(issue.status).toBe(200);
+    const file = randomUUID();
+    await pool.query(
+      "INSERT INTO template_files(id,file_name,object_key) VALUES($1,'Restore-manual.pdf','fixed-manual')",
+      [file],
+    );
+    const manual = (await request('GET', '/documents?source=Documents')).data.find(
+      (f: { id: string }) => f.id === file,
+    );
+    expect(
+      (
+        await request('POST', '/documents', {
+          targets: group.data.map(({ id, version }: EquipmentItem) => ({ id, version })),
+          source: 'Documents',
+          type: 'Manual',
+          files: [{ id: file, mode: 'Fixed version', upload: manual.upload }],
+        })
+      ).data,
+    ).toEqual({ assigned: 2 });
+
+    const cableId = await cable(1, 'JB', 'PLC');
+    expect(
+      (
+        await request('POST', '/cables', {
+          kind: 'related',
+          itemId: items[0].id,
+          cableId,
+          reason: 'via JB',
+          remove: false,
+        })
+      ).status,
+    ).toBe(200);
+    const read = async (db: Pool) => ({
+      registry: await listEquipment(db, project, { category }),
+      issued: await snapshot(db, project, category, issue.data.id),
+      versions: (
+        await db.query(
+          'SELECT * FROM equipment_item_versions WHERE project_id=$1 ORDER BY item_id,version',
+          [project],
+        )
+      ).rows,
+      assignments: (
+        await db.query('SELECT * FROM equipment_documents WHERE project_id=$1 ORDER BY item_id', [
+          project,
+        ])
+      ).rows,
+    });
+    const before = await read(pool);
+    expect(before.versions).toHaveLength(4);
+    expect(before.assignments).toHaveLength(2);
+    expect(before.issued.items).toHaveLength(2);
+    for (const item of before.issued.items)
+      expect(item).toMatchObject({
+        version: 2,
+        assemblyId: expect.any(String),
+        clientValues: { [field]: '001' },
+      });
+
+    const restored = await restoreCopy('equipment_restore');
+    try {
+      expect((await restored.query('SELECT current_database() AS name')).rows[0].name).toBe(
+        'equipment_restore',
+      );
+      await initializeEquipmentSchema(restored);
+      await initializeEquipmentSchema(restored);
+      expect(await read(restored)).toEqual(before);
+      const links = async () =>
+        (await restored.query('SELECT * FROM equipment_cable_links WHERE project_id=$1', [project]))
+          .rowCount;
+      expect(await links()).toBe(1);
+      await restored.query('DELETE FROM cables WHERE project_id=$1', [project]);
+      expect(await links()).toBe(0);
+      expect(await read(restored)).toEqual(before);
+      await restored.query('DELETE FROM projects WHERE id=$1', [project]);
+      expect(
+        (await restored.query('SELECT * FROM equipment_documents WHERE project_id=$1', [project]))
+          .rowCount,
+      ).toBe(0);
+      expect(
+        (await restored.query('SELECT * FROM template_files WHERE id=$1', [file])).rowCount,
+      ).toBe(1);
+    } finally {
+      await restored.end();
+    }
+  }, 60000);
+
+  it('retains the first and last of 4097 equipment names across model scans without cables', async () => {
+    await activeModel('a');
+    await pool.query(
+      `WITH components AS (
+      INSERT INTO equipment_components(project_id,id,tag_key)
+      SELECT $1,gen_random_uuid(),'EQ-'||n FROM generate_series(1,4097) n RETURNING *
+    ) INSERT INTO equipment_items(project_id,id,component_id,category,number,tag,order_no,order_key,element_key,supplier_id,version)
+      SELECT project_id,gen_random_uuid(),id,'instruments',split_part(tag_key,'-',2)::int,tag_key,'001','001','',$2,1 FROM components`,
+      [project, supplierId],
+    );
+    const list = (await request('GET', '?category=instruments')).data.items;
+    expect(list).toHaveLength(4097);
+    expect(list[0].tag).toBe('EQ-1');
+    expect(list.at(-1).tag).toBe('EQ-4097');
+    const { scope, groups } = (await request('GET', '/model')).data;
+    expect(groups).toHaveLength(4097);
+    for (const objectId of [1, 4097]) {
+      const name = 'EQ-' + objectId;
+      const { componentId, revision } = groups.find((g: { names: string[] }) =>
+        g.names.includes(name),
+      );
+      expect(
+        (
+          await request('POST', '/model', {
+            mode: 'scan',
+            scope,
+            groups: [{ componentId, revision, objects: [{ objectId, name }] }],
+          })
+        ).status,
+      ).toBe(200);
+    }
+    const reopened = (await request('GET', '/model')).data.groups;
+    for (const n of [1, 4097])
+      expect(
+        reopened.find((g: { names: string[] }) => g.names.includes('EQ-' + n)).links,
+      ).toHaveLength(1);
   }, 30000);
 });
