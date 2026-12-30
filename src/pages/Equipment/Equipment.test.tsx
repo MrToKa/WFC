@@ -1,6 +1,6 @@
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { EquipmentCollisionError, equipmentCategories, type EquipmentItem } from '@/api/equipment';
 import { Equipment } from './index';
@@ -68,6 +68,80 @@ beforeEach(() => {
 });
 
 describe('Equipment registry', { timeout: 20000 }, () => {
+  it('shows a clickable Process counter for instruments with one connection', async () => {
+    const point = { id: 'point-a', code: 'P1', installedBy: 'Us' as const };
+    const installed: EquipmentItem = {
+      ...row,
+      process: { status: 'required', points: [{ ...point, installedDate: '2026-01-05' }] },
+    };
+    const pending: EquipmentItem = {
+      ...row,
+      id: 'b',
+      number: 2,
+      tag: 'TT02',
+      process: { status: 'required', points: [{ ...point, id: 'point-b' }] },
+    };
+    api.listEquipment.mockResolvedValue({ items: [installed, pending], canEdit: true, suppliers });
+    api.getEquipment.mockResolvedValue(pending);
+
+    mount();
+
+    expect(await screen.findByRole('button', { name: '1/1' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '0/1' }));
+    expect(await screen.findByText('Edit TT02')).toBeInTheDocument();
+  });
+
+  it('keeps checked rows during rapid previews and ignores a late response from another project', async () => {
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    api.listEquipment.mockImplementation(async (projectId: string) => {
+      if (projectId === 'q') await pending;
+      return {
+        items:
+          projectId === 'p'
+            ? [row, { ...row, id: 'b', number: 2, tag: 'TT02' }]
+            : [{ ...row, projectId, tag: projectId + '-only' }],
+        canEdit: true,
+        suppliers,
+      };
+    });
+    render(
+      <FluentProvider theme={webLightTheme}>
+        <MemoryRouter initialEntries={['/projects/p?category=instruments']}>
+          <Link to="/projects/q?category=instruments">Project Q</Link>
+          <Link to="/projects/r?category=instruments">Project R</Link>
+          <Routes>
+            <Route path="/projects/:projectId" element={<Equipment />} />
+          </Routes>
+        </MemoryRouter>
+      </FluentProvider>,
+    );
+    fireEvent.click(await screen.findByLabelText('Select #1'));
+    fireEvent.click(screen.getByLabelText('Select #2'));
+    const table = within(screen.getByRole('table', { name: 'Instruments' }));
+    for (const tag of ['=PT01', 'TT02', '=PT01']) {
+      fireEvent.click(table.getByText(tag).closest('tr')!);
+      expect(within(screen.getByRole('complementary')).getByText(tag)).toBeInTheDocument();
+    }
+    fireEvent.click(screen.getByLabelText('Close preview'));
+    expect(screen.getByLabelText('Select #1')).toBeChecked();
+    expect(screen.getByLabelText('Select #2')).toBeChecked();
+    fireEvent.click(screen.getByText('Project Q'));
+    expect(api.listEquipment.mock.calls.at(-1)?.[0]).toBe('q');
+    fireEvent.click(screen.getByText('Project R'));
+    await screen.findByText('r-only');
+    await act(async () => {
+      finish();
+      await pending;
+    });
+    expect(screen.getByText('r-only')).toBeInTheDocument();
+    expect(screen.queryByText('q-only')).toBeNull();
+    expect(screen.getByLabelText('Select #1')).not.toBeChecked();
+    expect(screen.queryByRole('complementary')).toBeNull();
+  });
+
   it('compares by equipment and client field IDs and opens read-only historical values', async () => {
     api.listRevisions.mockResolvedValue(
       ['05', '04'].map((code) => ({
