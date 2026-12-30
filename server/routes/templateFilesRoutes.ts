@@ -1,3 +1,4 @@
+import {removeFile} from './removeLibraryFile.js';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import type { Response } from 'express';
@@ -221,7 +222,7 @@ export const templateFilesRouter = (() => {
                   uploaded_by
                 FROM template_files
                 WHERE id = $1
-                LIMIT 1;
+                FOR UPDATE;
               `,
               [replaceTemplateId],
             );
@@ -399,70 +400,7 @@ export const templateFilesRouter = (() => {
     },
   );
 
-  router.delete('/:templateId', requireAdmin, async (req: TemplateFilesRequest, res: Response) => {
-    const { templateId } = req.params;
-
-    if (!templateId) {
-      res.status(400).json({ error: 'Template ID is required' });
-      return;
-    }
-
-    try {
-      const result = await pool.query<{
-        object_key: string;
-      }>(
-        `
-            SELECT object_key
-            FROM template_files
-            WHERE id = $1;
-          `,
-        [templateId],
-      );
-
-      const fileRow = result.rows[0];
-
-      if (!fileRow) {
-        res.status(404).json({ error: 'Template file not found' });
-        return;
-      }
-
-      const versions = await pool.query<{ object_key: string }>(
-        `
-            SELECT object_key
-            FROM template_file_versions
-            WHERE template_id = $1;
-          `,
-        [templateId],
-      );
-
-      try {
-        await deleteObject(getTemplateBucket(), fileRow.object_key);
-      } catch (error) {
-        console.warn(
-          `Failed to delete template file object "${fileRow.object_key}" from storage`,
-          error,
-        );
-      }
-
-      for (const version of versions.rows) {
-        try {
-          await deleteObject(getTemplateBucket(), version.object_key);
-        } catch (error) {
-          console.warn(
-            `Failed to delete template file version object "${version.object_key}" from storage`,
-            error,
-          );
-        }
-      }
-
-      await pool.query(`DELETE FROM template_files WHERE id = $1;`, [templateId]);
-
-      res.status(204).send();
-    } catch (error) {
-      console.error('Failed to delete template file', error);
-      res.status(500).json({ error: 'Failed to delete template file' });
-    }
-  });
+  router.delete('/:templateId', requireAdmin, removeFile('Documents'));
 
   router.get('/:templateId/download', async (req: TemplateFilesRequest, res: Response) => {
     const { templateId } = req.params;
@@ -652,61 +590,7 @@ export const templateFilesRouter = (() => {
     },
   );
 
-  router.delete(
-    '/:templateId/versions/:versionId',
-    requireAdmin,
-    async (req: TemplateFilesRequest, res: Response) => {
-      const { templateId, versionId } = req.params as {
-        templateId: string;
-        versionId: string;
-      };
-
-      if (!templateId || !versionId) {
-        res.status(400).json({ error: 'Template ID and version ID are required' });
-        return;
-      }
-
-      try {
-        const result = await pool.query<{
-          object_key: string;
-        }>(
-          `
-            SELECT object_key
-            FROM template_file_versions
-            WHERE template_id = $1 AND id = $2
-            LIMIT 1;
-          `,
-          [templateId, versionId],
-        );
-
-        const versionRow = result.rows[0];
-
-        if (!versionRow) {
-          res.status(404).json({ error: 'Template version not found' });
-          return;
-        }
-
-        try {
-          await deleteObject(getTemplateBucket(), versionRow.object_key);
-        } catch (error) {
-          console.warn(
-            `Failed to delete template version object "${versionRow.object_key}" from storage`,
-            error,
-          );
-        }
-
-        await pool.query(`DELETE FROM template_file_versions WHERE template_id = $1 AND id = $2;`, [
-          templateId,
-          versionId,
-        ]);
-
-        res.status(204).send();
-      } catch (error) {
-        console.error('Failed to delete template version', error);
-        res.status(500).json({ error: 'Failed to delete template version' });
-      }
-    },
-  );
+  router.delete('/:templateId/versions/:versionId', requireAdmin, removeFile('Documents'));
 
   return router;
 })();

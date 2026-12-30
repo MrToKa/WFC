@@ -16,6 +16,7 @@ import { ModelLocationMatchPanel } from './ModelLocationMatchPanel';
 import type { usePathFinder } from './hooks/usePathFinder';
 
 type Props = {
+  includeEquipment?:boolean;
   pf: ReturnType<typeof usePathFinder>;
   accountId: string;
   active: boolean;
@@ -28,7 +29,7 @@ type Target = Reference & { name: string; anchor: HTMLButtonElement; popup: Floa
 type Impact = { id: string; name: string; current: EndpointCurrentScope; calculation: LocationImpactCalculation; reportWindow: Window | null };
 const errorText = (error: unknown) => error instanceof Error ? error.message : 'Could not open the location.';
 
-export function LocatorLocationAssignments({ pf, accountId, active, writable, secondaryDistanceMeters, onRoutesChanged }: Props) {
+export function LocatorLocationAssignments({ includeEquipment,pf, accountId, active, writable, secondaryDistanceMeters, onRoutesChanged }: Props) {
   const access = { ...pf.preparationAccess, accountId };
   const [target, setTarget] = useState<Target | null>(null);
   const [savingTarget, setSavingTarget] = useState<Target | null>(null);
@@ -145,7 +146,7 @@ export function LocatorLocationAssignments({ pf, accountId, active, writable, se
 
   if (!writable || !access.isAdmin || !projectId || projectId !== loadedProjectId || !token) return null;
   return <>
-    <ModelLocationMatchPanel pf={pf} accountId={accountId} active={ready} refreshRevision={refreshRevision}
+    <ModelLocationMatchPanel includeEquipment={includeEquipment} pf={pf} accountId={accountId} active={ready} refreshRevision={refreshRevision}
       locationReport={{
         editing: Boolean(target),
         switchingDisabled: saving,

@@ -1,4 +1,10 @@
+import { progressIssuesRouter } from './progressIssuesRoutes.js';
+import { progressEnabled } from '../services/progress/rollout.js';
+import { scopeContext } from '../services/progress/scope.js';
 import { projectTrayPurposesRouter } from './projectTrayPurposesRoutes.js';
+import { equipmentRouter } from './equipmentRoutes.js';
+import { progressOverview, cableScope, progressReport } from './progressRoutes.js';
+import { progressTimeZone } from '../services/progress/calendar.js';
 import { projectOverview } from './projectOverview.js';
 import { serveGvlPilotReport } from './gvlPilotReport.js';
 import { randomUUID } from 'crypto';
@@ -12,6 +18,7 @@ import {
   authenticate,
   requireAdmin,
   requireProjectEdit,
+  requireProjectExport,
   loadCurrentUserRole,
   requireProjectAccess,
   requireProjectReadOnly,
@@ -33,10 +40,27 @@ import { pathfinderRouter } from './pathfinderRoutes.js';
 import { cadDesignRouter } from '../cadDesign/routes.js';
 import { cadDesignEnabled } from '../cadDesign/configuration.js';
 
+function progressSettings(id: string) {
+  return { progressEnabled: progressEnabled(id), progressTimeZone: progressTimeZone(id) };
+}
+
 const projectsRouter = Router();
 projectsRouter.use(authenticate, loadCurrentUserRole, requireProjectReadOnly);
 projectsRouter.use('/:projectId', requireProjectAccess);
 projectsRouter.get('/:projectId/overview', projectOverview);
+projectsRouter.use('/:projectId/progress', (req, res, next) => {
+  res.setHeader('Cache-Control', 'private, no-store');
+  if (progressEnabled(req.params.projectId)) next();
+  else res.status(404).json({ error: 'Progress reports are disabled for this project.' });
+});
+projectsRouter.use('/:projectId/progress', progressIssuesRouter);
+projectsRouter.get('/:projectId/progress/export.pdf', requireProjectExport, progressReport('pdf'));
+projectsRouter.get('/:projectId/progress/overview', progressOverview);
+projectsRouter.get('/:projectId/progress/report', progressReport('report'));
+projectsRouter.get('/:projectId/progress/export.xlsx', requireProjectExport, progressReport('export'));
+projectsRouter.get('/:projectId/progress/details', progressReport('details'));
+projectsRouter.get('/:projectId/progress/cables/:cableId/scope', cableScope);
+projectsRouter.patch('/:projectId/progress/cables/:cableId/scope', requireProjectEdit, cableScope);
 projectsRouter.get('/:projectId/gvl-stage5/report', requireAdmin, serveGvlPilotReport);
 const INVALID_TRAY_TEMPLATE_FILE = 'INVALID_TRAY_TEMPLATE_FILE';
 
@@ -593,7 +617,8 @@ projectsRouter.get('/:projectId', async (req: Request, res: Response): Promise<v
 
     const visibleProject = mapProjectRow(project);
     if (!req.isAdmin && req.role !== 'engineer') visibleProject.trayPurposeTemplates = {};
-    res.json({ project: { ...visibleProject, canEdit: req.canEditProject === true } });
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({ project: { ...visibleProject, ...progressSettings(projectId), canEdit: req.canEditProject === true } });
   } catch (error) {
     console.error('Fetch project error', error);
     res.status(500).json({ error: 'Failed to fetch project details' });
@@ -700,7 +725,7 @@ projectsRouter.post(
         return createdProject;
       });
 
-      res.status(201).json({ project: { ...mapProjectRow(projectRow), canEdit: true } });
+      res.status(201).json({ project: { ...mapProjectRow(projectRow), ...progressSettings(projectRow.id), canEdit: true } });
     } catch (error) {
       if (error instanceof Error && error.message === INVALID_TRAY_TEMPLATE_FILE) {
         res.status(400).json({
@@ -885,7 +910,7 @@ projectsRouter.patch(
         return;
       }
 
-      res.json({ project: { ...mapProjectRow(projectRow), canEdit: true } });
+      res.json({ project: { ...mapProjectRow(projectRow), ...progressSettings(projectRow.id), canEdit: true } });
     } catch (error) {
       if (error instanceof Error && error.message === INVALID_TRAY_TEMPLATE_FILE) {
         res.status(400).json({
@@ -936,6 +961,7 @@ projectsRouter.post(
     try {
       client = await pool.connect();
       await client.query('BEGIN');
+      await scopeContext(client, projectId, req.userId, 'clear');
 
       const projectResult = await client.query<{ id: string }>(
         `SELECT id FROM projects WHERE id = $1`,
@@ -1040,6 +1066,7 @@ if (cadDesignEnabled()) {
 projectsRouter.use('/:projectId/cables', cablesRouter);
 projectsRouter.use('/:projectId/roxtec', roxtecEntriesRouter);
 projectsRouter.use('/:projectId/tray-purposes', projectTrayPurposesRouter);
+projectsRouter.use('/:projectId/equipment', equipmentRouter);
 projectsRouter.use('/:projectId/trays', traysRouter);
 projectsRouter.use('/:projectId/tray-data', projectTrayDataRouter);
 projectsRouter.use('/:projectId/assistant', assistantRouter);

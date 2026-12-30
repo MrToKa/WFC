@@ -24,6 +24,7 @@ export async function modelLocationMatchHash(value: unknown): Promise<string> {
 }
 const invalid = (): never => { throw new ModelLocationMatchApiError('INVALID_RESPONSE', null, 'unknown', 'The location matching response could not be verified. Retain any pending assignment and check its status.'); };
 async function request(projectId: string, token: string, command?: ModelLocationMatchAssign, signal?: AbortSignal, summary = false): Promise<unknown> {
+  const maxBytes = command ? MODEL_LOCATION_MATCH_LIMITS.responseBytes : MODEL_LOCATION_MATCH_LIMITS.projectResponseBytes;
   if (!policyUuidSchema.safeParse(projectId).success || !token || token.length > 16384)
     throw new ModelLocationMatchApiError('INVALID_REQUEST', 400, 'refused', 'Use the current administrator project.');
   const encoded = command === undefined ? undefined : JSON.stringify(modelLocationMatchAssignSchema.parse(command));
@@ -40,10 +41,10 @@ async function request(projectId: string, token: string, command?: ModelLocation
     reader = response.body?.getReader(); if (!reader) return invalid();
     const chunks: Uint8Array[] = []; let length = 0;
     for (;;) { const item = await deadline.wait(() => reader!.read()); if (item.done) break; length += item.value.byteLength;
-      if (length > MODEL_LOCATION_MATCH_LIMITS.responseBytes) return invalid(); chunks.push(item.value); }
+      if (length > maxBytes) return invalid(); chunks.push(item.value); }
     const bytes = new Uint8Array(length); let offset = 0; for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
     let value: unknown;
-    try { value = parsePurposeJson(new TextDecoder('utf-8', { fatal: true }).decode(bytes), { maximumBytes: MODEL_LOCATION_MATCH_LIMITS.responseBytes }); }
+    try { value = parsePurposeJson(new TextDecoder('utf-8', { fatal: true }).decode(bytes), { maximumBytes: maxBytes }); }
     catch { return invalid(); }
     if (!response.ok) {
       const failure = endpointBindingErrorSchema.safeParse(value);

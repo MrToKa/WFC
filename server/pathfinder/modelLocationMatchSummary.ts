@@ -56,7 +56,7 @@ export async function readModelLocationMatchSummary(client: PoolClient, context:
       if (!wanted.has(name)) continue;
       if (!latest.has(name)) latest.set(name, row);
     }
-    if (latest.size > MODEL_LOCATION_MATCH_LIMITS.names) return limited();
+    if (latest.size > MODEL_LOCATION_MATCH_LIMITS.projectNames) return limited();
     if (page.length < indexPageNames) break;
   }
   const commands = new Map<string, Latest>();
@@ -110,9 +110,9 @@ export async function readModelLocationMatchSummary(client: PoolClient, context:
       FROM pf_location_aliases a JOIN pf_locations l ON l.project_id=a.project_id AND l.id=a.location_id
       LEFT JOIN pf_endpoint_binding_heads h ON h.project_id=l.project_id AND h.location_id=l.id
       LEFT JOIN pf_endpoint_binding_revisions r ON r.project_id=h.project_id AND r.location_id=h.location_id AND r.id=h.binding_id
-      WHERE a.project_id=$1 AND a.normalized_alias=ANY($2::text[]) ORDER BY a.normalized_alias LIMIT 4097) selected`,
+      WHERE a.project_id=$1 AND a.normalized_alias=ANY($2::text[]) ORDER BY a.normalized_alias LIMIT 32769) selected`,
   [context.projectId, [...wanted], context.current.modelVersionId])).rows; check();
-  if (heads.length > MODEL_LOCATION_MATCH_LIMITS.names) return limited();
+  if (heads.length > MODEL_LOCATION_MATCH_LIMITS.projectNames) return limited();
   const live = new Map<string, { locationId: string; binding: EndpointBinding | null; legacy: boolean }>();
   for (const row of heads) {
     if (!wanted.has(row.normalized_alias) || live.has(row.normalized_alias) || !policyUuidSchema.safeParse(row.location_id).success) return invalid();
@@ -145,6 +145,6 @@ export async function readModelLocationMatchSummary(client: PoolClient, context:
   });
   const summary = modelLocationMatchSummarySchema.parse({ schemaVersion: 'wfc.pf.model-location-match-summary.v1', context,
     results: ordered, counts: modelLocationMatchCounts(ordered), complete: ordered.length === context.names.length });
-  if (Buffer.byteLength(canonicalPurposeJson(summary)) > MODEL_LOCATION_MATCH_LIMITS.responseBytes) return limited();
+  if (Buffer.byteLength(canonicalPurposeJson(summary)) > MODEL_LOCATION_MATCH_LIMITS.projectResponseBytes) return limited();
   return summary;
 }

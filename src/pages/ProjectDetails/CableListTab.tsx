@@ -1,3 +1,5 @@
+import { locationStatuses, type LocationStatus } from '../../../shared/equipmentCables';
+import { LocationMarker, Endpoint, Related, useConnections, EndLink } from '../Equipment/Endpoints';
 import { EngineeringGrid, GridTools, useGridLayout } from './EngineeringGrid';
 import { type GridView, cableFilters } from './engineeringView';
 import { cableRoutingPresentation } from '@/components/pathfinder/CableRoutingValue';
@@ -48,6 +50,7 @@ import type { ProjectDetailsStyles } from '../ProjectDetails.styles';
 import { CABLE_LIST_PAGE_SIZE_OPTIONS, type CableFormState } from '../ProjectDetails.forms';
 
 type CableListTabProps = {
+  filteredLinks?: ReturnType<typeof useConnections>;
   grid?: GridView<Cable>;
   onPathFinder?: (cable: Cable) => void;
   onShowTray?: (name: string) => void;
@@ -121,6 +124,7 @@ type CableListTabProps = {
 
 export const CableListTab = ({
   grid,
+  filteredLinks,
   onPathFinder,
   onShowTray,
   changeLog,
@@ -174,6 +178,11 @@ export const CableListTab = ({
   onPageSelect,
 }: CableListTabProps) => {
   const { token, user } = useAuth();
+  const pageLinks = useConnections(filteredLinks ? [] : items);
+  const links = filteredLinks ?? pageLinks;
+  const canShow = Boolean(
+    user?.isAdmin || user?.role === 'engineer' || user?.role === 'technician',
+  );
   const columnPreferences = useCableListColumns(token);
   const [viewColumns, setViewColumns] = useState<CableListColumnId[] | null>(null);
   const columns = viewColumns ?? columnPreferences.columns;
@@ -204,7 +213,13 @@ export const CableListTab = ({
           }}
           showActions={canShowActions}
         />
-        <Button onClick={onRefresh} disabled={isRefreshing}>
+        <Button
+          onClick={() => {
+            onRefresh();
+            links.refresh();
+          }}
+          disabled={isRefreshing}
+        >
           {isRefreshing ? 'Refreshing...' : 'Refresh'}
         </Button>
         {canManageCables ? (
@@ -293,6 +308,51 @@ export const CableListTab = ({
         </Dropdown>
       </div>
 
+      {grid && (
+        <div className={styles.actionsRow}>
+          <label>
+            Location status{' '}
+            <select
+              value={grid.endpointStatus ?? ''}
+              onChange={(e) =>
+                grid.change({
+                  endpointStatus: e.target.value as LocationStatus | '',
+                  page: 1,
+                  selection: null,
+                })
+              }
+            >
+              <option value="">All statuses</option>
+              {locationStatuses.map((status) => (
+                <option key={status}>{status}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Cable end{' '}
+            <select
+              value={grid.endpointSide ?? 'Either'}
+              onChange={(e) =>
+                grid.change({
+                  endpointSide: e.target.value as 'Either' | 'From' | 'To',
+                  page: 1,
+                  selection: null,
+                })
+              }
+            >
+              <option value="Either">Either end</option>
+              <option>From</option>
+              <option>To</option>
+            </select>
+          </label>
+        </div>
+      )}
+      {links.error && (
+        <div role="alert">
+          Could not load endpoint locations.{' '}
+          <Button onClick={links.refresh}>Retry equipment links</Button>
+        </div>
+      )}
       <GridTools
         view={isLoading ? undefined : grid}
         filters={cableFilters}
@@ -310,12 +370,19 @@ export const CableListTab = ({
           </>
         }
         reset={() => {
-          grid?.change({ page: 1, quick: 'All cables', sort: [], selection: null });
+          grid?.change({
+            page: 1,
+            quick: 'All cables',
+            endpointSide: 'Either',
+            endpointStatus: '',
+            sort: [],
+            selection: null,
+          });
           onFilterTextChange('');
           onFilterCriteriaChange('all');
         }}
       />
-      {grid && grid.quick !== 'All cables' && canExport && (
+      {grid && (grid.quick !== 'All cables' || grid.endpointStatus) && canExport && (
         <Caption1>
           Excel export includes all matches for the text search, across quick filters.
         </Caption1>
@@ -330,13 +397,13 @@ export const CableListTab = ({
         </div>
       ) : null}
 
-      {isLoading || columnPreferences.loading ? (
+      {isLoading || columnPreferences.loading || filteredLinks?.loading ? (
         <Spinner label="Loading cables..." />
       ) : items.length === 0 ? (
         <div className={styles.emptyState}>
           <Caption1>No cables found</Caption1>
           <Body1>
-            {filterText || (grid && grid.quick !== 'All cables')
+            {filterText || (grid && (grid.quick !== 'All cables' || grid.endpointStatus))
               ? 'Try another search or clear the filters.'
               : canManageCables
                 ? isAdmin
@@ -478,6 +545,11 @@ export const CableListTab = ({
               ),
               fromLocation: visibleColumns.has('fromLocation') && (
                 <td className={styles.tableCell}>
+                  {(!isInlineEditable ||
+                    !draft ||
+                    draft.fromLocation === (cable.fromLocation ?? '')) && (
+                    <LocationMarker end="From" match={links.map?.get(cable.id)?.From} />
+                  )}
                   {isInlineEditable && draft ? (
                     <Input
                       size="small"
@@ -488,12 +560,21 @@ export const CableListTab = ({
                       aria-label="From location"
                     />
                   ) : (
-                    (cable.fromLocation ?? '-')
+                    <EndLink
+                      project={cable.projectId}
+                      match={links.map?.get(cable.id)?.From}
+                      text={cable.fromLocation ?? '-'}
+                    />
                   )}
                 </td>
               ),
               toLocation: visibleColumns.has('toLocation') && (
                 <td className={styles.tableCell}>
+                  {(!isInlineEditable ||
+                    !draft ||
+                    draft.toLocation === (cable.toLocation ?? '')) && (
+                    <LocationMarker end="To" match={links.map?.get(cable.id)?.To} />
+                  )}
                   {isInlineEditable && draft ? (
                     <Input
                       size="small"
@@ -504,7 +585,11 @@ export const CableListTab = ({
                       aria-label="To location"
                     />
                   ) : (
-                    (cable.toLocation ?? '-')
+                    <EndLink
+                      project={cable.projectId}
+                      match={links.map?.get(cable.id)?.To}
+                      text={cable.toLocation ?? '-'}
+                    />
                   )}
                 </td>
               ),
@@ -647,6 +732,8 @@ export const CableListTab = ({
             };
           }}
           panel={(cable) => {
+            const connection = links.map?.get(cable.id);
+            const draft = isInlineEditable ? drafts[cable.id] : undefined;
             const { control, tone, automatic } = cableRoutingPresentation(cable);
             const busy = pendingId === cable.id || inlineUpdatingIds.has(cable.id);
             const segments = [
@@ -685,14 +772,41 @@ export const CableListTab = ({
                   <dt>Type</dt>
                   <dd>{cable.typeName}</dd>
                   <dt>From</dt>
-                  <dd>{cable.fromLocation || 'Missing'}</dd>
+                  <dd>
+                    {draft?.fromLocation ?? (cable.fromLocation || 'Missing')}
+                    {connection &&
+                      (!draft || draft.fromLocation === (cable.fromLocation ?? '')) && (
+                        <Endpoint
+                          canShow={canShow}
+                          project={cable.projectId}
+                          connection={connection}
+                          end="From"
+                          edit={canManageCables}
+                          refresh={links.refresh}
+                        />
+                      )}
+                  </dd>
                   <dt>To</dt>
-                  <dd>{cable.toLocation || 'Missing'}</dd>
+                  <dd>
+                    {draft?.toLocation ?? (cable.toLocation || 'Missing')}
+                    {connection && (!draft || draft.toLocation === (cable.toLocation ?? '')) && (
+                      <Endpoint
+                        canShow={canShow}
+                        project={cable.projectId}
+                        connection={connection}
+                        end="To"
+                        edit={canManageCables}
+                        refresh={links.refresh}
+                      />
+                    )}
+                  </dd>
                   <dt>Design [m]</dt>
                   <dd>{cable.designLength ?? '—'}</dd>
                   <dt>Installed [m]</dt>
                   <dd>{cable.installLength ?? '—'}</dd>
                 </dl>
+                <Related connection={connection} project={cable.projectId} />
+
                 <h4>Routing</h4>
                 <CableRoutingValue cable={cable} />
                 <dl>

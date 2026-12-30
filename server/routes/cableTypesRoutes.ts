@@ -1,3 +1,5 @@
+import { withTransaction } from '../utils/transaction.js';
+import { scopeContext } from '../services/progress/scope.js';
 import {
   resolveChangeOrderCatalogSnapshot,
   CatalogMaterialNotFoundError,
@@ -670,14 +672,17 @@ cableTypesRouter.delete(
     }
 
     try {
-      const result = await pool.query(
-        `
-          DELETE FROM cable_types
-          WHERE id = $1
-            AND project_id = $2;
-        `,
-        [cableTypeId, projectId],
-      );
+      const result = await withTransaction(async (client) => {
+        await scopeContext(client, projectId, req.userId, 'delete-type');
+        return client.query(
+          `
+            DELETE FROM cable_types
+            WHERE id = $1
+              AND project_id = $2;
+          `,
+          [cableTypeId, projectId],
+        );
+      });
 
       if (result.rowCount === 0) {
         res.status(404).json({ error: 'Cable type not found' });

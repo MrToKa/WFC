@@ -1,3 +1,5 @@
+import {readModelInventory,writeModelLinks} from '@/api/equipmentModel';
+import {groupObjects,modelNames} from '../../../../shared/equipmentModel';
 import { generateId } from '@/utils/generateId';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { canonicalPurposeJson, parsePurposeJson, policyUuidSchema } from '../../../../shared/pathfinderPurposePolicy';
@@ -19,10 +21,10 @@ type Candidate = ModelLocationMatchAssign['scan']['candidates'][number];
 type Scan = ModelLocationMatchAssign['scan'];
 type Pending = { schemaVersion: 'wfc.pf.model-location-match-pending.v1'; projectId: string; accountId: string; command: ModelLocationMatchAssign; commandSha256: string };
 type Continuation = { owner: string; context: ModelLocationMatchContext; names: string[]; scan: Scan; offset: number; revision: string; results: ModelLocationMatchResult[] };
-type State = { owner: string; storageReady: boolean; busy: boolean; phase: 'idle' | 'context' | 'finding' | 'assigning';
+type State = { waitingNames?: string[]; owner: string; storageReady: boolean; busy: boolean; phase: 'idle' | 'context' | 'finding' | 'assigning';
   progress: string | null; error: string | null; notice: string | null; pending: Pending | null;
   results: ModelLocationMatchResult[]; totalNames: number; complete: boolean; summaryLoading: boolean };
-type Access = { pf: PF; accountId: string | null; active: boolean; refreshRevision?: number; onChanged?: () => void };
+type Access = { includeEquipment?: boolean; pf: PF; accountId: string | null; active: boolean; refreshRevision?: number; onChanged?: () => void };
 const prefix = 'wfc.pf.model-location-match.pending.v1:';
 const initial = (owner: string): State => ({ owner, storageReady: false, busy: false, phase: 'idle', progress: null, error: null, notice: null, pending: null, results: [], totalNames: 0, complete: false, summaryLoading: false });
 const interrupted = () => new DOMException('Model location matching was cancelled or changed.', 'AbortError');
@@ -53,14 +55,17 @@ function matchesPending(value: Continuation | null, pending: Pending, owner: str
 }
 
 /** Endpoint-only discovery. Every requested name and SDK page contributes before any assignment. */
-export async function collectModelLocationMatch(context: ModelLocationMatchContext, viewer: ProjectPreparationViewer,
+export async function collectModelLocationMatch(context: Pick<ModelLocationMatchContext,"names">, viewer: Pick<ProjectPreparationViewer,'assertCurrent'|'discover'>,
   progress: (text: string) => void, signal: AbortSignal): Promise<Scan> {
   const objects = new Map<number, PreparationDiscoveryObject>();
   let visibilityScope: PreparationEndpointVisibility | undefined;
   let indexedObjectCount: number | null = null;
   let propertyScan: Scan['propertyScan'] | null = null;
   let completed = 0;
-  const batches = preparationEquipmentIndexBatches(context.names)
+  const chunks:string[][]=[];
+  for(let i=0;i<context.names.length;i+=PREPARATION_VIEWER_LIMITS.equipmentNames)
+    chunks.push(context.names.slice(i,i+PREPARATION_VIEWER_LIMITS.equipmentNames));
+  const batches = chunks.flatMap(chunk=>preparationEquipmentIndexBatches(chunk))
     .flatMap(indexNames => preparationEquipmentNameBatches(indexNames).map(group => ({ indexNames, group })));
   for (const { indexNames, group } of batches) {
     for (let start = 0; start < group.length; start += MODEL_LOCATION_MATCH_LIMITS.pageNames) {
@@ -98,7 +103,7 @@ export async function collectModelLocationMatch(context: ModelLocationMatchConte
             if (canonicalPurposeJson(previous) !== canonicalPurposeJson(current)) throw new Error('A location object changed during the complete model scan.');
             objects.set(object.objectId, { ...object, matchedNames: [...new Set([...before.matchedNames, ...object.matchedNames])] });
           } else objects.set(object.objectId, object);
-          if (objects.size > MODEL_LOCATION_MATCH_LIMITS.candidates) throw new Error('The location search found too many candidates to assign safely. Existing locations are unchanged.');
+          if (objects.size > MODEL_LOCATION_MATCH_LIMITS.candidates * chunks.length) throw new Error('The location search found too many candidates to assign safely. Existing locations are unchanged.');
         }
         if (page.nextCursor === null) break;
         if (page.nextCursor <= cursor) throw new Error('The model returned an invalid location page cursor.');
@@ -131,7 +136,7 @@ async function stored(projectId: string, accountId: string): Promise<Pending | n
   if (await modelLocationMatchHash(command) !== value.commandSha256) throw new Error('Pending location assignment storage could not be verified. Preserve it for recovery.');
   return { ...value, command };
 }
-export function useModelLocationMatch({ pf, accountId, active, refreshRevision = 0, onChanged }: Access) {
+export function useModelLocationMatch({ includeEquipment, pf, accountId, active, refreshRevision = 0, onChanged }: Access) {
   const access = pf.preparationAccess;
   const projectId = access?.projectId ?? null, token = access?.token ?? null;
   const allowed = Boolean(access?.isAdmin && projectId && projectId === access.loadedProjectId && token && policyUuidSchema.safeParse(accountId).success);
@@ -182,12 +187,14 @@ export function useModelLocationMatch({ pf, accountId, active, refreshRevision =
       if (!sameModel(summary.context, latest.current.pf)) {
         update({ error: 'The active model changed. Refresh the current model to view saved From/To matching results.' }); return;
       }
-      update({ results: summary.results, totalNames: summary.context.names.length, complete: summary.complete,
+      update({ waitingNames: [], results: summary.results, totalNames: summary.context.names.length, complete: summary.complete,
         error: data.current.error?.startsWith('Saved From/To matching results could not be loaded.') ? null : data.current.error });
-    }).catch(error => { if (!closed) update({ error: `Saved From/To matching results could not be loaded. ${message(error)}` }); })
+    }).catch(error => {
+      if (includeEquipment && error instanceof ModelLocationMatchApiError && error.code === 'ENDPOINT_PREPARATION_REQUIRED') return;
+      if (!closed) update({ error: `Saved From/To matching results could not be loaded. ${message(error)}` }); })
       .finally(() => { settled = true; if (!closed) update({ summaryLoading: false, progress: null }); });
     return () => { closed = true; summaryAbort.abort(); if (!settled && lastSummaryKey.current === summaryKey) lastSummaryKey.current = null; };
-  }, [allowed, current.busy, pf.busy, projectId, token, summaryKey, update]);
+  }, [allowed, current.busy, pf.busy, projectId, token, summaryKey, update, includeEquipment]);
   useEffect(() => { if (!active) operation.current?.abort(); }, [active]);
   useEffect(() => () => { mounted.current = false; operation.current?.abort(); }, []);
   const retain = useCallback(async (command: ModelLocationMatchAssign) => {
@@ -258,24 +265,54 @@ export function useModelLocationMatch({ pf, accountId, active, refreshRevision =
       update({ phase: 'context', results: [], totalNames: 0, progress: 'Reading current project From/To names…' });
       // Read committed shared locations again before scanning. A reload, a new
       // cable or a manual change must not rescan every known model object.
-      const summary = await fetchModelLocationMatchSummary(projectId!, token!, signal); assertCurrent();
-      const context = summary.context;
-      if (!sameModel(context, latest.current.pf)) throw new Error('The active model changed. Load the current model before finding locations.');
-      const crossModelNames=new Set((context.crossModelNames??[]).map(normalizeEndpointLocation));
-      const retained = summary.results.filter(result => !crossModelNames.has(normalizeEndpointLocation(result.name)) && (result.status === 'assigned' || result.status === 'preserved'));
+      const inventory = includeEquipment && mode==='start' ? await readModelInventory(projectId!,signal) : null;
+      assertCurrent();
+      const scope=inventory?.scope;
+      if(inventory&&!scope) throw new Error('Select a prepared active model first.');
+      const summary = inventory&&!inventory.cables.length ? null : await fetchModelLocationMatchSummary(projectId!,token!,signal).catch(error=>{
+        if(scope && error instanceof ModelLocationMatchApiError && error.code==='ENDPOINT_PREPARATION_REQUIRED')return null;
+        throw error;
+      });
+      assertCurrent();
+      const context=summary?.context;
+      const model=context?.current??scope;
+      const active=latest.current.pf.data?.activeModel;
+      if(!model||!active||model.modelVersionId!==active.modelVersionId||model.selectionRevision!==active.selectionRevision||model.contentFingerprint!==active.contentFingerprint)
+        throw new Error('The active model changed. Load the current model before finding locations.');
+      const crossModelNames=new Set((context?.crossModelNames??[]).map(normalizeEndpointLocation));
+      const retained = (summary?.results??[]).filter(result => !crossModelNames.has(normalizeEndpointLocation(result.name)) && (result.status === 'assigned' || result.status === 'preserved'));
       const known = new Set(retained.map(result => normalizeEndpointLocation(result.name)));
-      const names = context.names.filter(name => !known.has(normalizeEndpointLocation(name)));
-      update({ totalNames: context.names.length, results: retained });
-      if (!context.names.length) { update({ complete: true, notice: 'There are no From/To names in this project.' }); return; }
-      if (!names.length) {
-        update({ complete: true, notice: 'Saved From/To locations are current for this model. No model search was needed.' });
+      const names = (context?.names??[]).filter(name => !known.has(normalizeEndpointLocation(name)));
+      const groups=inventory?.groups.filter(g=>!g.links.some(l=>!l.itemId&&l.current&&!l.review&&(l.verified||l.objects.length===1))||g.links.some(l=>!l.current))??[];
+      const search=new Map<string,string>();
+      for(const name of [...groups.flatMap(g=>g.names),...names])search.set(normalizeEndpointLocation(name),name);
+      const waitingNames = !context && inventory ? modelNames(inventory).filter(n => n.cable).map(n => n.name) : [];
+      const waiting = waitingNames.length;
+      const notice=waiting?waiting+' cable names awaiting PathFinder preparation. Equipment matching is independent.':null;
+      update({ waitingNames, totalNames: context?.names.length??0, results: retained,error:null });
+      if(!search.size){
+        update({complete:true,notice:notice??(inventory?.groups.length?'Equipment assignments are current.':!context?.names.length?'There are no From/To names in this project.':'Saved From/To locations are current for this model. No model search was needed.')});
         return;
       }
-      await latest.current.pf.runProjectPreparation(context.current, async viewer => {
+      await latest.current.pf.runProjectPreparation(model, async viewer => {
         update({ phase: 'finding' });
-        const scan = await collectModelLocationMatch({ ...context, names }, viewer, progress => update({ progress }), signal); assertCurrent();
-        const saved: Continuation = { owner, context, names, scan, offset: 0, revision: context.registryRevision, results: retained };
-        continuation.current = saved; await finishPages(saved, viewer);
+        const scan = await collectModelLocationMatch({names:[...search.values()]}, viewer, progress => update({ progress }), signal); assertCurrent();
+        if(groups.length&&scope){
+          const matches=groupObjects(groups,scan.candidates);
+          for(let offset=0;offset<matches.length;){
+            let count=Math.min(128,matches.length-offset);
+            while(count>1&&new TextEncoder().encode(JSON.stringify(matches.slice(offset,offset+count))).length>80000)count=Math.ceil(count/2);
+            viewer.assertCurrent();assertCurrent();
+            await writeModelLinks(projectId!,{mode:'scan',scope,groups:matches.slice(offset,offset+count)},signal);
+            offset+=count;
+            update({progress:'Equipment: '+offset+' of '+matches.length+' components checked.'});
+          }
+          window.dispatchEvent(new CustomEvent('equipment-model-refresh',{detail:projectId}));
+        }
+        if(context&&names.length){
+          const saved: Continuation = { owner, context, names, scan, offset: 0, revision: context.registryRevision, results: retained };
+          continuation.current = saved; await finishPages(saved, viewer);
+        }else update({complete:true,notice:notice??'Equipment matching finished. Existing manual assignments were kept.'});
       }, signal);
     };
     try {
@@ -324,7 +361,7 @@ export function useModelLocationMatch({ pf, accountId, active, refreshRevision =
       if (operation.current === abort) operation.current = null;
       update({ busy: false, phase: 'idle' });
     }
-  }, [live, update, projectId, token, accountId, clear, retain, owner]);
+  }, [live, update, projectId, token, accountId, clear, retain, owner, includeEquipment]);
   return { ...current, allowed, canStart: allowed && active && current.storageReady && !current.summaryLoading && !current.busy && !current.pending && pf.viewerPhase === 'ready' && !pf.busy,
     start: async () => { await run('start'); }, retry: async () => { await run('retry'); },
     beforeCalculation: (signal: AbortSignal) => run('calculation', signal),

@@ -1,4 +1,5 @@
 import { useState, useCallback, useLayoutEffect, type SetStateAction } from 'react';
+import { locationStatuses } from '../../../shared/equipmentCables';
 import { z } from 'zod';
 import type { Cable } from '@/api/client';
 import {
@@ -37,6 +38,8 @@ export const stateSchema = z.object({
   query: z.string(),
   criteria: z.string(),
   quick: z.string(),
+  endpointStatus: z.union([z.literal(''), z.enum(locationStatuses)]).optional(),
+  endpointSide: z.enum(['From', 'To', 'Either']).optional(),
   selection: z.string().nullable(),
   sort: z.array(z.object({ id: z.string(), desc: z.boolean() })).max(30),
 });
@@ -45,7 +48,14 @@ export function overviewFilter(tab: string, metric: string | null): Partial<Stat
   const labels: Record<string, string> | null =
     tab === 'cable-list' ? cableMetrics : tab === 'trays' ? trayMetrics : null;
   if (!metric || !labels || !Object.hasOwn(labels, metric)) return null;
-  return { quick: labels[metric], query: '', criteria: 'all', page: 1, selection: null };
+  return {
+    endpointStatus: '',
+    quick: labels[metric],
+    query: '',
+    criteria: 'all',
+    page: 1,
+    selection: null,
+  };
 }
 type Sort = State['sort'];
 export type GridView<T = unknown> = State & {

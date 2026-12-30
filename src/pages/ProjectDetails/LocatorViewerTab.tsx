@@ -1,3 +1,4 @@
+import {ModelExplorer} from '../Equipment/ModelExplorer';
 import { useRef, type ComponentProps } from 'react';
 import { Body1, Button, Caption1, Spinner, Subtitle2 } from '@fluentui/react-components';
 import { ControlPanelOpenButton, ControlPanelPart, useControlPanelDetached } from '@/components/ControlPanelWindow';
@@ -37,7 +38,8 @@ export function LocatorViewerTab({ loadedProjectId, accountId, active, secondary
             {pf.viewerPhase === 'error' ? <Button onClick={pf.reloadViewer}>Reload model</Button> : null}
           </div>
           {pf.error ? <Body1 role="alert">{pf.error}</Body1> : null}
-          <LocatorPanel {...locator} assignmentPanel={<LocatorLocationAssignments key={scope}
+          <ModelExplorer key={scope} project={locator.projectId} edit={locator.writable} active={active} pf={pf} />
+          <LocatorPanel {...locator} assignmentPanel={<LocatorLocationAssignments includeEquipment key={scope}
             pf={pf} accountId={accountId} active={active} writable={locator.writable}
             secondaryDistanceMeters={secondaryDistanceMeters} onRoutesChanged={onRoutesChanged} />} />
         </div>

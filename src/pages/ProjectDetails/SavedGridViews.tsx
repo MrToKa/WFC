@@ -16,7 +16,13 @@ import { CABLE_LIST_COLUMNS, type CableListColumnId } from '@/api/cableListPrefe
 import { layoutSchema } from './EngineeringGrid';
 import { cableFilters, trayFilters, stateSchema, type GridView } from './engineeringView';
 
-const filters = stateSchema.pick({ query: true, criteria: true, quick: true });
+const filters = stateSchema.pick({
+  query: true,
+  criteria: true,
+  quick: true,
+  endpointSide: true,
+  endpointStatus: true,
+});
 const full = stateSchema.pick({ size: true, sort: true }).extend({
   layout: layoutSchema,
   columns: z.array(z.string()).optional(),
@@ -118,7 +124,12 @@ export function SavedGridViews({ grid, layout, cable }: Props) {
       }
       layout.restore(saved.layout);
     }
-    grid.restoreView?.({ ...item.filters, ...(saved && { size: saved.size, sort: saved.sort }) });
+    grid.restoreView?.({
+      endpointStatus: '',
+      endpointSide: 'Either',
+      ...item.filters,
+      ...(saved && { size: saved.size, sort: saved.sort }),
+    });
     setOpen(false);
   }
   return (

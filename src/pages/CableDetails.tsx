@@ -1,3 +1,4 @@
+import { Endpoint, Related, useConnections, EndLink } from './Equipment/Endpoints';
 import { AssistantPanel } from './AssistantPanel';
 import { routingDiagnosticText } from '../../shared/cableRoutingLabels';
 import { CableAutoCalculatedLength } from '@/components/pathfinder/CableAutoCalculatedLength';
@@ -7,7 +8,7 @@ import { ChangeLogTable } from '@/components/ChangeLogTable';
 import { canEditProject, canExportChangeLogs } from '@/utils/permissions';
 import type { ChangeEvent, FormEvent } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   Accordion,
   AccordionHeader,
@@ -60,6 +61,7 @@ import {
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 
+import { CableScopePanel } from './ProjectDetails/CableScopePanel';
 import { CableDialog, type CableDialogField } from './ProjectDetails/CableDialog';
 import { ChangeOrderMaterialDialog } from './ProjectDetails/ChangeOrderMaterialDialog';
 import { useProjectDetailsData } from './ProjectDetails/hooks/useProjectDetailsData';
@@ -437,6 +439,10 @@ export const CableDetails = () => {
     projectId: string;
     cableId: string;
   }>();
+  const progressSearch = useLocation().state?.progressSearch;
+  const backToProject = typeof progressSearch === 'string' && progressSearch.startsWith('?')
+    ? `/projects/${projectId}${progressSearch}`
+    : `/projects/${projectId}?tab=cable-list`;
   const { token, user } = useAuth();
   const { showToast } = useToast();
 
@@ -444,6 +450,8 @@ export const CableDetails = () => {
   const canManageMaterials = Boolean(token && canEditProject(user, project, projectId));
 
   const [details, setDetails] = useState<CableDetailsData | null>(null);
+  const links = useConnections(details ? [details.cable] : []);
+  const connection = cableId ? links.map?.get(cableId) : undefined;
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [cableVersions, setCableVersions] = useState<CableVersion[]>([]);
@@ -1316,7 +1324,7 @@ export const CableDetails = () => {
           <div className={styles.headerActions}>
             <Button
               appearance="primary"
-              onClick={() => navigate(projectId ? `/projects/${projectId}?tab=cable-list` : '/')}
+              onClick={() => navigate(projectId ? backToProject : '/')}
             >
               Back to project
             </Button>
@@ -1333,7 +1341,7 @@ export const CableDetails = () => {
         <div className={styles.headerActions}>
           <Button
             appearance="secondary"
-            onClick={() => navigate(`/projects/${projectId}?tab=cable-list`)}
+            onClick={() => navigate(backToProject)}
           >
             Back to project
           </Button>
@@ -1388,6 +1396,13 @@ export const CableDetails = () => {
       <div className={styles.layout}>
         <Card appearance="outline" className={styles.card}>
           <Title3>Cable</Title3>
+          {token && project?.id === projectId && project.progressEnabled && <CableScopePanel
+            key={details.cable.id}
+            projectId={projectId}
+            cableId={details.cable.id}
+            token={token}
+            editable={canManageMaterials}
+          />}
           <div className={styles.cardGrid}>
             <div className={styles.field}>
               <Caption1 className={styles.label}>Cable ID</Caption1>
@@ -1423,11 +1438,13 @@ export const CableDetails = () => {
             </div>
             <div className={styles.field}>
               <Caption1 className={styles.label}>From location</Caption1>
-              <Body1>{formatOptionalText(details.cable.fromLocation)}</Body1>
+              <EndLink project={projectId} match={connection?.From} text={formatOptionalText(details.cable.fromLocation)} />
+              {connection && <Endpoint key={connection.id+"From"} connection={connection} end="From" project={projectId} edit={canManageMaterials} refresh={links.refresh} />}
             </div>
             <div className={styles.field}>
               <Caption1 className={styles.label}>To location</Caption1>
-              <Body1>{formatOptionalText(details.cable.toLocation)}</Body1>
+              <EndLink project={projectId} match={connection?.To} text={formatOptionalText(details.cable.toLocation)} />
+              {connection && <Endpoint key={connection.id+"To"} connection={connection} end="To" project={projectId} edit={canManageMaterials} refresh={links.refresh} />}
             </div>
             <div className={styles.field}>
               <Caption1 className={styles.label}>Delivery</Caption1>
@@ -1439,6 +1456,8 @@ export const CableDetails = () => {
             </div>
           </div>
           <div className={styles.field}>
+            <Related project={projectId} connection={connection} />
+            {links.error && <Button onClick={links.refresh}>Retry equipment links</Button>}
             <Caption1 className={styles.label}>Remarks</Caption1>
             <Body1 style={{ whiteSpace: 'pre-wrap' }}>
               <CableObstacleRemarks
@@ -1892,7 +1911,7 @@ export const CableDetails = () => {
         </Accordion>
       </Card>
 
-      <AssistantPanel key={cableId} projectId={projectId} writable={canManageMaterials} />
+      <AssistantPanel key={"assistant-" + cableId} projectId={projectId} writable={canManageMaterials} />
       <Accordion collapsible defaultOpenItems={[]} key={details.cable.id}>
         <AccordionItem value="change-tracker" className={styles.fullWidthCard}>
           <AccordionHeader>Change tracker</AccordionHeader>

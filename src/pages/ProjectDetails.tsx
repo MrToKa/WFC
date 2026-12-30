@@ -2,7 +2,8 @@ import { useProjectTrayPurposes } from '@/hooks/useProjectTrayPurposes';
 import { ControlPanelPart, ControlPanelWindow } from '@/components/ControlPanelWindow';
 import { projectTrayPurposesRequest } from '@/api/projectTrayPurposes';
 import { canEditProject, canExportChangeLogs, canReadCatalogs } from '@/utils/permissions';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Toolbox20Regular } from '@fluentui/react-icons';
 import { recordProjectOpen } from './projectHistory';
 import { ProjectOverview } from './ProjectDetails/ProjectOverview';
 import { overviewFilter } from './ProjectDetails/engineeringView';
@@ -57,12 +58,15 @@ import { useCustomBundleRanges } from './ProjectDetails/hooks/useCustomBundleRan
 import { AssistantPanel } from './AssistantPanel';
 import { LocatorPanel } from './ProjectDetails/LocatorPanel';
 
+const Equipment = lazy(async () => ({ default: (await import('./Equipment')).Equipment }));
+
 const VALID_TABS: ProjectDetailsTab[] = [
   'details',
   'settings',
   'locator',
   'cables',
   'cable-list',
+  'equipment',
   'routings-viewer',
   'pathfinder',
   'trays',
@@ -116,9 +120,10 @@ const ScopedProjectDetails = () => {
   const canManageCables = canEdit && Boolean(token);
 
   const canReadAssistant = canEdit || user?.role === 'technician';
+  const canReadLocator = canReadAssistant || user?.role === 'engineer';
   const tabParam = (requestedTab === 'location-review' ? 'locator' : requestedTab) as ProjectDetailsTab | null;
   const selectedTab: ProjectDetailsTab =
-    tabParam && VALID_TABS.includes(tabParam) && (tabParam !== 'locator' || canReadAssistant) && (tabParam !== 'pathfinder' || Boolean(user?.isAdmin)) && (canViewAll || !ADMIN_TABS.includes(tabParam) || (tabParam === 'files' && canReadFiles))
+    tabParam && VALID_TABS.includes(tabParam) && (tabParam !== 'locator' || canReadLocator) && (tabParam !== 'pathfinder' || Boolean(user?.isAdmin)) && (canViewAll || !ADMIN_TABS.includes(tabParam) || (tabParam === 'files' && canReadFiles))
       ? tabParam
       : 'details';
   const [selectedCableReportMto, setSelectedCableReportMto] = useState<CableMtoOption | null>(null);
@@ -151,6 +156,7 @@ const ScopedProjectDetails = () => {
   const {
     cables,
     grid: cableGrid,
+    filteredLinks,
     pagedCables,
     totalCablePages,
     cablesPage,
@@ -593,6 +599,7 @@ const ScopedProjectDetails = () => {
         const next = new URLSearchParams(previous);
         next.delete('metric');
         next.delete('focusTray');
+        if (selectedTab === 'equipment') next.delete('category');
         next.delete('location');
         if (tab === 'details') {
           next.delete('tab');
@@ -848,11 +855,12 @@ const ScopedProjectDetails = () => {
           <Tab value="details" title="Overview" aria-label="Overview" icon={<Home20Regular />}>{!collapsed && 'Overview'}</Tab>
           {canReadFiles && <Tab value="files" title="Files" aria-label="Files" icon={<Folder20Regular />}>{!collapsed && 'Files'}</Tab>}
           <span className="railGroup" aria-hidden="true">Engineering</span>
+          <Tab value="equipment" title="Equipment" aria-label="Equipment" icon={<Toolbox20Regular />}>{!collapsed && 'Equipment'}</Tab>
           <Tab value="cable-list" title="Cable list" aria-label="Cable list" icon={<PlugConnected20Regular />}>{!collapsed && 'Cable list'}</Tab>
           <Tab value="trays" title="Trays" aria-label="Trays" icon={<Box20Regular />}>{!collapsed && 'Trays'}</Tab>
           {user?.isAdmin && <Tab value="pathfinder" title="Path Finder" aria-label="Path Finder" icon={<Map20Regular />}>{!collapsed && 'Path Finder'}</Tab>}
           <Tab value="routings-viewer" title="Routing builder" aria-label="Routing builder" icon={<DrawShape20Regular />}>{!collapsed && 'Routing builder'}</Tab>
-          {canReadAssistant && <Tab value="locator" title="Locator" aria-label="Locator" icon={<Location20Regular />}>{!collapsed && 'Locator'}</Tab>}
+          {canReadLocator && <Tab value="locator" title="Locator" aria-label="Locator" icon={<Location20Regular />}>{!collapsed && 'Locator'}</Tab>}
           <Tab value="cables" title="Cable types" aria-label="Cable types" icon={<List20Regular />}>{!collapsed && 'Cable types'}</Tab>
           <Tab value="roxtec" title="Roxtec" aria-label="Roxtec" icon={<Grid20Regular />}>{!collapsed && 'Roxtec'}</Tab>
           {canViewAll && <span className="railGroup" aria-hidden="true">Delivery</span>}
@@ -865,14 +873,14 @@ const ScopedProjectDetails = () => {
       </aside>
       </ControlPanelPart>
 
-      {modelTab === 'locator' && canReadAssistant && projectId && token && user?.isAdmin ? (
+      {modelTab === 'locator' && canReadLocator && projectId && token && user?.isAdmin ? (
         <LocatorViewerTab key={controlScope} projectId={projectId} loadedProjectId={project.id} token={token}
           accountId={user.id} active={selectedTab === 'locator'} admin writable={canEdit}
           cables={cables} cableError={cablesError} cablesLoading={cablesLoading}
           secondaryDistanceMeters={project.secondaryTriggerDistance ?? 2} onRoutesChanged={handleCableReportRefresh} />
-      ) : modelTab === 'routings-viewer' || (modelTab === 'locator' && canReadAssistant && projectId && token) ? (
+      ) : modelTab === 'routings-viewer' || (modelTab === 'locator' && canReadLocator && projectId && token) ? (
         <RoutingsViewerTab controlsVisible={selectedTab === modelTab}
-          locatorPanel={modelTab === 'locator' && projectId && token ? <LocatorPanel key={controlScope}
+          locatorPanel={modelTab === 'locator' && projectId && token ? !canReadAssistant ? <></> : <LocatorPanel key={controlScope}
             projectId={projectId} token={token} writable={canEdit} admin={Boolean(user?.isAdmin)}
             cables={cables} cableError={cablesError} cablesLoading={cablesLoading} /> : undefined} projectId={projectId ?? null} loadedProjectId={project.id} token={token} canDrawTrays={canEdit} onTraysChanged={() => reloadTrays({ showSpinner: false })} />
       ) : null}
@@ -885,9 +893,12 @@ const ScopedProjectDetails = () => {
       ) : null}
 
       <ControlPanelPart order={2}>
+      {selectedTab === 'equipment' && (
+        <Suspense fallback={<Body1>Loading equipment…</Body1>}><Equipment /></Suspense>
+      )}
       {selectedTab === 'details' || selectedTab === 'settings' ? (
         <DetailsTab key={selectedTab} settings={selectedTab === 'settings'} assistant={assistant}
-          overview={selectedTab === 'details' && token ? <ProjectOverview projectId={project.id} token={token} /> : null}
+          overview={selectedTab === 'details' && token ? <ProjectOverview progressEnabled={project.progressEnabled === true} canExportReports={canExport} canIssueReports={canEdit} canReadReports={canViewAll} canReadEquipmentReports projectId={project.id} token={token} timeZone={project.progressTimeZone} /> : null}
           canExport={canExportHistory}
           styles={styles}
           project={project}
@@ -1067,6 +1078,7 @@ const ScopedProjectDetails = () => {
       {selectedTab === 'cable-list' ? (
         <CableListTab
           grid={cableGrid}
+          filteredLinks={filteredLinks}
           onPathFinder={user?.isAdmin ? c => openModel({ cableId: c.id }) : undefined}
           onShowTray={user?.isAdmin ? name => openModel({ name }) : undefined}
           key={user?.id}

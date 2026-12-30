@@ -1,3 +1,6 @@
+import {createStoredRouteDisplay,type StoredRouteDisplay} from '@/viewer/storedRouteDisplay';
+import type {ModelScope} from '../../../../shared/equipmentModel';
+import type {ProjectPreparationViewer} from './usePathFinder';
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { fetchProjectModels, ProjectModelApiError, type ProjectModelVersion } from '@/api/projectModels';
 import { ViewerController, type ViewerEvent } from '@/viewer/ViewerController';
@@ -9,7 +12,7 @@ type Scope = { projectId: string | null; loadedProjectId: string | null; token: 
 export type RoutingViewerPhase = 'metadata' | 'loading' | 'ready' | 'no-model' | 'missing-model' | 'unavailable' | 'access-denied' | 'login-required' | 'error';
 type State = { scope: Scope; lifecycleKey: string | null; phase: RoutingViewerPhase; message: string; model: ProjectModelVersion | null };
 type Load = NonNullable<ReturnType<ViewerController['getLoadSnapshot']>>;
-type Run = { scope: Scope; closed: boolean; metadata: AbortController; assignments: AbortController | null; controller: ViewerController | null };
+type Run = { routes?:StoredRouteDisplay; scope: Scope; closed: boolean; metadata: AbortController; assignments: AbortController | null; controller: ViewerController | null };
 const initial = (scope: Scope): State => ({ scope, lifecycleKey: null, phase: 'metadata', message: 'Checking the active model…', model: null });
 const errors: Record<string, string> = {
   LOGIN_REFRESH_REQUIRED: 'Sign in again to open the protected model.',
@@ -103,6 +106,7 @@ export function useRoutingsViewer({ projectId, loadedProjectId, token, container
         update(run, { model, phase: 'loading', message: 'Loading the model, identifiers and properties…' });
         const onEvent = (event: ViewerEvent) => {
           if (!current(run)) return;
+          run.routes?.onEvent(event);
           if (event.type === 'RUNTIME_READY') {
             void run.controller?.load(model.id).catch(() => fail(run, 'RESOURCE_FAILED'));
           } else if (event.type === 'MODEL_LOADING') {
@@ -130,6 +134,7 @@ export function useRoutingsViewer({ projectId, loadedProjectId, token, container
           }
         };
         run.controller = new ViewerController({ container: container.current!, projectId: scope.projectId, token: scope.token, onEvent });
+        run.routes=createStoredRouteDisplay({viewer:run.controller,projectId:scope.projectId,token:scope.token,isCurrent:()=>current(run)});
       } catch (error) {
         if (!current(run) || run.metadata.signal.aborted) return;
         const accessError = error instanceof ProjectModelApiError && ([401, 403, 404].includes(error.status ?? 0) || ['AUTH_REQUIRED', 'ACCESS_DENIED', 'PROJECT_NOT_FOUND'].includes(error.code));
@@ -141,7 +146,7 @@ export function useRoutingsViewer({ projectId, loadedProjectId, token, container
     window.addEventListener('focus', onFocus);
     return () => {
       window.removeEventListener('focus', onFocus);
-      run.closed = true; run.metadata.abort(); run.controller?.dispose('unmount');
+      run.routes?.cancel(); run.closed = true; run.metadata.abort(); run.controller?.dispose('unmount');
       if (runRef.current === run) runRef.current = null;
     };
   }, [scope, retryId, container, current, update, fail, restoreAssignments]);
@@ -209,6 +214,18 @@ export function useRoutingsViewer({ projectId, loadedProjectId, token, container
     else if (point?.length === 3) await controller.showLocationPoint([point[0],point[1],point[2]]);
   }, [current]);
   const visible = state.scope === scope ? state : initial(scope);
-  return { ...visible, showAssistantSelection, pickCadAnchor, pickPlacementPoint, showCadComponent, moveCadComponent, removeCadComponent, focusCadComponent,
+  function equipmentViewer(expected:ModelScope){
+    const run=runRef.current,controller=run?.controller,load=controller?.getLoadSnapshot();
+    if(!run||!current(run)||!controller||!load?.ready||load.modelVersionId!==expected.modelVersionId||String(load.selectionRevision)!==expected.selectionRevision||visible.model?.id!==expected.modelVersionId)throw Error('The active model changed. Reload Locator.');
+    return {controller,run};
+  }
+  function equipmentDiscovery(expected:ModelScope,signal:AbortSignal):Pick<ProjectPreparationViewer,'assertCurrent'|'discover'>{
+    const {controller}=equipmentViewer(expected);
+    const assertCurrent=()=>{if(signal.aborted||equipmentViewer(expected).controller!==controller)throw Error('The viewer changed. Retry the search.')};
+    return {assertCurrent,discover:(request,onProgress)=>controller.discoverPreparationObjects(request,{signal,onProgress})};
+  }
+  const equipmentSelection=(s:ModelScope)=>equipmentViewer(s).controller.readSelection();
+  const equipmentRoute=(s:ModelScope,routing:string,id:string,signal:AbortSignal)=>equipmentViewer(s).run.routes?.show(routing,id,{signal});
+  return { ...visible, equipmentDiscovery,equipmentSelection,equipmentRoute,showAssistantSelection, pickCadAnchor, pickPlacementPoint, showCadComponent, moveCadComponent, removeCadComponent, focusCadComponent,
     setCadComponentColor, setCadComponentVisibility, setCadComponentProperties, retry, canShow: visible.phase === 'ready' };
 }

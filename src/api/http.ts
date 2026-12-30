@@ -2,6 +2,7 @@ import type { ApiErrorPayload, ExcelImportIssue, ExcelImportIssueGroup, ExcelImp
 import { readStoredToken } from './session';
 
 export class ApiError extends Error {
+  conflict?: unknown;
   status: number;
   payload: ApiErrorPayload;
   templateId?: string;
@@ -74,6 +75,7 @@ const responseError = (status: number, payload: unknown, fallback: string): ApiE
   }
 
   const apiError = new ApiError(status, errorPayload);
+  if (status === 409) apiError.conflict = payload;
   if (isRecord(payload)) {
     if (typeof payload.fileId === 'string') apiError.fileId = payload.fileId;
     if (typeof payload.templateId === 'string') apiError.templateId = payload.templateId;

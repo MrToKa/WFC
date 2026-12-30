@@ -4,6 +4,8 @@ import type { ChangeEvent } from 'react';
 import { ApiError } from '@/api/http';
 import type { Cable } from '@/api/types/cable';
 import { emptyRoutingControl } from '../../../../shared/cableRoutingControl';
+const readConnections=vi.hoisted(()=>vi.fn());
+vi.mock('@/api/equipmentCables',()=>({readConnections}));
 const api = vi.hoisted(() => ({
   fetchCables: vi.fn(),
   fetchCableRows: vi.fn(),
@@ -562,4 +564,33 @@ describe('visible manual calculation read refresh', () => {
       cableWriteRevision: '17',
     });
   });
+});
+
+it('filters both endpoint statuses before pagination for From, To and either end', async () => {
+  const rows = Array.from({ length: 105 }, (_, i) => ({
+    ...cable,
+    id: 'c' + i,
+    cableId: i + 1,
+    fromLocation: 'A',
+    toLocation: 'B',
+  }));
+  api.fetchCables.mockResolvedValue({ cables: rows });
+  readConnections.mockResolvedValue(
+    rows.map((r, i) => ({
+      id: r.id,
+      From: { text: 'A', location: { status: i === 104 ? 'Verified' : 'Unassigned' } },
+      To: { text: 'B', location: { status: i === 1 ? 'Verified' : 'Recognized' } },
+    })),
+  );
+  const { result } = mount(true);
+  await waitFor(() => expect(result.current.cables).toHaveLength(105));
+  await act(async () =>
+    result.current.grid.change({ endpointStatus: 'Verified', endpointSide: 'From' }),
+  );
+  await waitFor(() => expect(result.current.pagedCables.map((c) => c.id)).toEqual(['c104']));
+  await act(async () => result.current.grid.change({ endpointSide: 'To' }));
+  expect(result.current.pagedCables.map((c) => c.id)).toEqual(['c1']);
+  await act(async () => result.current.grid.change({ endpointSide: 'Either' }));
+  expect(result.current.grid.count).toBe(2);
+  expect(readConnections).toHaveBeenCalledOnce();
 });

@@ -104,6 +104,9 @@ export function requireProjectReadOnly(req: Request, res: Response, next: NextFu
 
 // Mounted at /:projectId before every project endpoint. New sections are denied by default.
 const basicProjectReadPaths = [
+  /^\/progress\/cables\/[0-9a-f-]{36}\/scope\/?$/i,
+  /^\/progress\/overview\/?$/i,
+  /^\/equipment(?:\/progress|\/cables|\/revisions|\/history|\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\/history)?)?\/?$/i,
   /^\/overview\/?$/i,
   /^\/$/,
   /^\/(cable-types|cables|trays|roxtec|tray-data|tray-purposes)\/?$/i,
@@ -127,6 +130,8 @@ function isViewerSessionReadControl(method: string,path: string,withProject: boo
 }
 
 const technicianFileReadPaths = [
+  /^\/equipment\/[0-9a-f-]+\/documents(?:\/[0-9a-f-]+\/download)?\/?$/i,
+  /^\/equipment\/model\/?$/i,
   /^\/model-versions\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/package\/?$/i,
   /^\/files\/?$/i,
   /^\/files\/[0-9a-f-]+\/(download|versions)\/?$/i,
@@ -134,6 +139,7 @@ const technicianFileReadPaths = [
 ];
 
 const technicianExportPaths = [
+  /^\/equipment\/(template|export)\/?$/i,
   /^\/(cables|cable-types)\/export\/?$/i,
   /^\/cable-types\/[0-9a-f-]+\/default-materials\/export\/?$/i,
 ];
@@ -158,6 +164,8 @@ export async function requireCatalogAccess(req: Request, res: Response, next: Ne
   });
 }
 
+const progressDownload = /^\/progress\/(export\.(xlsx|pdf)|issues(\/[0-9a-f-]{36}\/(pdf|xlsx))?)\/?$/i;
+
 const engineerReadPaths = [
   // CAD design remains assignment-gated even for engineer GET requests.
   // The per-project canEditProject check, not the global engineer-read allowlist,
@@ -165,6 +173,8 @@ const engineerReadPaths = [
   ...basicProjectReadPaths,
   ...technicianFileReadPaths,
   ...technicianExportPaths,
+  /^\/progress\/(report|details)\/?$/i,
+  progressDownload,
   /^\/cables\/report-summary\/?$/i,
   /^\/(change-orders|internal-ncrs)(\/[0-9a-f-]+(\/export)?)?\/?$/i,
 ];
@@ -209,13 +219,15 @@ export async function requireProjectAccess(
   const isRead = ['GET', 'HEAD'].includes(req.method);
   const isTechnician = req.role === 'technician';
   const isExport = isTechnician && (
+    (isRead && progressDownload.test(req.path) && req.query.scope === 'equipment') ||
     (isRead && technicianExportPaths.some((path) => path.test(req.path))) ||
     (req.method === 'POST' && /^\/trays\/export\/?$/i.test(req.path))
   );
   const isCableReportExport = /^\/cables\/export\/?$/i.test(req.path) &&
     req.query.view !== undefined && (typeof req.query.view !== 'string' ||
       !['list', 'change-tracker'].includes(req.query.view.toLowerCase()));
-  const isAllowedRead = isRead && (basicProjectReadPaths.some((path) => path.test(req.path)) ||
+  const isEquipmentReport = /^\/progress\/(report|details)\/?$/i.test(req.path) && req.query.scope === 'equipment';
+  const isAllowedRead = isRead && (isEquipmentReport || basicProjectReadPaths.some((path) => path.test(req.path)) ||
     (isTechnician && (technicianFileReadPaths.some((path) => path.test(req.path)) || /^\/assistant(?:\/jobs\/[0-9a-f-]+\/source\/\d+)?\/?$/i.test(req.path))));
   const isViewerControl = isViewerSessionReadControl(req.method,req.path,false);
   if ((!isAllowedRead && !isExport && !isViewerControl) || (isExport && isCableReportExport)) {

@@ -17,6 +17,7 @@ const Templates = lazyPage(() => import('@/pages/Templates'), 'Templates');
 const AdminPanel = lazyPage(() => import('@/pages/AdminPanel'), 'AdminPanel');
 const SimplifiedPreparer = lazyPage(() => import('@/pages/SimplifiedPreparer'), 'SimplifiedPreparer');
 const CableDetails = lazyPage(() => import('@/pages/CableDetails'), 'CableDetails');
+const Equipment = lazyPage(() => import('@/pages/Equipment'), 'Equipment');
 const CableTypeDetails = lazyPage(() => import('@/pages/CableTypeDetails'), 'CableTypeDetails');
 const GvlStage5 = lazyPage(() => import('@/pages/GvlStage5/GvlStage5'), 'GvlStage5');
 const ProjectDetails = lazyPage(() => import('@/pages/ProjectDetails'), 'ProjectDetails');
@@ -190,6 +191,14 @@ export const routes: RouteObject[] = [
         element: (
           <RequireAuth>
             <CableTypeDetails />
+          </RequireAuth>
+        ),
+      },
+      {
+        path: 'projects/:projectId/equipment/:equipmentId',
+        element: (
+          <RequireAuth>
+            <Equipment />
           </RequireAuth>
         ),
       },

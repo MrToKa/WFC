@@ -1,6 +1,6 @@
 import { AddTrayPurpose, TrayPurposeNameEditor, type TrayPurposeManagement } from './TrayPurposeControls';
 import { ChangeLogTable } from '@/components/ChangeLogTable';
-import { Fragment, useId, useState } from 'react';
+import { useId, useState } from 'react';
 import { DraftContext, useSettingsControls } from './SettingsControls';
 import { displayValue } from './settingsReview';
 import type { SaveResult } from './hooks/useSettingsWrite';
@@ -150,7 +150,6 @@ export const DetailsTab = (props: DetailsTabProps) => {
   const rerouteHelpId = useId();
 
   const [section, setSection] = useState('All sections');
-  const [modelRevision, setModelRevision] = useState(0);
   const sections = ['All sections', 'General', 'Routing', 'Cable positioning', 'Length calculation', 'Tray calculation', 'Model'];
   const hasPermissions = Boolean(routingPolicyAdmin && modelToken && modelProjectId === project.id);
   if (hasPermissions) sections.push('Permissions');
@@ -221,13 +220,13 @@ export const DetailsTab = (props: DetailsTabProps) => {
           </Select>
         </Field>
         {isAdmin && <Body1>Each Save applies only to its own card. Review changes below before saving. Changing sections keeps your drafts.</Body1>}
-      </> : <Fragment key={modelRevision}>{overview}</Fragment>}
+      </> : overview}
       {controls}
+      {settings && <>
       <div hidden={hidden('General')}><div className={styles.tabPanel}>
-      {settings && <><h3>General</h3>
+      <h3>General</h3>
         <Body1>{project.projectNumber} · {project.name} · {project.customer}</Body1>
         <Caption1>{isAdmin ? 'You can edit project settings.' : 'Read-only access'}</Caption1>
-      </>}
       {formattedDates ? (
         <div className={styles.metadata}>
           <div className={styles.panel}>
@@ -252,14 +251,12 @@ export const DetailsTab = (props: DetailsTabProps) => {
       </div></div>
       <div hidden={hidden('Model')}>
       <ProjectModelSection
-        onSelectionChanged={setModelRevision}
         className={styles.panel}
         projectId={modelProjectId}
         token={modelToken}
         canEdit={Boolean(isAdmin && modelToken && project.id === modelProjectId)}
       />
       </div>
-      {settings && <>
       <div hidden={hidden('Routing')}><div className={styles.tabPanel}>
         <h3>Routing</h3>
         <Body1>Connection gap affects which tray ends can connect in the routing network. Prepare the network again before checking affected routes.</Body1>
