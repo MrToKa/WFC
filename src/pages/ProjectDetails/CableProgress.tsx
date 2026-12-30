@@ -37,9 +37,15 @@ const labels: Record<CableFilter, string> = {
   cancellationHint: 'Possible cancellation',
   holdHint: 'On hold flag',
 };
-type Props = { projectId: string; token: string; revision: number; date: string };
+type Props = {
+  actions?: React.ReactNode;
+  projectId: string;
+  token: string;
+  revision: number;
+  date: string;
+};
 
-export function CableProgress({ projectId, token, revision, date }: Props) {
+export function CableProgress({ projectId, token, revision, date, actions }: Props) {
   const s = useProgressStyles();
   const { search } = useLocation();
   const { values, select } = useProgressParams('cable');
@@ -105,6 +111,7 @@ export function CableProgress({ projectId, token, revision, date }: Props) {
             {report.verifiedFrom && ' · Verified from ' + report.verifiedFrom}
           </Caption1>
         )}
+        {actions}
       </div>
       {failed ? (
         <div role="alert">

@@ -177,7 +177,9 @@ export function aggregate(
     if (
       query.metric === metric &&
       (!query.category || category === query.category) &&
-      (!query.state || row.state === query.state)
+      (query.state === 'Remaining'
+        ? row.state !== 'Complete'
+        : !query.state || row.state === query.state)
     )
       results.push(row);
   });

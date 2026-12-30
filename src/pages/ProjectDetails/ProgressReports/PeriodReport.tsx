@@ -99,7 +99,7 @@ export function PeriodReport({
   const [revision, reload] = useState(0);
   const ref = useRef<HTMLElement>(null);
   const scope = canReadCables ? (v.scope ?? 'cables') : 'equipment';
-  const mtoLayout = scope === 'cables' && v.layout === 'mto';
+  const mtoLayout = scope !== 'both' && v.layout === 'mto';
   const equipment = scope === 'equipment';
   const both = scope === 'both';
   const parsed = (both ? bothQuery : equipment ? equipmentReportQuery : reportQuery)
@@ -145,7 +145,7 @@ export function PeriodReport({
   function scopeFilters(scope: string) {
     return {
       scope,
-      ...(scope === 'cables' && mtoLayout && { layout: 'mto' }),
+      ...(mtoLayout && { layout: 'mto' }),
       ...(scope !== 'cables' && { category: v.category, installer: v.installer }),
       ...(scope !== 'equipment' && { mto: v.mto, typeId: v.typeId, status: v.status }),
     };
@@ -207,17 +207,22 @@ export function PeriodReport({
             ))}
           </div>
         )}
-        {'types' in part && part.weeklyMto ? (
-          <WeeklyMtoTable report={part.weeklyMto} />
-        ) : 'types' in part ? (
-          <Summary report={part} inspect={inspect(key)} />
+        {'types' in part ? (
+          part.weeklyMto ? (
+            <WeeklyMtoTable report={part.weeklyMto} />
+          ) : (
+            <>
+              <Summary report={part} inspect={inspect(key)} />
+              <Breakdown report={part} inspect={inspect(key)} />
+            </>
+          )
+        ) : part.weekly ? (
+          <WeeklyMtoTable report={part.weekly} />
         ) : (
-          <EquipmentSummary report={part} inspect={inspect(key)} />
-        )}
-        {'types' in part && part.weeklyMto ? null : 'types' in part ? (
-          <Breakdown report={part} inspect={inspect(key)} />
-        ) : (
-          <EquipmentBreakdown report={part} inspect={inspect(key)} />
+          <>
+            <EquipmentSummary report={part} inspect={inspect(key)} />
+            <EquipmentBreakdown report={part} inspect={inspect(key)} />
+          </>
         )}
         {v.segment && domain === key && (
           <section aria-label="Report details" className={s.card} ref={ref}>

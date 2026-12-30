@@ -110,7 +110,10 @@ export function progressReport(view: 'report' | 'details' | 'export' | 'pdf') {
         return;
       }
       const { from, to } = preview.period;
-      const name = result.cables?.weeklyMto ? 'detailed-weekly' : preview.query.scope;
+      const name =
+        result.cables?.weeklyMto || result.equipment?.weekly
+          ? 'detailed-weekly'
+          : preview.query.scope;
       if (view === 'pdf') {
         const pdf = await reportPdf(result, controller.signal);
         res.attachment(`WFC-${name}-${from}-${to}.pdf`).send(pdf);

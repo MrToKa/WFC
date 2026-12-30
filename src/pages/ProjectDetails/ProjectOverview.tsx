@@ -142,6 +142,24 @@ export function ProjectOverview({
     return () => controller.abort();
   }, [projectId, token, revision]);
 
+  function reportButtons(scope: 'cables' | 'equipment') {
+    if (!(scope === 'cables' ? canReadReports : canReadEquipmentReports)) return null;
+    return (
+      <>
+        <Button
+          appearance="primary"
+          onClick={() => reports.select({ scope, period: 'daily', anchor: date })}
+        >
+          Progress report
+        </Button>
+        <Button
+          onClick={() => reports.select({ scope, period: 'weekly', layout: 'mto', anchor: date })}
+        >
+          Detailed weekly report
+        </Button>
+      </>
+    );
+  }
   const reportAccess = progressEnabled && (canReadReports || canReadEquipmentReports);
   if (reportAccess && reports.values.period) {
     return (
@@ -163,29 +181,6 @@ export function ProjectOverview({
     <div className={styles.stack}>
       <div className={styles.header}>
         <h2 className={styles.title}>Overview</h2>
-        {reportAccess && (
-          <Button
-            appearance="primary"
-            onClick={() =>
-              reports.select({
-                scope: canReadReports ? 'cables' : 'equipment',
-                period: 'daily',
-                anchor: date,
-              })
-            }
-          >
-            Progress report
-          </Button>
-        )}
-        {progressEnabled && canReadReports && (
-          <Button
-            onClick={() =>
-              reports.select({ scope: 'cables', period: 'weekly', layout: 'mto', anchor: date })
-            }
-          >
-            Detailed weekly report
-          </Button>
-        )}
         {current && <Caption1>Updated {new Date(current.updatedAt).toLocaleString()}</Caption1>}
         <Button
           icon={<ArrowClockwise20Regular />}
@@ -214,8 +209,15 @@ export function ProjectOverview({
                 Today
               </Button>
             </div>
-            <CableProgress projectId={projectId} token={token} revision={revision} date={date} />
+            <CableProgress
+              actions={reportButtons('cables')}
+              projectId={projectId}
+              token={token}
+              revision={revision}
+              date={date}
+            />
             <EquipmentDashboard
+              actions={reportButtons('equipment')}
               projectId={projectId}
               token={token}
               revision={revision}

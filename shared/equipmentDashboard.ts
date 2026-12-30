@@ -17,7 +17,7 @@ export const dashboardQuery = z
       .refine((day) => !day.startsWith('0000-')),
     metric: z.enum(dashboardMetrics).optional(),
     category: z.enum(equipmentCategories).optional(),
-    state: z.enum(dashboardStates).optional(),
+    state: z.enum([...dashboardStates, 'Remaining']).optional(),
     page: z.coerce.number().int().positive().default(1),
   })
   .strict();

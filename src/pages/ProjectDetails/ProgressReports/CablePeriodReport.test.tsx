@@ -1,3 +1,5 @@
+import { dashboardQuery } from '../../../../shared/equipmentDashboard';
+import { aggregate } from '../../../../server/services/equipmentDashboard';
 import { buildEquipmentReport } from '../../../../server/services/progress/equipment';
 import { equipmentDetailsQuery, equipmentReportQuery } from '../../../../shared/equipmentReport';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
@@ -17,13 +19,27 @@ vi.mock('@/api/http', async (original) => ({
   downloadFile: vi.fn(),
 }));
 vi.mock('@/components/ProjectOperations', () => ({ ProjectOperations: () => null }));
-vi.mock('../CableProgress', () => ({ CableProgress: () => null }));
-vi.mock('../EquipmentDashboard', () => ({ EquipmentDashboard: () => null }));
-
+vi.mock('../CableProgress', () => ({
+  CableProgress: ({ actions }: { actions?: React.ReactNode }) => <>{actions}</>,
+}));
 const today = '2026-12-26';
 function response(path: string): Record<string, unknown> {
   const u = new URL(path, 'http://localhost');
   const projectId = u.pathname.split('/')[3];
+  if (u.pathname.endsWith('/equipment/progress'))
+    return aggregate(projectId, dashboardQuery.parse(Object.fromEntries(u.searchParams)), [
+      {
+        id: 'TE',
+        number: 1,
+        tag: 'TE',
+        category: 'instruments',
+        supplierName: 'Vendor',
+        orderNo: '01',
+        installedBy: 'Us',
+        points: [],
+        reasons: ['Unknown count'],
+      },
+    ]);
   if (u.pathname.endsWith('/overview'))
     return { projectId, cables: {}, trays: {}, network: {}, recent: [] };
   const isDetails = u.pathname.endsWith('/details');
@@ -173,6 +189,7 @@ it('opens on the chosen date, filters and pages through periods without reloadin
   await screen.findByText(/No applicable cables/);
   expect(screen.queryByLabelText('Report details')).toBeNull();
   fireEvent.click(screen.getByText('Back to overview'));
+  await screen.findByLabelText('Equipment progress by category');
   expect(screen.getByTestId('search')).toHaveTextContent('?asOf=2026-07-02&cable.filter=onlyTo');
   expect(vi.mocked(request).mock.calls.filter(([path]) => path.endsWith('/overview'))).toHaveLength(
     1,
@@ -419,4 +436,57 @@ it('opens Weekly MTO from Overview and preserves the layout across navigation an
   fireEvent.click(screen.getByText('Progress report'));
   await screen.findByLabelText('Cable period summary');
   expect(screen.getByTestId('search')).not.toHaveTextContent('report.layout=mto');
+});
+
+it('opens weekly equipment from the selected overview day and filters its matrix', async () => {
+  vi.mocked(request)
+    .mockReset()
+    .mockImplementation(async (path) => response(path));
+  render(project('p', true, true));
+  fireEvent.click(
+    within(screen.getByLabelText('Equipment progress')).getByText('Detailed weekly report'),
+  );
+  const table = await screen.findByLabelText('Weekly equipment by category');
+  expect(screen.queryByLabelText('Equipment period summary')).toBeNull();
+  expect(screen.queryByLabelText('Period')).toBeNull();
+  expect(screen.getByLabelText('Week containing')).toHaveValue('2026-07-02');
+  expect(table).toHaveTextContent('Member installations');
+  expect(table).toHaveTextContent('Instruments');
+  expect(screen.getByTestId('search')).toHaveTextContent('report.anchor=2026-07-02');
+  change('Category', 'panels');
+  await screen.findByText('No equipment match these filters.');
+});
+
+it.each(['daily', 'weekly', 'monthly', 'custom'])(
+  'opens the standard %s equipment report',
+  async (period) => {
+    vi.mocked(request)
+      .mockReset()
+      .mockImplementation(async (path) => response(path));
+    render(project('p', false, true));
+    fireEvent.click(screen.getByText('Progress report'));
+    await screen.findByLabelText('Equipment period summary');
+    change('Period', period);
+    await screen.findByLabelText('Equipment period summary');
+    expect(screen.queryByLabelText('Weekly equipment by category')).toBeNull();
+    expect(screen.getByLabelText('Period')).toHaveValue(period);
+    expect(screen.getByLabelText(period === 'custom' ? 'From date' : 'Anchor date')).toHaveValue(
+      '2026-07-02',
+    );
+  },
+);
+it('shows remaining work and issues inline on Overview', async () => {
+  vi.mocked(request)
+    .mockReset()
+    .mockImplementation(async (path) => response(path));
+  render(project('p', true, true));
+  fireEvent.click(await screen.findByText('Work remaining'));
+  fireEvent.click(screen.getByText('Installation · 1'));
+  expect(screen.getByLabelText('Progress status')).toHaveValue('Remaining');
+  expect(screen.getByTestId('search')).toHaveTextContent('equipment.state=Remaining');
+  fireEvent.click(screen.getByText('To clarify', { selector: 'summary' }));
+  fireEvent.click(screen.getByText('Instruments · 1'));
+  expect(screen.getByTestId('search')).toHaveTextContent('equipment.metric=clarify');
+  expect(screen.getByTestId('search')).toHaveTextContent('equipment.category=instruments');
+  await screen.findByText('Unknown count');
 });

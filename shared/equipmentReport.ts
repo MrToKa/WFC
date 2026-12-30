@@ -15,6 +15,7 @@ export const equipmentReportQuery = z
   .object({
     scope: z.literal('equipment'),
     ...periodFields,
+    layout: z.literal('mto').optional(),
     category: z.enum(equipmentCategories).optional(),
     installer: z.enum(['Us', 'Others']).optional(),
   })
@@ -53,6 +54,7 @@ export type EquipmentTotals = {
   changeCount: number;
 };
 export type EquipmentReport = ReportHeader & {
+  weekly?: import('./weeklyEquipment.js').WeeklyEquipment;
   query: EquipmentReportQuery;
   totals: EquipmentTotals;
   breakdown: (Range & Pick<EquipmentTotals, 'closing' | 'work' | 'changes' | 'scopeChanges'>)[];

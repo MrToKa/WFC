@@ -1,3 +1,4 @@
+import { weeklyEquipment } from './weeklyEquipment.js';
 import { createHash } from 'node:crypto';
 import {
   equipmentMeasures,
@@ -175,6 +176,8 @@ export function buildEquipmentReport(
 ) {
   const filters = equipmentReportQuery.strip().parse(query);
   const detail = 'segment' in query ? query : undefined;
+  if (filters.layout && filters.period !== 'weekly')
+    throw new PeriodError('Select a week for the detailed report.');
   const buckets = periodBuckets(period);
   const selected = detail?.bucket ? buckets.find((b) => b.from === detail.bucket) : undefined;
   if (detail?.bucket && !selected)
@@ -192,6 +195,11 @@ export function buildEquipmentReport(
   };
   const first = snapshot(items, period.opening, filters);
   const last = snapshot(items, period.to, filters);
+  const weekly = filters.layout && !detail ? weeklyEquipment(period, filters) : undefined;
+  if (weekly) {
+    for (const entry of first.values()) weekly.add(entry, 'opening');
+    for (const entry of last.values()) weekly.add(entry, 'closing');
+  }
   const opening = counts(),
     closing = counts();
   apply(opening, first, 1);
@@ -265,6 +273,7 @@ export function buildEquipmentReport(
         const total = Number(!!current) - Number(!!old);
         const done = Number(!!current?.date && current.date < day) - Number(!!old?.date);
         const work = Number(current?.date === day);
+        if (work) weekly?.add(row, 'work', day);
         const reason = changeReason(old, current);
         for (const target of [bucket, totals]) {
           target.work[metric] += work;
@@ -302,6 +311,7 @@ export function buildEquipmentReport(
       'The period does not reconcile with the closing register. Review the effective dates.',
     );
   const report: EquipmentReport = {
+    weekly: weekly?.finish(),
     ...header,
     query: filters,
     coverage: { verifiedFrom: null, opening: false, closing: period.to === period.today },

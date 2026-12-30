@@ -1,19 +1,27 @@
+import {
+  weeklyLabels,
+  weeklyText,
+  equipmentRule,
+  equipmentBalance,
+  type WeeklyGrid,
+} from '../../../shared/weeklyEquipment.js';
 import type ExcelJS from 'exceljs';
 import { setImmediate } from 'node:timers/promises';
-import { mtoRule, mtoValues, mtoHeaders, type WeeklyMto } from '../../../shared/weeklyMto.js';
+import { mtoRule, mtoValues, mtoHeaders } from '../../../shared/weeklyMto.js';
 
 const navy = 'FF163957';
 const white = 'FFFFFFFF';
 
 export async function writeMtoSheet(
   book: ExcelJS.stream.xlsx.WorkbookWriter,
-  report: WeeklyMto,
+  report: WeeklyGrid,
   title: string,
   subtitle: string,
   version: string,
   signal: AbortSignal,
 ) {
-  const sheet = book.addWorksheet('Detailed weekly report', {
+  const equipment = 'equipment' in report;
+  const sheet = book.addWorksheet(equipment ? 'Weekly equipment' : 'Detailed weekly report', {
     views: [{ state: 'frozen', xSplit: 4, ySplit: 4, showGridLines: false }],
     pageSetup: {
       orientation: 'landscape',
@@ -43,15 +51,15 @@ export async function writeMtoSheet(
   banner(title, navy, white);
   banner(subtitle, 'FFE8F1FB', navy);
   banner(
-    mtoRule + '   ·   Previous + Week + Scope Δ = To date. Metres include known lengths only.',
+    equipment
+      ? equipmentRule + ' ' + equipmentBalance
+      : mtoRule + '   ·   Previous + Week + Scope Δ = To date. Metres include known lengths only.',
     'FFF2F6FA',
     navy,
   );
   const headers = [
-    'Cable type',
-    'MTO',
-    'Delivery',
-    'Activity',
+    ...weeklyLabels(report).slice(0, 3),
+    equipment ? 'Remaining' : 'Activity',
     'Unit',
     ...mtoHeaders(report),
     'Notes',
@@ -69,20 +77,19 @@ export async function writeMtoSheet(
   });
   header.commit();
   for (const item of report.rows) {
-    const pulling = item.activity === 'Pulling';
+    const pulling = 'activity' in item && item.activity === 'Pulling';
     const row = sheet.addRow([
-      item.type,
-      item.mto,
-      item.delivery,
-      item.activity,
-      pulling ? 'm' : 'pcs',
+      ...weeklyText(item).slice(0, 3),
+      ...('metric' in item
+        ? [item.plan - item.closing, weeklyText(item)[3]]
+        : [item.activity, pulling ? 'm' : 'pcs']),
       ...mtoValues(item),
       item.note,
     ]);
     const lines = Math.max(
       1,
-      Math.ceil(item.type.length / 32),
-      Math.ceil(item.delivery.length / 17),
+      Math.ceil(weeklyText(item)[0].length / 32),
+      Math.ceil(weeklyText(item)[2].length / 17),
       Math.ceil(item.note.length / 28),
     );
     row.height = Math.min(400, lines * 16 + 5);
@@ -105,7 +112,7 @@ export async function writeMtoSheet(
                     : white;
       style(cell, bg, item.level !== 'type' || i === 15 || i === 17, bg === navy ? white : navy);
       if (i >= 6 && i <= 17) {
-        cell.numFmt = pulling ? '#,##0' : '#,##0.0';
+        cell.numFmt = equipment || pulling ? '#,##0' : '#,##0.0';
         cell.alignment = { horizontal: 'right', vertical: 'middle' };
       }
     });
@@ -115,7 +122,12 @@ export async function writeMtoSheet(
       signal.throwIfAborted();
     }
   }
-  if (!report.rows.length) banner('No cables match these filters.', 'FFF2F6FA', navy);
+  if (!report.rows.length)
+    banner(
+      equipment ? 'No equipment matches these filters.' : 'No cables match these filters.',
+      'FFF2F6FA',
+      navy,
+    );
   banner(version, 'FFE8F1FB', navy);
   sheet.commit();
 }

@@ -1397,6 +1397,33 @@ describe.skipIf(process.env.WFC_EQUIPMENT_POSTGRES !== '1')('Equipment HTTP and 
     }
     return book;
   }
+  it('exports a dedicated weekly equipment matrix with dated work and totals', async () => {
+    const created = await request('POST', '', {
+      ...input(),
+      installedBy: 'Us',
+      effectiveFrom: '2026-04-01',
+      installedDate: '2026-04-29',
+    });
+    expect(created.status).toBe(201);
+    const query = { scope: 'equipment', period: 'weekly', layout: 'mto', anchor: '2026-04-29' };
+    const q = new URLSearchParams(query);
+    const report = await (await scopeRequest('progress/report?' + q)).json();
+    expect(report.weekly.rows[0]).toMatchObject({ metric: 'installation', week: 1, closing: 1 });
+    q.set('dataVersion', report.dataVersion);
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.load(await (await scopeRequest('progress/export.xlsx?' + q)).arrayBuffer());
+    const sheet = book.getWorksheet('Weekly equipment')!;
+    expect(sheet.getCell('J4').value).toEqual(new Date('2026-04-29'));
+    expect(sheet.getCell('J5').value).toBe(1);
+    expect(sheet.getCell('O5').value).toBe(1);
+    expect(book.worksheets).toHaveLength(1);
+    const pdf = await scopeRequest('progress/export.pdf?' + q);
+    expect(
+      Buffer.from(await pdf.arrayBuffer())
+        .subarray(0, 5)
+        .toString(),
+    ).toBe('%PDF-');
+  }, 30000);
   it('exports and issues a weekly MTO matrix with typed dates, quantities and versioned design lengths', async () => {
     const id = await cable(1, 'A', 'B');
     await pool.query(

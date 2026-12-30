@@ -117,7 +117,9 @@ export function EquipmentDashboard({
   token,
   revision,
   date: sharedDate,
+  actions,
 }: {
+  actions?: React.ReactNode;
   date?: string;
   projectId: string;
   token: string;
@@ -170,6 +172,12 @@ export function EquipmentDashboard({
     <section aria-label="Equipment progress">
       <div className={s.header}>
         <h3 className={s.title}>Equipment progress</h3>
+        {report && !failed && (
+          <Caption1>
+            {report.total.installation.total.toLocaleString()} installation units in scope
+          </Caption1>
+        )}
+        {actions}
         {!sharedDate && (
           <>
             <Field label="As of" orientation="horizontal">
@@ -233,6 +241,7 @@ export function EquipmentDashboard({
                           style={{ display: 'block', width: percent * 100 + '%' }}
                         />
                       </span>
+                      <Caption1>{(count.total - count.done).toLocaleString()} remaining</Caption1>
                     </>
                   ) : (
                     <strong>No applicable items</strong>
@@ -241,13 +250,13 @@ export function EquipmentDashboard({
               );
             })}
           </div>
-          <p className={s.note}>
-            Installation and process connections count each assembly once for our work. Physical
-            points include all installers.
-          </p>
-          <details>
-            <summary style={{ cursor: 'pointer' }}>By category</summary>
-            <div style={{ overflowX: 'auto' }}>
+          <details className={s.disclosure}>
+            <summary>By category</summary>
+            <p className={s.note}>
+              Installation and process connections count each assembly once for our work. Physical
+              points include all installers.
+            </p>
+            <div className={s.scroll}>
               <table className={s.table} aria-label="Equipment progress by category">
                 <thead>
                   <tr>
@@ -286,6 +295,51 @@ export function EquipmentDashboard({
               </table>
             </div>
           </details>
+          <details className={s.disclosure}>
+            <summary>Work remaining</summary>
+            <div className={s.actions}>
+              {dashboardMetrics
+                .filter((m) => m !== 'clarify')
+                .map((m) => {
+                  const { total, done } = report.total[m];
+                  return (
+                    <Button
+                      key={m}
+                      size="small"
+                      appearance={metric === m && state === 'Remaining' ? 'primary' : 'secondary'}
+                      onClick={() => select({ metric: m, state: 'Remaining' })}
+                    >
+                      {labels[m]} · {(total - done).toLocaleString()}
+                    </Button>
+                  );
+                })}
+            </div>
+          </details>
+          <details className={s.disclosure}>
+            <summary>To clarify</summary>
+            <p className={s.note}>{descriptions.clarify}</p>
+            <div className={s.actions}>
+              <Button
+                size="small"
+                appearance={metric === 'clarify' && !category ? 'primary' : 'secondary'}
+                onClick={() => select({ metric: 'clarify' })}
+              >
+                All categories · {report.total.clarify.total.toLocaleString()}
+              </Button>
+              {equipmentCategories
+                .filter((tab) => report.categories[tab].clarify.total > 0)
+                .map((tab) => (
+                  <Button
+                    key={tab}
+                    size="small"
+                    appearance={metric === 'clarify' && category === tab ? 'primary' : 'secondary'}
+                    onClick={() => select({ metric: 'clarify', category: tab })}
+                  >
+                    {categoryLabels[tab]} · {report.categories[tab].clarify.total.toLocaleString()}
+                  </Button>
+                ))}
+            </div>
+          </details>
           {metric && (
             <section className={s.section} aria-label="Progress details">
               <div className={s.header}>
@@ -308,6 +362,7 @@ export function EquipmentDashboard({
                     }
                   >
                     <option value="">All statuses</option>
+                    <option value="Remaining">Remaining</option>
                     {dashboardStates
                       .filter(
                         (v) => v !== 'Partial' || metric === 'installation' || metric === 'process',

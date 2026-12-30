@@ -65,7 +65,7 @@ export function EquipmentSummary({ report, inspect }: Props) {
                 'Work',
                 'Changes',
                 'Closing',
-                'Partial',
+                'Scope',
                 'Remaining',
                 'Complete',
               ].map((k) => (
@@ -121,19 +121,23 @@ export function EquipmentSummary({ report, inspect }: Props) {
                     )}
                   </td>
                   <td>{balance('closing')}</td>
-                  <td>
-                    <Count
-                      label={'Partial ' + names[k]}
-                      value={end.partial}
-                      open={() => inspect('closing', k, undefined, 'Partial')}
-                    />
-                  </td>
+                  <td>{end.total.toLocaleString()}</td>
                   <td>
                     <Count
                       label={'Remaining ' + names[k]}
                       value={end.total - end.done}
                       open={() => inspect('remaining', k)}
                     />
+                    {end.partial > 0 && (
+                      <div>
+                        Partial{' '}
+                        <Count
+                          label={'Partial ' + names[k]}
+                          value={end.partial}
+                          open={() => inspect('closing', k, undefined, 'Partial')}
+                        />
+                      </div>
+                    )}
                   </td>
                   <td>
                     {report.coverage.closing && end.total

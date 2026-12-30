@@ -29,10 +29,10 @@ export function calendarWeek(monday: string) {
   const week = Math.floor((Date.parse(thursday) - Date.parse(year + '-01-01')) / 604800000) + 1;
   return 'CW' + String(week).padStart(2, '0') + ' · ' + year;
 }
-export function mtoValues(row: MtoRow) {
+export function mtoValues(row: Omit<MtoRow, 'type' | 'mto' | 'delivery' | 'activity'>) {
   return [row.plan, row.opening, ...row.days, row.week, row.changes, row.closing];
 }
-export function mtoHeaders(report: WeeklyMto) {
+export function mtoHeaders(report: Omit<WeeklyMto, 'rows'>) {
   return [
     'Plan',
     report.previous,

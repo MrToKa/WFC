@@ -250,3 +250,31 @@ describe('Equipment period reports', () => {
     ).toMatchObject([{ state: 'Partial', work: { done: 1, total: 2 } }]);
   });
 });
+
+it('keeps regrouping out of weekly work and leaves future days blank', () => {
+  const query = equipmentReportQuery.parse({
+    scope: 'equipment',
+    period: 'weekly',
+    layout: 'mto',
+    anchor: thu,
+  });
+  const { report } = buildEquipmentReport(pair(), {
+    projectId: 'p',
+    timeZone: 'Europe/Sofia',
+    query,
+    period: reportPeriod(query, fri),
+  });
+  expect(
+    report.weekly?.rows.find((r) => r.category === 'instruments' && r.metric === 'installation'),
+  ).toMatchObject({
+    plan: 2,
+    opening: 0,
+    days: [0, 0, 0, 1, 0, null, null],
+    week: 1,
+    changes: 1,
+    closing: 2,
+  });
+  expect(
+    report.weekly?.rows.find((r) => r.category === 'total' && r.metric === 'members'),
+  ).toMatchObject({ days: [1, 0, 0, 1, 0, null, null], week: 2, changes: 0 });
+});

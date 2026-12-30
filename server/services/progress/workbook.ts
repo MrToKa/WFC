@@ -430,24 +430,26 @@ export async function writeWorkbook(
     tab.autoFilter = { from: { row: 1, column: 1 }, to: { row: count, column: headers.length } };
     tab.commit();
   }
-  if (data.cables?.weeklyMto) {
-    const { project, preview, cables } = data;
+  const matrix = data.cables?.weeklyMto ?? data.equipment?.weekly;
+  if (matrix) {
+    const { project, preview } = data;
+    const warnings = data.cables?.warnings ?? data.equipment?.warnings ?? [];
     const { period, query } = preview;
     const label = issue
       ? [issueLabel(issue), issue.author, issue.issuedAt].join(' · ')
       : 'Working copy · ' + preview.generatedAt;
     await writeMtoSheet(
       book,
-      data.cables.weeklyMto,
+      matrix,
       [
         project.number,
         project.name,
         'Detailed weekly report',
-        data.cables.weeklyMto.week,
+        matrix.week,
         period.from + ' – ' + period.to,
         label,
       ].join('   ·   '),
-      [preview.timeZone, 'Filters · ' + filterLabel(query), ...cables.warnings].join('   ·   '),
+      [preview.timeZone, 'Filters · ' + filterLabel(query), ...warnings].join('   ·   '),
       rulesVersion + '   ·   Data version   ' + preview.dataVersion,
       signal,
     );

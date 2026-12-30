@@ -63,7 +63,7 @@ export const bothDetailsQuery = combinedDetails.refine((q) => {
 export type BothDetailsQuery = z.infer<typeof bothDetailsQuery>;
 export const previewSchema = z
   .union([reportQuery, equipmentReportQuery, bothQuery])
-  .refine((q) => q.scope !== 'cables' || !q.layout || q.period === 'weekly');
+  .refine((q) => q.scope === 'both' || !q.layout || q.period === 'weekly');
 export const detailSchema = z.union([detailsQuery, equipmentDetailsQuery, bothDetailsQuery]);
 
 export const cableNames = {

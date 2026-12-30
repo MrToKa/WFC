@@ -1,11 +1,12 @@
-import { cableDetails, cableFields, equipmentDetails, equipmentFields } from './workDetails.js';
 import {
-  mtoHeaders,
-  mtoValues,
-  mtoRule,
-  type WeeklyMto,
-  type MtoRow,
-} from '../../../shared/weeklyMto.js';
+  weeklyLabels,
+  weeklyText,
+  equipmentRule,
+  equipmentBalance,
+  type WeeklyGrid,
+} from '../../../shared/weeklyEquipment.js';
+import { cableDetails, cableFields, equipmentDetails, equipmentFields } from './workDetails.js';
+import { mtoHeaders, mtoValues, mtoRule, type MtoRow } from '../../../shared/weeklyMto.js';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
@@ -30,7 +31,7 @@ const span = (from: string, to: string) =>
 
 export async function reportPdf(data: Preview, signal: AbortSignal, stamp?: IssueStamp) {
   const { preview, project } = data;
-  const wide = !!data.cables?.weeklyMto;
+  const wide = !!(data.cables?.weeklyMto || data.equipment?.weekly);
   const { period, query, timeZone } = preview;
   const label = stamp ? issueLabel(stamp) : 'CURRENT PREVIEW';
   const doc = new PDFDocument({
@@ -158,8 +159,8 @@ export async function reportPdf(data: Preview, signal: AbortSignal, stamp?: Issu
     draw(columns, true);
     return draw;
   }
-  async function mtoPages(report: WeeklyMto, warnings: string[]) {
-    const headers = ['Cable type', 'MTO', 'Delivery', 'Activity', ...mtoHeaders(report)];
+  async function mtoPages(report: WeeklyGrid, warnings: string[]) {
+    const headers = [...weeklyLabels(report), ...mtoHeaders(report)];
     const sizes = [189, 99, 102, 97, 62, 70, ...report.days.map(() => 47), 57, 55, 62];
     function line(values: Value[], level: MtoRow['level'] | 'header', note = '', height = 20) {
       let x = left;
@@ -210,7 +211,9 @@ export async function reportPdf(data: Preview, signal: AbortSignal, stamp?: Issu
     function begin() {
       start(report.week);
       text(
-        mtoRule + '   Previous + Week + Scope Δ = To date. Metres include known lengths only.',
+        'equipment' in report
+          ? equipmentRule + ' ' + equipmentBalance
+          : mtoRule + '   Previous + Week + Scope Δ = To date. Metres include known lengths only.',
         left,
         y,
         width,
@@ -226,7 +229,15 @@ export async function reportPdf(data: Preview, signal: AbortSignal, stamp?: Issu
       line(headers, 'header');
     }
     begin();
-    if (!report.rows.length) text('No cables match these filters.', left, y + 10, width);
+    if (!report.rows.length)
+      text(
+        'equipment' in report
+          ? 'No equipment matches these filters.'
+          : 'No cables match these filters.',
+        left,
+        y + 10,
+        width,
+      );
     for (const row of report.rows) {
       doc.font('body').fontSize(8);
       const height =
@@ -235,8 +246,8 @@ export async function reportPdf(data: Preview, signal: AbortSignal, stamp?: Issu
               490,
               Math.max(
                 20,
-                Math.ceil(doc.heightOfString(row.type, { width: sizes[0] - 8 })) + 10,
-                Math.ceil(doc.heightOfString(row.delivery, { width: sizes[2] - 8 })) + 10,
+                Math.ceil(doc.heightOfString(weeklyText(row)[0], { width: sizes[0] - 8 })) + 10,
+                Math.ceil(doc.heightOfString(weeklyText(row)[2], { width: sizes[2] - 8 })) + 10,
               ),
             )
           : 20;
@@ -244,18 +255,7 @@ export async function reportPdf(data: Preview, signal: AbortSignal, stamp?: Issu
         await setImmediate();
         begin();
       }
-      line(
-        [
-          row.type,
-          row.mto,
-          row.delivery,
-          row.activity === 'Pulling' ? 'Pulling · m' : 'Connection · pcs',
-          ...mtoValues(row),
-        ],
-        row.level,
-        row.note,
-        height,
-      );
+      line([...weeklyText(row), ...mtoValues(row)], row.level, row.note, height);
     }
   }
   async function workTables(domain: string) {
@@ -392,6 +392,10 @@ export async function reportPdf(data: Preview, signal: AbortSignal, stamp?: Issu
     if (!section) continue;
     if ('weeklyMto' in section && section.weeklyMto) {
       await mtoPages(section.weeklyMto, section.warnings);
+      continue;
+    }
+    if ('weekly' in section && section.weekly) {
+      await mtoPages(section.weekly, section.warnings);
       continue;
     }
     const cable = 'types' in section;
