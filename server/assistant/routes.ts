@@ -157,11 +157,11 @@ assistantRouter.post(
             [pid, data.previousJobId],
           )
         ).rows[0];
-        if (!previous?.files.length) return conflict('Избери завършен анализ от този проект.');
+        if (!previous?.files.length) return conflict('Select a completed analysis from this project.');
         if (mode === 'results') {
           scope = previous.scope;
           if (!scope || scope.modelVersionId !== data.modelVersionId)
-            conflict('Предишният анализ е променен. Обнови страницата.');
+            conflict('The previous analysis changed. Refresh the page.');
         }
         for (const file of data.files.length ? [] : previous.files) {
           if (mode === 'results' || file.taskDocument) {
@@ -177,7 +177,7 @@ assistantRouter.post(
           );
           if (!available.rowCount)
             conflict(
-              `Документът „${file.name}“ от предишната задача вече не е наличен. Избери документите за нов анализ.`,
+              `The document ${file.name} from the previous job is no longer available. Select documents for a new analysis.`,
             );
           files.push(file);
         }
